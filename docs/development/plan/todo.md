@@ -19,14 +19,14 @@ Standing answers (SPEC.md §11 defaults, until the owner says otherwise):
 
 ### Checkpoint 2: Spike harness and model choice (`feat/phase-0-spike-harness`)
 
-- [ ] Task 1: ADR-001 to ADR-004 (FR7, FR9, NFR1, NFR7, NFR8). Check: docs layout test.
-- [ ] Task 2: `ChatModel` protocol, `OllamaChatModel`, fake, hardware markers (FR7, FR7.1, NFR1, NFR2). Check: mock-transport tests.
-- [ ] Task 3: `Transcriber` protocol, `FasterWhisperTranscriber`, fake, `doctor` GPU/CUDA checks (FR1, FR7, NFR2, NFR4, NFR7). Check: stand-in model tests.
-- [ ] Task 4: `eval-stt` (riskiest assumption, FR2, NFR3). Check: fake-transcriber tests.
-- [ ] Task 5: Review slice: categories, `Mistake`, `review_sentence`, review prompt (FR3, FR3.1, FR7.3 all partial; NFR6). Check: fake-model tests; wheel contains data files.
-- [ ] Task 6: `tests/data/corrections_de.toml`, ≥50 mistakes + ≥15 correct (NFR6, FR3.1). Check: schema test.
-- [ ] Task 7: `eval-corrections` (NFR5, NFR6, FR7.1). Check: fake-model tests; report file.
-- [ ] Task 8: `eval-live`: STT + live-model latency and VRAM per candidate (NFR3, NFR4, FR7.1). Check: fake tests.
+- [x] Task 1: ADR-001 to ADR-004 (FR7, FR9, NFR1, NFR7, NFR8). Check: docs layout test.
+- [x] Task 2: `ChatModel` protocol, `OllamaChatModel`, fake, hardware markers (FR7, FR7.1, NFR1, NFR2). Check: mock-transport tests.
+- [x] Task 3: `Transcriber` protocol, `FasterWhisperTranscriber`, fake, `doctor` GPU/CUDA checks (FR1, FR7, NFR2, NFR4, NFR7). Check: stand-in model tests.
+- [x] Task 4: `eval-stt` (riskiest assumption, FR2, NFR3). Check: fake-transcriber tests.
+- [x] Task 5: Review slice: categories, `Mistake`, `review_sentence`, review prompt (FR3, FR3.1, FR7.3 all partial; NFR6). Check: fake-model tests; wheel contains data files.
+- [x] Task 6: `tests/data/corrections_de.toml`, ≥50 mistakes + ≥15 correct (NFR6, FR3.1). Check: schema test.
+- [x] Task 7: `eval-corrections` (NFR5, NFR6, FR7.1). Check: fake-model tests; report file.
+- [x] Task 8: `eval-live`: STT + live-model latency and VRAM per candidate (NFR3, NFR4, FR7.1). Check: fake tests.
 - [ ] Task 9: **NEEDS YOU** — environment, recordings, evaluations, model choice. Steps:
   1. Install Ollama for Windows from <https://ollama.com/download> if it is not installed, and start it.
   2. Check the current tags of the QU-8 candidates on <https://ollama.com/library>, then pull them, for example
@@ -41,7 +41,7 @@ Standing answers (SPEC.md §11 defaults, until the owner says otherwise):
      `C:\Users\rich_\fehlerheft-eval-stt\`. Next to each, write `NN.txt` with exactly what you said, each deliberate
      mistake in square brackets: `Gestern [habe] ich ins Kino [gegeht].`
   5. Run the hardware tests: `$env:FEHLERHEFT_TEST_AUDIO = "C:\Users\rich_\fehlerheft-eval-stt\01.m4a"` then
-     `uv run pytest -m "gpu or ollama"`.
+     `$env:FEHLERHEFT_TEST_MODEL = "<live candidate>"` then `uv run pytest -m "gpu or ollama"`.
   6. `uv run fehlerheft eval-stt C:\Users\rich_\fehlerheft-eval-stt --json stt-results.json`
   7. `uv run fehlerheft eval-live --model <live candidate 1> --model <live candidate 2> C:\Users\rich_\fehlerheft-eval-stt`
   8. `uv run fehlerheft eval-corrections --model <review candidate 1> --model <review candidate 2> --model <live candidate> --out corrections-report.md`
@@ -57,3 +57,4 @@ Standing answers (SPEC.md §11 defaults, until the owner says otherwise):
 | Task | Result | PR | Notes |
 |---|---|---|---|
 | Phase 0 Checkpoint 1, Tasks 1–3 | Done: package `fehlerheft`, docs, CLI with `doctor`; 127 tests, 100% coverage | #3 | Template docs-layout test rewritten (plan files now expected). Task 4 (conventions.md) waits on the owner. |
+| Phase 0 Checkpoint 2, Tasks 1–8 | Done: ADR-001–004 (Proposed), ChatModel/Transcriber seams, `eval-stt`, `eval-live`, `eval-corrections`, review slice, 78 + 20 sentence evaluation set; 590 tests, 99.7% coverage | #4 | For Phase 1: `OllamaChatModel` needs `close()`; `_overlap` in eval_corrections uses the first occurrence only; pin hatchling the same in build-system and dev group. `av` wheels bundle LGPL FFmpeg (dynamic, acceptable under ADR-003). |
