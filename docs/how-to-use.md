@@ -1,0 +1,140 @@
+# How to use
+
+This guide is for anyone working on the project. For new projects it can be used as a template and modified to suit.
+Follow [Getting started](#getting-started) once to set up your environment. Use [Common tasks](#common-tasks) when
+you need to do something specific, [Reference](#reference) to look something up, and
+[How it fits together](#how-it-fits-together) for the background.
+
+## Getting started
+
+### Requirements
+
+- Python 3.12 or later. `.python-version` pins development to 3.12, the minimum supported version, so `uv sync` and
+  `uv run` use it (uv downloads it if it isn't installed).
+- [uv](https://docs.astral.sh/uv/getting-started/installation/)
+- [Git](https://git-scm.com/)
+- `make` to run the shortcuts in this guide. Windows doesn't ship it; install it with `winget install ezwinports.make`
+  (or `choco install make`, `scoop install make`), then open a new terminal. Without it, run the commands each target
+  wraps (see the `Makefile`).
+
+### Setting up your environment
+
+1. Clone the repository and change into it.
+2. Install the environment and the pre-commit hooks:
+
+    ```bash
+    make install
+    ```
+
+3. Check that everything works:
+
+    ```bash
+    make check
+    make test
+    ```
+
+Both commands should finish without errors. You're ready to make changes.
+
+## Common tasks
+
+### Check your changes
+
+```bash
+make check
+```
+
+This checks that `uv.lock` matches `pyproject.toml`, runs the pre-commit hooks (formatting, linting and file
+hygiene), then mypy and deptry.
+
+- If pre-commit fixes files, review the changes and run `make check` again.
+- `make check` only sees files Git tracks. Run `git add -N <file>` on a new file first, or it goes unchecked.
+- If `uv lock --locked` fails after you changed dependencies, run `uv lock` and commit `uv.lock` with your change.
+
+### Run the tests
+
+```bash
+make test
+```
+
+This runs pytest, including doctests, and prints a coverage report. It fails if branch coverage is under 90%
+(`fail_under` in `pyproject.toml`); CI and tox run the same command. To run a single test or a narrower selection:
+
+```bash
+uv run python -m pytest tests/test_foo.py -k some_case
+```
+
+To run the tests across every supported Python version (3.12 to 3.15), run `uv run tox`.
+
+### Preview the documentation
+
+```bash
+make docs        # build and serve the site at http://127.0.0.1:8000
+make docs-test   # check the site builds without warnings or errors
+```
+
+Pages live in `docs/` and are listed in the `nav` of `mkdocs.yml`. Everything under `docs/development/` stays out of
+the published site.
+
+### Build the package
+
+```bash
+make build
+```
+
+This builds the sdist and wheel into `dist/`.
+
+### Release a new version
+
+The version is written only in `pyproject.toml`.
+
+1. On a branch, bump it with `uv version --bump patch` (or `minor`, `major`), commit `pyproject.toml` and `uv.lock`,
+   and merge it through a pull request.
+2. Publish a GitHub release from `main` with a new tag `v<version>`, e.g. `v0.0.2`.
+
+Publishing the release runs `.github/workflows/on-release-main.yml`. It fails if the tag isn't `v` followed by the
+`pyproject.toml` version, then generates the changelog and deploys the docs to GitHub Pages.
+
+## Reference
+
+### Make targets
+
+Run `make` with no arguments to list them.
+
+| Target | What it does |
+|---|---|
+| `make install` | Create the environment with `uv sync` and install the pre-commit hooks. |
+| `make check` | Check the lock file, run the pre-commit hooks, mypy and deptry. |
+| `make test` | Run pytest, including doctests, with a coverage report. |
+| `make docs` | Build and serve the documentation locally. |
+| `make docs-test` | Build the documentation in strict mode, failing on any warning. |
+| `make build` | Build the sdist and wheel into `dist/`. |
+| `make clean-build` | Delete `dist/`. |
+
+## How it fits together
+
+### Continuous integration
+
+The GitHub Actions workflow in `.github/workflows/main.yml` runs on every pull request and push to `main`. It tests on
+the oldest and newest supported Python (3.12 and 3.15). Pull requests that touch only root Markdown files or `docs/`
+skip the matrix and mypy and run the tests once. Draft pull requests run nothing until they're marked ready for
+review. A final `ci-ok` job reports the overall result, and it is the one check for the branch ruleset to require.
+
+### AI coding agents
+
+The project ships rules and guard rails for AI coding agents such as Claude Code.
+
+- [`AGENTS.md`](https://github.com/richard-gledhill/python-uv-template/blob/main/AGENTS.md) is the entry point: what
+  the project is, where development docs go, how work is tracked, the commands, the architecture and how to verify a
+  change. `CLAUDE.md` imports it, so Claude Code reads the same rules as other agents.
+- [`CONTEXT.md`](https://github.com/richard-gledhill/python-uv-template/blob/main/CONTEXT.md) defines the project's
+  domain language. Agents use its terms in code, docs and commits.
+- [`docs/development/conventions.md`](https://github.com/richard-gledhill/python-uv-template/blob/main/docs/development/conventions.md)
+  is the style guide for judgement calls that tools can't check: design, module layout, test names, docs and git.
+- [`docs/development/constraints.md`](https://github.com/richard-gledhill/python-uv-template/blob/main/docs/development/constraints.md)
+  is the bar that tools check: what `make check` and `make test` run, the mypy settings, coverage and what must never
+  be silenced. Agents must not weaken it to make a change pass.
+- The guard hook, `.claude/hooks/guard_docs.py`, runs before each Claude Code file write (it is registered in
+  `.claude/settings.json`). It blocks a spec, plan or task list written outside `docs/development/` and tells the
+  agent where it belongs, and it blocks agent edits to `conventions.md` and `constraints.md`, so only you change them.
+  List a directory in its `PROTECTED_DIRS` to protect that directory's existing files too. It doesn't see edits made
+  through shell commands.

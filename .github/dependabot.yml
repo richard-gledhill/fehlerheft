@@ -1,0 +1,41 @@
+version: 2
+updates:
+  # Workflows plus the local composite action (Dependabot skips .github/actions/* by default).
+  # Grouped into one PR, so the limit is rarely reached.
+  - package-ecosystem: github-actions
+    directories:
+      - "/"
+      - "/.github/actions/*"
+    schedule:
+      interval: monthly
+      time: "02:00"
+    open-pull-requests-limit: 3
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions-dependencies:
+        patterns:
+          - "*"
+
+  # uv, not pip: only the uv ecosystem updates uv.lock. Minor and patch bumps share one PR;
+  # each major bump gets its own PR, so it can be reviewed and reverted alone.
+  # Grouped uv updates have open upstream bugs: check the grouped PR's pyproject.toml diff.
+  # dependabot-core #15558 can rewrite a similarly named line (pytest vs pytest-cov), and
+  # #15786 can rewrite unrelated pins in a workspace member's pyproject.toml.
+  - package-ecosystem: uv
+    directory: "/"
+    schedule:
+      interval: monthly
+      time: "02:00"
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    # Optional: delete or comment out this groups block to get one PR per update instead
+    # (then raise open-pull-requests-limit, e.g. to 10, as updates arrive in one monthly burst).
+    groups:
+      uv-minor-patch:
+        update-types:
+          - "minor"
+          - "patch"
+        patterns:
+          - "*"
