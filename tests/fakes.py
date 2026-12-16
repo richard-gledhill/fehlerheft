@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
-from fehlerheft.models import ChatMessage, ModelError
+from fehlerheft.models import ChatMessage, ModelError, Transcription
 
 
 @dataclass
@@ -54,3 +55,30 @@ class FakeChatModel:
     def unload(self, model: str) -> None:
         """Record the unload."""
         self.unloaded.append(model)
+
+
+@dataclass
+class FakeTranscriber:
+    """A :class:`~fehlerheft.models.Transcriber` that returns queued texts and records the paths it was given.
+
+    A queued ``str`` becomes the text; a queued ``Exception`` is raised.
+    """
+
+    replies: list[str | Exception] = field(default_factory=list)
+    paths: list[Path] = field(default_factory=list)
+    elapsed_ms: float = 1.0
+
+    def queue(self, *replies: str | Exception) -> None:
+        """Append replies to return, in order, on later calls."""
+        self.replies.extend(replies)
+
+    def transcribe(self, audio_path: Path) -> Transcription:
+        """Record the path and return or raise the next queued reply."""
+        self.paths.append(audio_path)
+        if not self.replies:
+            msg = "FakeTranscriber has no queued reply."
+            raise ModelError(msg)
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return Transcription(reply, self.elapsed_ms)

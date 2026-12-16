@@ -19,6 +19,8 @@ classifiers = [
     "Private :: Do Not Upload",
 ]
 dependencies = [
+    "ctranslate2>=4.5 ; python_full_version < '3.15'",
+    "faster-whisper>=1.1 ; python_full_version < '3.15'",
     "httpx>=0.29.0",
     "platformdirs>=4.13.0",
 ]
@@ -66,6 +68,7 @@ only-include = ["src/fehlerheft"]
 
 [tool.mypy]
 files = ["src"]
+mypy_path = "typings"
 disallow_untyped_defs = true
 disallow_any_unimported = true
 no_implicit_optional = true

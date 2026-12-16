@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import enum
 import logging
+import os
 import platform
 import shutil
 import sys
@@ -20,6 +21,7 @@ import httpx
 import platformdirs
 
 from fehlerheft.models import DEFAULT_OLLAMA_URL
+from fehlerheft.models.stt import DEFAULT_WHISPER_MODEL
 
 _logger = logging.getLogger(__name__)
 
@@ -28,6 +30,12 @@ MIN_PYTHON = (3, 12)
 MIN_FREE_GB = 10.0
 _GB = 1024**3
 _HTTP_TIMEOUT_S = 3.0
+_WHISPER_REPO = "mobiuslabsgmbh/faster-whisper-large-v3-turbo"
+_CUDA_DLLS = ("cublas64_12.dll", "cudnn64_9.dll")
+_CUDA_PIP_FIX = (
+    "Install CUDA 12.8+ and cuDNN 9, or run: uv pip install nvidia-cublas-cu12 nvidia-cudnn-cu12 "
+    "(and put their bin folders on PATH)."
+)
 
 
 class Status(enum.Enum):
@@ -161,11 +169,104 @@ def check_disk(
     return CheckResult("Disk space", Status.OK, detail)
 
 
+def check_cuda(device_count: Callable[[], int] | None = None) -> CheckResult:
+    """Check that CTranslate2 sees a CUDA device (needed for speech-to-text on the GPU).
+
+    Args:
+        device_count: Probe returning the CUDA device count; defaults to ``ctranslate2.get_cuda_device_count``.
+
+    Returns:
+        OK with the count, or FAIL when CTranslate2 is missing, errors, or sees no device.
+    """
+    name = "CUDA devices"
+    try:
+        count = device_count() if device_count else _ctranslate2_device_count()
+    except ImportError as exc:
+        return CheckResult(
+            name,
+            Status.FAIL,
+            f"CTranslate2 is not installed: {exc}",
+            "Use Python 3.12: CTranslate2 has no Python 3.15 wheels yet. Then run `uv sync`.",
+        )
+    except Exception as exc:  # CTranslate2 raises RuntimeError and others when the driver is broken.
+        return CheckResult(name, Status.FAIL, f"CUDA query failed: {exc}", "Update the NVIDIA driver.")
+    if count < 1:
+        return CheckResult(
+            name, Status.FAIL, "no CUDA device visible to CTranslate2", "Install or update the NVIDIA driver."
+        )
+    return CheckResult(name, Status.OK, f"{count} CUDA device(s) visible")
+
+
+def check_cuda_dlls(load: Callable[[str], None] | None = None, system: str | None = None) -> CheckResult:
+    """Check on Windows that the CUDA runtime DLLs CTranslate2 needs can be loaded.
+
+    Args:
+        load: Probe that loads a DLL by name and raises ``OSError`` when it cannot; defaults to ``ctypes.WinDLL``.
+        system: ``platform.system()`` value; defaults to the real one.
+
+    Returns:
+        OK (nothing to check) off Windows, otherwise FAIL naming the DLLs that did not load.
+    """
+    name = "CUDA runtime DLLs"
+    if (system or platform.system()) != "Windows":
+        return CheckResult(name, Status.OK, "only checked on Windows")
+    probe = load or _load_dll
+    missing: list[str] = []
+    for dll in _CUDA_DLLS:
+        try:
+            probe(dll)
+        except OSError:
+            missing.append(dll)
+    if missing:
+        return CheckResult(name, Status.FAIL, f"cannot load {', '.join(missing)}", _CUDA_PIP_FIX)
+    return CheckResult(name, Status.OK, f"{', '.join(_CUDA_DLLS)} load")
+
+
+def check_whisper_model(cache_dir: Path | None = None) -> CheckResult:
+    """Check that the Whisper model is in the Hugging Face cache. Only a warning: the first run downloads it.
+
+    Args:
+        cache_dir: Hugging Face hub cache folder; defaults to ``HF_HUB_CACHE``, ``HF_HOME/hub`` or ``~/.cache``.
+
+    Returns:
+        OK when a snapshot is cached, WARN otherwise.
+    """
+    name = f"Whisper model {DEFAULT_WHISPER_MODEL}"
+    root = cache_dir or _hf_cache_dir()
+    snapshots = root / f"models--{_WHISPER_REPO.replace('/', '--')}" / "snapshots"
+    if snapshots.is_dir() and any(snapshots.iterdir()):
+        return CheckResult(name, Status.OK, f"cached in {root}")
+    return CheckResult(
+        name,
+        Status.WARN,
+        f"not cached in {root}",
+        "The first transcription downloads about 1.5 GB; do it once while online, then NFR2 holds offline.",
+    )
+
+
+def check_voice_file(path: Path | None) -> CheckResult:
+    """Check that the Piper voice file exists. Only a warning: spoken replies arrive in Phase 2.
+
+    Args:
+        path: Voice file from ``--voice-file``, or ``None`` when not given.
+
+    Returns:
+        OK when the file exists, WARN when it is not configured or missing.
+    """
+    name = "Piper voice file"
+    if path is None:
+        return CheckResult(name, Status.WARN, "not configured", "Pass --voice-file once spoken replies are built.")
+    if not path.is_file():
+        return CheckResult(name, Status.WARN, f"not found: {path}", "Download a Piper .onnx voice and pass its path.")
+    return CheckResult(name, Status.OK, str(path))
+
+
 def run_checks(
     client: httpx.Client,
     ollama_url: str = DEFAULT_OLLAMA_URL,
     tts_url: str = DEFAULT_TTS_URL,
     models: list[str] | None = None,
+    voice_file: Path | None = None,
 ) -> list[CheckResult]:
     """Run every check in report order.
 
@@ -174,6 +275,7 @@ def run_checks(
         ollama_url: Base URL of the Ollama server.
         tts_url: Base URL of the TTS server.
         models: Ollama models that must be pulled.
+        voice_file: Piper voice file to look for; ``None`` when not configured.
 
     Returns:
         All results; append new checks here.
@@ -182,6 +284,10 @@ def run_checks(
     results.extend(check_ollama(client, ollama_url, models or []))
     results.append(check_tts(client, tts_url))
     results.append(check_disk())
+    results.append(check_cuda())
+    results.append(check_cuda_dlls())
+    results.append(check_whisper_model())
+    results.append(check_voice_file(voice_file))
     for r in results:
         _logger.debug("check %s: %s (%s)", r.name, r.status.value, r.detail)
     return results
@@ -226,3 +332,26 @@ def make_client() -> httpx.Client:
         A client whose requests time out after a few seconds.
     """
     return httpx.Client(timeout=_HTTP_TIMEOUT_S)
+
+
+def _ctranslate2_device_count() -> int:
+    import ctranslate2  # lazy: heavy import, and absent on Python 3.15
+
+    return ctranslate2.get_cuda_device_count()
+
+
+def _load_dll(name: str) -> None:
+    if sys.platform == "win32":
+        import ctypes
+
+        ctypes.WinDLL(name)
+    else:
+        msg = f"{name} is only loadable on Windows"
+        raise OSError(msg)
+
+
+def _hf_cache_dir() -> Path:
+    if env := os.environ.get("HF_HUB_CACHE"):
+        return Path(env)
+    home = os.environ.get("HF_HOME")
+    return Path(home) / "hub" if home else Path.home() / ".cache" / "huggingface" / "hub"
