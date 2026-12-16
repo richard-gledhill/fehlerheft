@@ -46,7 +46,7 @@ imported. This is QU-6's default. Kokoro German is the fallback if Piper's Germa
   is compatible with MIT, because MPL obligations apply only to modified MPL files.
 
 ## Confirmation
-No GPL-licensed package may become a project dependency; the code-reviewer checks the licences of new dependencies at each checkpoint (SPEC.md §10). Revisit if the Phase 0
+No GPL-licensed package may become a project dependency; the code-reviewer checks the licences of new dependencies at each checkpoint (SPEC.md §10). Revisit if the Phase 2
 listening test rejects the voice (switch to Kokoro) or if the owner's QU-6 answer differs.
 
 ## Options in detail
