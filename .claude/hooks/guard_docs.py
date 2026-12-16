@@ -29,7 +29,7 @@ PREFIX_REDIRECTS = {
     "docs/development/tasks/": f"{PLAN}/",
 }
 PROTECTED = ("docs/development/conventions.md", "docs/development/constraints.md")
-PROTECTED_DIRS: tuple[str, ...] = ()  # e.g. ("docs/development/requirements/",)
+PROTECTED_DIRS: tuple[str, ...] = ("docs/development/requirements/",)
 
 try:
     data = json.load(sys.stdin)
