@@ -5,85 +5,22 @@ Covers: NFR6, FR3.1 (partial)
 
 from __future__ import annotations
 
-import tomllib
 from collections import Counter
-from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
+from fehlerheft.eval_corrections import EvalSentence, load_eval_sentences
 from fehlerheft.languages import load_categories
 
 # region Test helpers
-
-# Task 7 (eval-corrections) adds the production loader in src; this one may move there.
 
 DATA_FILE = Path(__file__).parent / "data" / "corrections_de.toml"
 LEVELS = {"A1", "A2"}
 MIN_WITH_MISTAKES = 50
 MIN_CORRECT = 15
-_SENTENCE_FIELDS = {"id", "level", "sentence", "mistakes"}
-_OPTIONAL_SENTENCE_FIELDS = {"corrected_sentences", "note"}
-_MISTAKE_FIELDS = {"original_span", "corrected_spans", "category_key"}
 
-
-@dataclass(frozen=True)
-class ExpectedMistake:
-    """One known mistake in an evaluation sentence."""
-
-    original_span: str
-    corrected_spans: tuple[str, ...]
-    category_key: str
-
-
-@dataclass(frozen=True)
-class EvalSentence:
-    """One evaluation sentence: a learner sentence with its known mistakes (none for a correct sentence)."""
-
-    id: str
-    level: str
-    sentence: str
-    mistakes: tuple[ExpectedMistake, ...]
-    corrected_sentences: tuple[str, ...]
-
-
-def load_eval_sentences(path: Path = DATA_FILE) -> list[EvalSentence]:
-    """Load the evaluation set, failing on missing or unknown fields."""
-    data = tomllib.loads(path.read_text(encoding="utf-8"))
-    assert set(data) == {"sentences"}, f"top-level keys: {sorted(data)}"
-    return [_parse_sentence(entry) for entry in data["sentences"]]
-
-
-def _parse_sentence(entry: dict[str, object]) -> EvalSentence:
-    keys = set(entry)
-    assert _SENTENCE_FIELDS <= keys <= _SENTENCE_FIELDS | _OPTIONAL_SENTENCE_FIELDS, f"{entry.get('id')}: {keys}"
-    raw_mistakes = entry["mistakes"]
-    assert isinstance(raw_mistakes, list)
-    mistakes = tuple(_parse_mistake(raw) for raw in raw_mistakes)
-    corrected = entry.get("corrected_sentences", [])
-    assert isinstance(corrected, list)
-    return EvalSentence(
-        id=str(entry["id"]),
-        level=str(entry["level"]),
-        sentence=str(entry["sentence"]),
-        mistakes=mistakes,
-        corrected_sentences=tuple(str(text) for text in corrected),
-    )
-
-
-def _parse_mistake(raw: object) -> ExpectedMistake:
-    assert isinstance(raw, dict)
-    assert set(raw) == _MISTAKE_FIELDS, f"mistake fields: {sorted(raw)}"
-    spans = raw["corrected_spans"]
-    assert isinstance(spans, list)
-    return ExpectedMistake(
-        original_span=str(raw["original_span"]),
-        corrected_spans=tuple(str(span) for span in spans),
-        category_key=str(raw["category_key"]),
-    )
-
-
-SENTENCES = load_eval_sentences()
+SENTENCES = load_eval_sentences(DATA_FILE)
 WITH_MISTAKES = [item for item in SENTENCES if item.mistakes]
 CORRECT = [item for item in SENTENCES if not item.mistakes]
 

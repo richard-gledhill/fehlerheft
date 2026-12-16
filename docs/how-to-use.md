@@ -115,6 +115,32 @@ part says "not available"; the rest still runs. Each model is unloaded before th
 bound for the response time: text-to-speech is added in Phase 2. Use `--turns 2` or more to get a median. The exit
 code is non-zero when a model could not be run at all or any problem is listed.
 
+### Score review models with `eval-corrections`
+
+```bash
+uv run fehlerheft eval-corrections --model NAME [--model NAME2 ...] [--data PATH] [--threshold 0.7] [--ollama-url URL] [--out PATH] [--json PATH]
+```
+
+Runs the review over the German evaluation set and reports how good the corrections are and how long they take. The
+set is not part of the installed package, so `--data` defaults to `tests/data/corrections_de.toml` **resolved from the
+current directory**: run the command from the repository root, or pass `--data`. If the file is missing the command
+says so and exits with code 2.
+
+A suggestion counts as *matched* when its corrected span equals an accepted corrected span of an expected mistake in
+that sentence (case, extra spaces and trailing punctuation are ignored), or when its corrected sentence equals an
+accepted corrected sentence and its original span overlaps the expected one. Each expected mistake is matched at most
+once. Per model the command prints: suggestions and matched, matched precision (a **lower bound**, because a suggestion
+the data did not list may still be right), recall (expected mistakes found, overall and per category), false positives
+(correct sentences for which the model suggested anything, as a count and a rate), how many reviews failed (counted,
+not fatal), and time: total, the cold first sentence (includes loading the model, left out of the rest), the median and
+maximum per sentence, and an estimate of the review time for 20 learner turns (warm median x 20; an estimate, not a
+measurement). Each model is unloaded before the next one starts.
+
+`--out PATH` writes a Markdown report that ends with an "Unmatched suggestions" table (model, id, sentence, original
+to corrected, category, explanation) and a blank "Right? (y/n)" column for you to fill in; the right ones raise the real
+precision. `--json PATH` writes the same numbers as JSON. The exit code is non-zero only when no model reviewed a
+single sentence.
+
 ### Preview the documentation
 
 ```bash
