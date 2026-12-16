@@ -1,0 +1,85 @@
+# Plan: Fehlerheft MVP
+
+Implementation plan for [`SPEC.md`](SPEC.md) (Fehlerheft MVP, Phases 0–2). Requirements are cited as `FR…`/`NFR…`
+from [`speaking-tutor-prd.md`](../requirements/speaking-tutor-prd.md). Code style and gates:
+[`conventions.md`](../conventions.md), [`constraints.md`](../constraints.md). Build rules: SPEC.md §9.
+
+This file is written one phase at a time. Task state lives in [`todo.md`](todo.md).
+
+Every task's check ends with the full gates (`make check`, `make test`, run through `gate-runner`) unless it says
+"docs only"; the check column names only what is specific to the task.
+
+## Phase 0: Foundations and spike
+
+Goal (SPEC.md §8): a renamed, documented package with a working `fehlerheft` command; the two spike evaluations
+(`eval-stt`, `eval-corrections`) ready for the owner to run on the reference hardware; ADR-001 to ADR-004 written.
+Exit: STT survival measured, live and review models chosen, ADRs accepted.
+
+### Decisions for this phase
+
+- **CLI library: `argparse`** (SPEC.md §3 prefers it when it keeps dependencies down; it does).
+- **Pulled forward from Phase 1 to avoid throwaway spike code.** The evaluations need real model calls, a review
+  prompt, a mistake schema and the category list, so Phase 0 builds the first slice of each, and Phase 1 extends
+  rather than replaces them:
+  - `models`: the `ChatModel` and `Transcriber` protocols with `OllamaChatModel` and `FasterWhisperTranscriber`,
+    plus their test fakes. (`Synthesizer` stays in Phase 2.)
+  - `review`: the `Mistake` model, the review prompt file and `review_sentence()` for one sentence. Context from
+    earlier turns, pattern keys, storage and focus-pattern use stay in Phase 1 Checkpoint 3.
+  - `languages`: `languages/de/categories.toml` and a loader for it. `scenarios.toml` and user-folder overrides
+    stay in Phase 1 Checkpoint 1.
+- **No `config` module yet.** Phase 0 commands take service URLs and model names as command-line options with
+  local defaults (`http://127.0.0.1:11434` for Ollama). Phase 1 Checkpoint 1 adds `config` and points the options'
+  defaults at it.
+- **Untyped third-party packages.** `faster-whisper` and `ctranslate2` may ship no type hints. constraints.md
+  forbids `# type: ignore` and loosening mypy, so the builder writes minimal typed stub files for the parts used,
+  in `typings/<package>/__init__.pyi`, and adds `mypy_path = "typings"` to `[tool.mypy]`. This adds type
+  information and weakens no check. If stubs prove unworkable, the task stops as NEEDS YOU.
+- **Python 3.15.** `ctranslate2` has no Python 3.15 wheels (checked 2026-12-16 with `uv pip compile`), and CI tests
+  3.12 and 3.15. `faster-whisper` is therefore added with the marker `python_version < "3.15"`; imports stay inside
+  the functions that need them and tests inject stand-ins, so the 3.15 CI job still passes. Fehlerheft's own
+  interpreter is 3.12 (`.python-version`). The phase PR tells the owner.
+- **Hardware test markers** `gpu`, `ollama` and `tts` are registered in `pyproject.toml` and excluded by default
+  through `addopts` (SPEC.md §7).
+- **Branches.** Phase branch `phase-0`. Checkpoint branches follow `conventions.md`:
+  `chore/phase-0-bootstrap` and `feat/phase-0-spike-harness`, each merged into `phase-0` by PR.
+- **Open questions** QU-6, QU-7 and QU-9 have no answer yet, so their SPEC.md defaults apply: Piper runs as a
+  separate process (ADR-003); the orchestrator merges checkpoint PRs into the phase branch; `fable` is not used.
+
+### Checkpoint 1: Project bootstrap
+
+Branch `chore/phase-0-bootstrap`. One PR into `phase-0`.
+
+| Task | What | Requirements | Check |
+|---|---|---|---|
+| 1 | **Rename the package** `python_uv_template` → `fehlerheft`. In `pyproject.toml`: `name = "fehlerheft"`, a one-line description from the PRD title, `keywords`, project URLs pointing at `richard-gledhill/fehlerheft` (GitHub Pages URL `https://richard-gledhill.github.io/fehlerheft/`), hatch wheel/sdist paths. Keep the `Private :: Do Not Upload` classifier (SPEC.md §8: remove only if the owner asks). Delete `foo.py` and `tests/test_foo.py`. `src/fehlerheft/__init__.py`: module docstring, `__version__` from package metadata, and a `NullHandler` on the package logger (conventions.md). Keep `py.typed`. Update every remaining reference (`mkdocs.yml`, `docs/modules.md`, `docs/how-to-use.md`, `CONTRIBUTING.md`, `tox.ini` if any); leave `.idea/` and `uv.lock` to tools (`uv lock` regenerates the lock). Confirm `LICENSE` is MIT with "Richard Gledhill" as holder (PRD QU-4). | PRD QU-4, NFR7 | `grep -rn "python_uv_template\|python-uv-template"` outside `.venv`, `.git`, `site`, `.idea` and caches finds nothing; `uv run python -c "import fehlerheft"`; `make docs-test` |
+| 2 | **Project docs.** In `AGENTS.md` replace the placeholders in "What this is", "Commands" and "Architecture" with this project's facts from SPEC.md §2–§5 (single package `src/fehlerheft`, modules of §5.1, main flows of §5.2, model seams, config plan, CLI of §5.4); delete any "Template mode" section and any leftover template placeholder in `AGENTS.md` and `README.md`; fill the README's Usage section for the commands that exist after this checkpoint. Replace `CONTEXT.md`'s template with Fehlerheft's domain language: **turn**, **session**, **mistake**, **pattern**, **focus pattern**, **recast**, **review**, plus **learner**, **partner**, **level**, **scenario**, **category**, **heard text** / **final text**, each with a one-sentence definition and an _Avoid_ line. | FR3, FR4, FR4.1, FR3.3 (terms only) | Docs only: `make docs-test`; `uv run pytest tests/test_dev_docs_layout.py` |
+| 3 | **CLI skeleton with `doctor`.** `src/fehlerheft/cli.py` (`main(argv) -> int`, `argparse` subcommands) and `[project.scripts] fehlerheft = "fehlerheft.cli:main"`. `src/fehlerheft/doctor.py`: a list of independent checks, each returning a result (name, ok/warn/fail, detail, fix text). Checks in this task: Python version and platform (Windows 11 or Linux, NFR7); Ollama reachable at `--ollama-url` (`GET /api/tags` via `httpx`) and each `--model` pulled; TTS server reachable at `--tts-url` (warn, not fail: TTS arrives in Phase 2); free disk space in the user data folder (`platformdirs`). Prints one line per check plus its fix, exits non-zero if any check fails. Checks take their HTTP client and probes as parameters so tests use `httpx.MockTransport` and stand-ins: no network in tests. GPU/CUDA and voice-file checks are added in Checkpoint 2, Task 3. Add `httpx` and `platformdirs` with `uv add` (check licence and Windows support first). | FR7 (local defaults), NFR2, NFR7 | `uv run fehlerheft doctor --help`; `uv run fehlerheft doctor` runs and reports (Ollama may be absent on CI); tests cover every check's ok and fail path |
+| 4 | **NEEDS YOU: fill `conventions.md` placeholders.** The file is protected. The orchestrator writes the proposed replacement text for each placeholder (`<entry-point package>`, `<library package>`, `<the swappable parts…>`, `<fixture dir>`, `<external tools>`, `<CLI / public interface>`, `<roadmap>`, `<user guide>`, `<backlog>`, `<.temp/>` …) in the Checkpoint 1 PR description; the owner applies or edits it. | — | Owner applies; nothing else depends on it |
+
+### Checkpoint 2: Spike harness and model choice
+
+Branch `feat/phase-0-spike-harness`. One PR into `phase-0`.
+
+| Task | What | Requirements | Check |
+|---|---|---|---|
+| 1 | **ADR-001 to ADR-004** in `docs/development/adr/` from `ADR-000-template.md`, one per SPEC.md §2 decision 1–4: web stack (FastAPI + Jinja2 + HTMX), model seams (`Protocol` + adapter + fake), TTS as a separate process over HTTP (GPL isolation; cites QU-6 and its default), SQLite via `sqlite3`. Options and reasons from SPEC.md §2–§3. Status `Proposed`; the owner accepts them when merging the phase PR. Update `docs/development/adr/README.md`'s index if it has one, and SPEC.md's `adrs` link is left alone (SPEC.md is not edited). | FR7, FR9, NFR1, NFR7, NFR8 | Docs only: `uv run pytest tests/test_dev_docs_layout.py`; files follow the template's headings |
+| 2 | **`ChatModel` seam.** `src/fehlerheft/models/` package: `ChatModel` `Protocol` (send messages, optional JSON schema for structured output, returns text; model name and `keep_alive` as parameters), `OllamaChatModel` over `httpx` calling Ollama's `/api/chat` with `stream: false` and the schema in `format`. Errors (connection refused, non-200, malformed JSON) raise one module error type with a readable message. Scriptable `FakeChatModel` in `tests/fakes.py`. Register pytest markers `gpu`, `ollama`, `tts` in `pyproject.toml` and exclude them by default via `addopts`. One `ollama`-marked smoke test against a real server. Verify the **[Inf]** claim that `format` accepts a JSON schema against Ollama's current API docs before relying on it; note the evidence in the module docstring. | FR7, FR7.1, NFR1, NFR2 | Unit tests with `httpx.MockTransport` cover success, structured output, and each error path; `uv run pytest -m ollama` listed as a NEEDS YOU run |
+| 3 | **`Transcriber` seam.** `Transcriber` `Protocol` (audio file path → text, plus timing; any format faster-whisper's own decoder reads: `.wav`, `.m4a`, `.mp3`, `.ogg`, `.webm`), `FasterWhisperTranscriber` (model `large-v3-turbo`, `device="cuda"`, `compute_type="float16"`, `language="de"`; the `WhisperModel` is created lazily and can be injected), `FakeTranscriber` in `tests/fakes.py`. Add `faster-whisper` (marker `python_version < "3.15"`, see Decisions) and `ctranslate2` (imported directly by `doctor`, so deptry needs it declared) with `uv add`, after checking licences (both MIT), the CTranslate2 version (4.5+ for Blackwell, SPEC.md §3 **[Doc]**) and Windows wheels. Write stubs as in Decisions if mypy needs them. Import it inside the function that needs it so the CLI starts fast. Extend `doctor` with: CUDA devices visible to CTranslate2 (`ctranslate2.get_cuda_device_count()`), CUDA runtime DLLs loadable on Windows (`nvidia-cublas-cu12`/`nvidia-cudnn-cu12` hint as the fix, **[Inf]**), the Whisper model cached or downloadable, and a Piper voice file present (warning only, Phase 2 needs it; path from `--voice-file`). One `gpu`-marked test transcribing the audio file named by the environment variable `FEHLERHEFT_TEST_AUDIO` (one of the owner's Task 9 recordings) and skipping with a clear reason if it is unset. | FR1, FR7, NFR2, NFR4, NFR7 | Unit tests with an injected stand-in model; `doctor` tests for the new checks; `uv run pytest -m gpu` listed as a NEEDS YOU run |
+| 4 | **`eval-stt <folder>`.** `src/fehlerheft/eval_stt.py` + CLI subcommand. Input: `NN.<audio>` (any format the `Transcriber` reads) + `NN.txt` pairs. In `NN.txt` each deliberate mistake is wrapped in square brackets, e.g. `Gestern [habe] ich ins Kino [gegeht].`; the brackets are stripped to get the reference text. Texts are normalised (case-folded, punctuation removed) and the reference is aligned word by word with the transcript (the same Levenshtein alignment that gives the word error rate). A mistake *survives* only if every reference word inside its brackets is aligned to an identical transcript word at that position; the same word appearing elsewhere does not count. Reports per file and in total: transcript, survived/total mistakes, word error rate (word-level Levenshtein, hand-written: no new dependency), and STT time. Plain-text table on stdout; `--json PATH` writes the same data. Missing or unpaired files are reported, not fatal. Document the folder format in `docs/how-to-use.md`. | PRD riskiest assumption, FR2, NFR3 (STT share) | Tests with `FakeTranscriber` and `tmp_path` folders: bracket parsing, survival, a mistake word that reappears elsewhere in the transcript but is corrected in place counts as *not* surviving, WER on known pairs, unpaired files, JSON output |
+| 5 | **Review slice** (implementer override `opus`/`medium`, SPEC.md §9.1). `src/fehlerheft/languages/de/categories.toml` (keys and English names: word order, case, article/gender, verb conjugation, Perfekt auxiliary, vocabulary, prepositions, spelling, other) and a small loader in `src/fehlerheft/languages/__init__.py`. `src/fehlerheft/review.py`: `Mistake` model (pydantic: `original_span`, `corrected_span`, `corrected_sentence`, `category_key`, `explanation_en`, `confidence`; `pattern_key` optional, filled in Phase 1), its JSON schema, and `review_sentence(chat_model, sentence, level, categories, threshold) -> list[Mistake]` that drops results below the threshold and accepts "no mistakes". A suggestion whose `category_key` is not in the category list is dropped and logged (not raised), so one bad item does not lose the rest. Prompt in `src/fehlerheft/prompts/review.md` with a header naming the requirements it serves and the SPEC.md §6 review behaviour. Package data (TOML, prompt) is included in the wheel. | FR3 (partial), FR3.1 (partial: learner editing in Phase 1), FR7.3 (partial), NFR6 | Tests with `FakeChatModel`: valid output, empty list, below-threshold filtering, unknown category dropped, malformed JSON raises the module error; `uv build` wheel contains the data files |
+| 6 | **Evaluation set** (implementer override `opus`/`medium`). `tests/data/corrections_de.toml`: at least 50 learner sentences at A1/A2 with known mistakes (each with the original span, one or more accepted corrected spans, an accepted corrected sentence and a category key from Task 5) and at least 15 correct sentences. Spread across all categories, with several Perfekt-auxiliary and article/gender items. A schema test checks counts, category keys and that every original span occurs in its sentence. | NFR6, FR3.1 (partial) | Schema test passes; owner spot-check is Task 9 |
+| 7 | **`eval-corrections [--model …]`.** `src/fehlerheft/eval_corrections.py` + CLI subcommand. Runs `review_sentence` over the evaluation set with `OllamaChatModel` (or an injected model in tests). A suggestion is *matched* when its normalised `corrected_span` equals an accepted corrected span of an expected mistake in that sentence. Reports: matched precision (a lower bound: unmatched suggestions are listed for the owner to judge), recall, false positives on the correct sentences, per-category counts, total and per-sentence time (NFR5 proxy). `--out PATH` writes a Markdown report with an "unmatched suggestions" table the owner can mark right or wrong. `--model` may be repeated to compare candidates in one run, unloading each (`keep_alive: 0`) before the next (NFR4). | NFR5, NFR6, FR7.1 | Tests with `FakeChatModel` on a small `tmp_path` set: precision, recall, false positives, timing, report file; an `ollama`-marked run on three sentences |
+| 8 | **`eval-live --model … <audio folder>`.** `src/fehlerheft/eval_live.py` + CLI subcommand: the data for choosing the live model (NFR3, NFR4). Loads `FasterWhisperTranscriber`, then for each candidate model runs about 5 turns: transcribe one recording from the folder, send it to the model with a short placeholder A2 partner prompt, time STT and LLM separately. Reports per model: median and maximum STT + LLM time (TTS is added in Phase 2, so this is a lower bound for NFR3), and the VRAM Ollama reports for the loaded model (`GET /api/ps`, `size_vram`), plus total GPU memory used from `nvidia-smi` if it is on `PATH` (optional; missing is reported, not fatal). Unloads each model (`keep_alive: 0`) before the next. | NFR3, NFR4, FR7.1 | Tests with `FakeTranscriber`, `FakeChatModel` and `httpx.MockTransport` for `/api/ps`; the `nvidia-smi` probe is injected |
+| 9 | **NEEDS YOU: environment, recordings, evaluations, model choice.** Exact steps are in `todo.md`. Owner fixes everything `fehlerheft doctor` reports; records about 20 sentences with deliberate mistakes; runs `eval-stt`, `eval-live` and `eval-corrections` for the QU-8 candidates; spot-checks `corrections_de.toml`; confirms the live and review models (QU-8) and answers QU-6, QU-7, QU-9. | QU-6, QU-7, QU-8, QU-9 | Owner reports the numbers |
+| 10 | **Record the spike results** (after Task 9). Add the STT survival rate, word error rate, correction precision/recall and timings, and the chosen models, to the Phase 0 section of `todo.md`'s Outcomes; write ADR-005 "Live and review models" from the results. | NFR3, NFR5, NFR6, FR7.1 | Docs only |
+
+### Order and dependencies
+
+- Checkpoint 1 Tasks 1 → 3 are sequential (rename first). Task 2 can follow Task 1. Task 4 blocks nothing.
+- Checkpoint 2: Task 1 is independent. Task 2 before Tasks 5, 7 and 8; Task 3 before Tasks 4 and 8; Task 5
+  before Tasks 6 and 7. Tasks 1–8 form the Checkpoint 2 PR. Task 9 stops the unattended run.
+- After the owner reports Task 9: Task 10 (on a small checkpoint branch `docs/phase-0-spike-results`), then the
+  acceptance-verifier, then the phase PR to `main`. The verifier does not run before Task 10, because the exit
+  criteria depend on the owner's measurements.
+- The PR from `phase-0` to `main` fails the advisory branch-naming check (SPEC.md names the phase branch
+  `phase-N`); its description says so.
