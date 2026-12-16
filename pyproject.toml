@@ -18,6 +18,13 @@ classifiers = [
     # PyPI rejects any upload with this classifier. Remove it if a project built from this template is published.
     "Private :: Do Not Upload",
 ]
+dependencies = [
+    "httpx>=0.29.0",
+    "platformdirs>=4.13.0",
+]
+
+[project.scripts]
+fehlerheft = "fehlerheft.cli:main"
 
 [project.urls]
 Homepage = "https://richard-gledhill.github.io/fehlerheft/"
