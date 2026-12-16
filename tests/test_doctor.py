@@ -1,6 +1,6 @@
 """Tests for the doctor checks.
 
-Covers: FR7, NFR2, NFR7
+Covers: FR1, FR7, NFR2, NFR4, NFR7
 """
 
 from __future__ import annotations
@@ -8,16 +8,24 @@ from __future__ import annotations
 import re
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
 
 from fehlerheft import doctor
 from fehlerheft.doctor import CheckResult, Status
+from fehlerheft.models.stt import DEFAULT_WHISPER_MODEL
 
 # region Test helpers
 
 _GB = 1024**3
+_GPU_NAMES = [
+    "CUDA devices",
+    "CUDA runtime DLLs",
+    f"Whisper model {DEFAULT_WHISPER_MODEL}",
+    "Piper voice file",
+]
 
 
 def _client(
@@ -189,18 +197,167 @@ def test_check_disk_defaults_measure_real_disk() -> None:
 
 # endregion
 
+# region check_cuda
+
+
+def test_check_cuda_device_visible_ok() -> None:
+    result = doctor.check_cuda(lambda: 1)
+    assert result.status is Status.OK
+    assert "1 CUDA device" in result.detail
+
+
+def test_check_cuda_no_device_fails_with_driver_fix() -> None:
+    result = doctor.check_cuda(lambda: 0)
+    assert result.status is Status.FAIL
+    assert "driver" in result.fix
+
+
+def test_check_cuda_import_error_fails_with_python_fix() -> None:
+    def missing() -> int:
+        msg = "No module named 'ctranslate2'"
+        raise ImportError(msg)
+
+    result = doctor.check_cuda(missing)
+    assert result.status is Status.FAIL
+    assert "3.12" in result.fix
+
+
+def test_check_cuda_probe_error_fails() -> None:
+    def broken() -> int:
+        msg = "driver too old"
+        raise RuntimeError(msg)
+
+    result = doctor.check_cuda(broken)
+    assert result.status is Status.FAIL
+    assert "driver too old" in result.detail
+
+
+def test_check_cuda_default_probe_uses_ctranslate2(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "ctranslate2", SimpleNamespace(get_cuda_device_count=lambda: 2))
+    assert doctor.check_cuda().detail.startswith("2 ")
+
+
+def test_check_cuda_default_probe_missing_package_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "ctranslate2", None)  # makes ``import ctranslate2`` raise ImportError
+    assert doctor.check_cuda().status is Status.FAIL
+
+
+# endregion
+
+# region check_cuda_dlls
+
+
+def test_check_cuda_dlls_loadable_ok() -> None:
+    loaded: list[str] = []
+    result = doctor.check_cuda_dlls(loaded.append, "Windows")
+    assert result.status is Status.OK
+    assert loaded == ["cublas64_12.dll", "cudnn64_9.dll"]
+
+
+def test_check_cuda_dlls_missing_fails_with_pip_fix() -> None:
+    def load(name: str) -> None:
+        if name.startswith("cudnn"):
+            raise OSError(name)
+
+    result = doctor.check_cuda_dlls(load, "Windows")
+    assert result.status is Status.FAIL
+    assert "cudnn64_9.dll" in result.detail
+    assert "cublas64_12.dll" not in result.detail
+    assert "nvidia-cublas-cu12 nvidia-cudnn-cu12" in result.fix
+
+
+def test_check_cuda_dlls_linux_not_checked() -> None:
+    def never(name: str) -> None:
+        raise AssertionError(name)
+
+    assert doctor.check_cuda_dlls(never, "Linux").status is Status.OK
+
+
+def test_check_cuda_dlls_default_system_uses_real_platform() -> None:
+    assert doctor.check_cuda_dlls(lambda name: None).status is Status.OK
+
+
+def test_load_dll_unknown_name_raises_os_error() -> None:
+    with pytest.raises(OSError):
+        doctor._load_dll("fehlerheft_no_such_library.dll")
+
+
+# endregion
+
+# region check_whisper_model
+
+
+def _cache_model(root: Path, with_snapshot: bool = True) -> None:
+    snapshots = root / "models--mobiuslabsgmbh--faster-whisper-large-v3-turbo" / "snapshots"
+    snapshots.mkdir(parents=True)
+    if with_snapshot:
+        (snapshots / "abc123").mkdir()
+
+
+def test_check_whisper_model_cached_ok(tmp_path: Path) -> None:
+    _cache_model(tmp_path)
+    assert doctor.check_whisper_model(tmp_path).status is Status.OK
+
+
+def test_check_whisper_model_absent_warns_about_download(tmp_path: Path) -> None:
+    result = doctor.check_whisper_model(tmp_path)
+    assert result.status is Status.WARN
+    assert "downloads" in result.fix
+
+
+def test_check_whisper_model_empty_snapshots_warns(tmp_path: Path) -> None:
+    _cache_model(tmp_path, with_snapshot=False)
+    assert doctor.check_whisper_model(tmp_path).status is Status.WARN
+
+
+def test_check_whisper_model_default_cache_follows_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _cache_model(tmp_path / "hub")
+    monkeypatch.delenv("HF_HUB_CACHE", raising=False)
+    monkeypatch.setenv("HF_HOME", str(tmp_path))
+    assert doctor.check_whisper_model().status is Status.OK
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "other"))
+    assert doctor.check_whisper_model().status is Status.WARN
+    monkeypatch.delenv("HF_HUB_CACHE")
+    monkeypatch.delenv("HF_HOME")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    assert str(tmp_path / "home") in doctor.check_whisper_model().detail
+
+
+# endregion
+
+# region check_voice_file
+
+
+def test_check_voice_file_present_ok(tmp_path: Path) -> None:
+    voice = tmp_path / "de.onnx"
+    voice.write_bytes(b"x")
+    assert doctor.check_voice_file(voice).status is Status.OK
+
+
+def test_check_voice_file_missing_warns(tmp_path: Path) -> None:
+    assert doctor.check_voice_file(tmp_path / "de.onnx").status is Status.WARN
+
+
+def test_check_voice_file_not_configured_warns() -> None:
+    result = doctor.check_voice_file(None)
+    assert result.status is Status.WARN
+    assert "not configured" in result.detail
+
+
+# endregion
+
 # region run_checks
 
 
 def test_run_checks_lists_every_check_in_order() -> None:
     results = doctor.run_checks(_client(tags=["m:1"]), "http://o", "http://t", ["m:1"])
     names = [r.name for r in results]
-    assert names == ["Python and platform", "Ollama", "Model m:1", "TTS server", "Disk space"]
+    assert names == ["Python and platform", "Ollama", "Model m:1", "TTS server", "Disk space", *_GPU_NAMES]
 
 
 def test_run_checks_no_models_checks_only_reachability() -> None:
     names = [r.name for r in doctor.run_checks(_client())]
-    assert names == ["Python and platform", "Ollama", "TTS server", "Disk space"]
+    assert names == ["Python and platform", "Ollama", "TTS server", "Disk space", *_GPU_NAMES]
 
 
 # endregion

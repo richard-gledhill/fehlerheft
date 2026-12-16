@@ -1,0 +1,3 @@
+"""Minimal stubs for the parts of CTranslate2 that Fehlerheft uses."""
+
+def get_cuda_device_count() -> int: ...

@@ -1,9 +1,11 @@
 """Tests for the command-line entry point.
 
-Covers: FR7, NFR2, NFR7
+Covers: FR1, FR7, NFR2, NFR7
 """
 
 from __future__ import annotations
+
+from pathlib import Path
 
 import httpx
 import pytest
@@ -58,13 +60,25 @@ def test_main_doctor_failure_exit_nonzero(monkeypatch: pytest.MonkeyPatch, capsy
 def test_main_doctor_defaults_passed_to_checks(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _patch(monkeypatch, [])
     cli.main(["doctor"])
-    assert calls.args == (doctor.DEFAULT_OLLAMA_URL, doctor.DEFAULT_TTS_URL, [])
+    assert calls.args == (doctor.DEFAULT_OLLAMA_URL, doctor.DEFAULT_TTS_URL, [], None)
 
 
 def test_main_doctor_options_passed_to_checks(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _patch(monkeypatch, [])
-    cli.main(["doctor", "--ollama-url", "http://o", "--tts-url", "http://t", "--model", "a", "--model", "b"])
-    assert calls.args == ("http://o", "http://t", ["a", "b"])
+    cli.main([
+        "doctor",
+        "--ollama-url",
+        "http://o",
+        "--tts-url",
+        "http://t",
+        "--model",
+        "a",
+        "--model",
+        "b",
+        "--voice-file",
+        "v.onnx",
+    ])
+    assert calls.args == ("http://o", "http://t", ["a", "b"], Path("v.onnx"))
 
 
 def test_main_doctor_unreachable_services_exit_nonzero(
@@ -94,6 +108,7 @@ def test_main_doctor_help_lists_options(capsys: pytest.CaptureFixture[str]) -> N
     out = capsys.readouterr().out
     assert "--ollama-url" in out
     assert "--model" in out
+    assert "--voice-file" in out
 
 
 # endregion

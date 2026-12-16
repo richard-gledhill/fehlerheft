@@ -1,0 +1,54 @@
+# Mistake categories for German (FR3.1, FR7.3).
+#
+# Each [[categories]] entry needs:
+#   key          stable slug (lowercase letters, digits, underscores). Stored with every mistake: never rename one.
+#   name         short English name shown to the learner.
+#   description  one line telling the review model (and the learner) what belongs here.
+#
+# The descriptions draw the boundaries between neighbouring categories, so the review model files the same error
+# the same way every time. Order here is the order shown to the learner.
+
+[[categories]]
+key = "word_order"
+name = "Word order"
+description = "A word in the wrong place: the verb not second in a main clause, not last in a subordinate clause (weil, dass, wenn), a separable prefix or participle not at the end, or nicht in the wrong place."
+
+[[categories]]
+key = "case"
+name = "Case"
+description = "The noun's gender is right but the case form is wrong: article, pronoun or adjective ending in the wrong case (den/dem/der, ihn/ihm), including the case required after a preposition or verb."
+
+[[categories]]
+key = "article_gender"
+name = "Article and gender"
+description = "The wrong gender for a noun (der/die/das, ein/eine), or an article that is missing or should not be there."
+
+[[categories]]
+key = "verb_conjugation"
+name = "Verb conjugation"
+description = "A wrong verb form: the ending does not match the subject, a wrong stem (e.g. du sprichst), or a wrong past participle (gegeht instead of gegangen)."
+
+[[categories]]
+key = "perfekt_auxiliary"
+name = "Perfekt auxiliary"
+description = "haben used where the Perfekt needs sein, or sein where it needs haben (ich habe gegangen instead of ich bin gegangen)."
+
+[[categories]]
+key = "vocabulary"
+name = "Vocabulary"
+description = "A word that does not exist, an English word, or a real German word that means something else here (e.g. bekommen for become)."
+
+[[categories]]
+key = "prepositions"
+name = "Prepositions"
+description = "The wrong preposition, or a missing one (in/nach/zu with places, an/auf, seit/für with time); a right preposition with the wrong case belongs under case."
+
+[[categories]]
+key = "spelling"
+name = "Spelling"
+description = "A misspelled word, including a noun not capitalised, a missing umlaut or ß, or words wrongly joined or split."
+
+[[categories]]
+key = "other"
+name = "Other"
+description = "A real grammatical error that fits none of the categories above, such as a wrong plural form or a wrong comparative."

@@ -1,0 +1,144 @@
+"""The ``Transcriber`` seam and its faster-whisper adapter.
+
+Serves FR1 (speech in, text out), FR7 (local defaults), NFR2 (nothing leaves the machine once the model is cached)
+and NFR4 (the model is loaded lazily and freed by :meth:`FasterWhisperTranscriber.unload`). ``faster_whisper`` is
+imported inside the function that needs it, so the CLI starts fast and Python versions without CTranslate2 wheels
+still import this module.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol
+
+from fehlerheft.models.chat import ModelError
+
+_logger = logging.getLogger(__name__)
+
+# region Constants and types
+
+DEFAULT_WHISPER_MODEL = "large-v3-turbo"
+DEFAULT_DEVICE = "cuda"
+DEFAULT_COMPUTE_TYPE = "float16"
+DEFAULT_LANGUAGE = "de"
+_MS_PER_S = 1000.0
+
+
+@dataclass(frozen=True)
+class Transcription:
+    """The result of transcribing one audio file."""
+
+    text: str
+    elapsed_ms: float
+
+
+class Transcriber(Protocol):
+    """A speech-to-text model that turns an audio file into text."""
+
+    def transcribe(self, audio_path: Path) -> Transcription:
+        """Transcribe an audio file.
+
+        Args:
+            audio_path: File in any format faster-whisper's decoder reads (``.wav``, ``.m4a``, ``.mp3``, ``.ogg``,
+                ``.webm``).
+
+        Returns:
+            The recognised text and the time it took in milliseconds.
+        """
+        ...
+
+
+class _Segment(Protocol):
+    text: str
+
+
+class _WhisperModel(Protocol):
+    def transcribe(self, audio: str, language: str | None = ...) -> tuple[Iterable[_Segment], Any]: ...
+
+
+ModelFactory = Callable[[], _WhisperModel]
+"""Builds the Whisper model; tests pass a stand-in."""
+
+# endregion
+
+# region Public API
+
+
+class FasterWhisperTranscriber:
+    """:class:`Transcriber` backed by faster-whisper, run on the local GPU."""
+
+    def __init__(
+        self,
+        model_name: str = DEFAULT_WHISPER_MODEL,
+        *,
+        device: str = DEFAULT_DEVICE,
+        compute_type: str = DEFAULT_COMPUTE_TYPE,
+        language: str = DEFAULT_LANGUAGE,
+        model_factory: ModelFactory | None = None,
+    ) -> None:
+        """Create the adapter without loading the model.
+
+        Args:
+            model_name: faster-whisper model name or path.
+            device: ``cuda`` or ``cpu``.
+            compute_type: CTranslate2 compute type, such as ``float16``.
+            language: Language code the speech is in; skips language detection.
+            model_factory: Builds the model on first use; tests inject a stand-in.
+        """
+        self._language = language
+        self._factory = model_factory or (lambda: _load_whisper(model_name, device, compute_type))
+        self._model: _WhisperModel | None = None
+
+    def transcribe(self, audio_path: Path) -> Transcription:
+        """Transcribe an audio file, loading the model on first use.
+
+        Args:
+            audio_path: Audio file to read.
+
+        Returns:
+            The text (segments joined, whitespace trimmed) and the elapsed milliseconds, model load included.
+
+        Raises:
+            ModelError: The file is missing, faster-whisper is not installed, or loading or decoding failed.
+        """
+        if not audio_path.is_file():
+            msg = f"Audio file not found: {audio_path}"
+            raise ModelError(msg)
+        start = time.perf_counter()
+        try:
+            if self._model is None:
+                self._model = self._factory()
+            segments, _info = self._model.transcribe(str(audio_path), language=self._language)
+            text = "".join(segment.text for segment in segments).strip()
+        except ModelError:
+            raise
+        except Exception as exc:  # faster-whisper and CTranslate2 raise many unrelated types.
+            msg = f"Transcription of {audio_path} failed: {exc}"
+            raise ModelError(msg) from exc
+        return Transcription(text=text, elapsed_ms=(time.perf_counter() - start) * _MS_PER_S)
+
+    def unload(self) -> None:
+        """Drop the model so its GPU memory can be freed (NFR4)."""
+        self._model = None
+
+
+# endregion
+
+# region Helpers
+
+
+def _load_whisper(model_name: str, device: str, compute_type: str) -> _WhisperModel:
+    # Lazy: heavy import, and absent on Python 3.15.
+    try:
+        from faster_whisper import WhisperModel
+    except ImportError as exc:
+        msg = "faster-whisper is not installed (it has no Python 3.15 support yet). Use Python 3.12."
+        raise ModelError(msg) from exc
+    return WhisperModel(model_name, device=device, compute_type=compute_type)
+
+
+# endregion

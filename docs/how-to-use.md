@@ -77,6 +77,72 @@ only until Phase 2), and free disk space in the user data folder. `--model` may 
 to `http://127.0.0.1:11434` and `--tts-url` to `http://127.0.0.1:5000`. GPU, CUDA and voice-file checks arrive in
 Phase 0 Checkpoint 2.
 
+### Measure speech-to-text with `eval-stt`
+
+```bash
+uv run fehlerheft eval-stt <folder> [--json PATH]
+```
+
+Answers the project's riskiest question: does speech-to-text keep the mistakes you make, or quietly correct them?
+Record yourself saying sentences that contain deliberate mistakes, and put them in one folder as pairs:
+
+- `NN.<audio>`: the recording, as `.wav`, `.m4a`, `.mp3`, `.ogg`, `.webm` or `.flac` (for example `01.wav`).
+- `NN.txt`: what you actually said, with each deliberate mistake in square brackets, for example
+  `Gestern [habe] ich ins Kino [gegeht].`. The brackets are removed to get the reference text.
+
+Reference and transcript are lower-cased, stripped of punctuation (umlauts and ß are kept) and aligned word by word. A
+mistake *survives* only if every word inside its brackets was transcribed as the same word at that position; the same
+word appearing elsewhere in the transcript does not count. The command prints one row per file (transcript, mistakes
+survived out of total, word error rate, speech-to-text time in milliseconds) and a total row. The first file includes
+loading the Whisper model, so it is marked `*` (cold): it stays in the table but is left out of the STT time total and
+the median shown below it. With a single file there is no warm time. `--json PATH` also writes the same data as JSON
+(`total.stt_ms` and `total.median_stt_ms` are warm; `total.cold_stt_ms` is the first file). Missing partners, malformed brackets and failed transcriptions are listed under "Problems"
+and skipped; the exit code is non-zero only when no file could be scored. It uses the local faster-whisper model, so
+it needs the GPU setup that `doctor` checks.
+
+### Compare live models with `eval-live`
+
+```bash
+uv run fehlerheft eval-live <folder> --model NAME [--model NAME2 ...] [--turns 5] [--ollama-url URL] [--json PATH]
+```
+
+Gives the numbers for choosing the live conversation model. Point it at a folder of recordings (any audio files; no
+`.txt` needed). Whisper is loaded once. For each model it runs `--turns` turns (default 5): transcribe one recording
+(cycling through the folder), send the transcript with a short placeholder German A2 partner prompt to the model, and
+time speech-to-text and the model separately. The first turn includes loading the model, so it is shown as the cold
+turn and left out of the median and maximum. Per model the command prints the median and maximum of STT, LLM and
+STT+LLM in milliseconds, the GPU memory Ollama reports for the model (`/api/ps`), and, if `nvidia-smi` is on your
+`PATH`, the memory in use on the whole GPU and whether Whisper plus the model fit in 16 GB. Without `nvidia-smi` that
+part says "not available"; the rest still runs. Each model is unloaded before the next one starts. STT+LLM is a lower
+bound for the response time: text-to-speech is added in Phase 2. Use `--turns 2` or more to get a median. The exit
+code is non-zero when a model could not be run at all or any problem is listed.
+
+### Score review models with `eval-corrections`
+
+```bash
+uv run fehlerheft eval-corrections --model NAME [--model NAME2 ...] [--data PATH] [--threshold 0.7] [--ollama-url URL] [--out PATH] [--json PATH]
+```
+
+Runs the review over the German evaluation set and reports how good the corrections are and how long they take. The
+set is not part of the installed package, so `--data` defaults to `tests/data/corrections_de.toml` **resolved from the
+current directory**: run the command from the repository root, or pass `--data`. If the file is missing the command
+says so and exits with code 2.
+
+A suggestion counts as *matched* when its corrected span equals an accepted corrected span of an expected mistake in
+that sentence (case, extra spaces and trailing punctuation are ignored), or when its corrected sentence equals an
+accepted corrected sentence and its original span overlaps the expected one. Each expected mistake is matched at most
+once. Per model the command prints: suggestions and matched, matched precision (a **lower bound**, because a suggestion
+the data did not list may still be right), recall (expected mistakes found, overall and per category), false positives
+(correct sentences for which the model suggested anything, as a count and a rate), how many reviews failed (counted,
+not fatal), and time: total, the cold first sentence (includes loading the model, left out of the rest), the median and
+maximum per sentence, and an estimate of the review time for 20 learner turns (warm median x 20; an estimate, not a
+measurement). Each model is unloaded before the next one starts.
+
+`--out PATH` writes a Markdown report that ends with an "Unmatched suggestions" table (model, id, sentence, original
+to corrected, category, explanation) and a blank "Right? (y/n)" column for you to fill in; the right ones raise the real
+precision. `--json PATH` writes the same numbers as JSON. The exit code is non-zero only when no model reviewed a
+single sentence.
+
 ### Preview the documentation
 
 ```bash
