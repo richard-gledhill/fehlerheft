@@ -77,6 +77,27 @@ only until Phase 2), and free disk space in the user data folder. `--model` may 
 to `http://127.0.0.1:11434` and `--tts-url` to `http://127.0.0.1:5000`. GPU, CUDA and voice-file checks arrive in
 Phase 0 Checkpoint 2.
 
+### Measure speech-to-text with `eval-stt`
+
+```bash
+uv run fehlerheft eval-stt <folder> [--json PATH]
+```
+
+Answers the project's riskiest question: does speech-to-text keep the mistakes you make, or quietly correct them?
+Record yourself saying sentences that contain deliberate mistakes, and put them in one folder as pairs:
+
+- `NN.<audio>`: the recording, as `.wav`, `.m4a`, `.mp3`, `.ogg`, `.webm` or `.flac` (for example `01.wav`).
+- `NN.txt`: what you actually said, with each deliberate mistake in square brackets, for example
+  `Gestern [habe] ich ins Kino [gegeht].`. The brackets are removed to get the reference text.
+
+Reference and transcript are lower-cased, stripped of punctuation (umlauts and ß are kept) and aligned word by word. A
+mistake *survives* only if every word inside its brackets was transcribed as the same word at that position; the same
+word appearing elsewhere in the transcript does not count. The command prints one row per file (transcript, mistakes
+survived out of total, word error rate, speech-to-text time in milliseconds) and a total row. `--json PATH` also writes
+the same data as JSON. Missing partners, malformed brackets and failed transcriptions are listed under "Problems"
+and skipped; the exit code is non-zero only when no file could be scored. It uses the local faster-whisper model, so
+it needs the GPU setup that `doctor` checks.
+
 ### Preview the documentation
 
 ```bash

@@ -11,7 +11,7 @@ import logging
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from fehlerheft import doctor
+from fehlerheft import doctor, eval_stt
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -55,4 +55,19 @@ def _run_doctor(args: argparse.Namespace) -> int:
     return 1 if doctor.has_failure(results) else 0
 
 
-_COMMANDS: list[Callable[[argparse._SubParsersAction[argparse.ArgumentParser]], None]] = [_add_doctor]
+def _add_eval_stt(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    p = sub.add_parser("eval-stt", help="measure how many deliberate mistakes survive transcription")
+    p.add_argument("folder", type=Path, help="folder of NN.<audio> and NN.txt pairs")
+    p.add_argument("--json", type=Path, default=None, metavar="PATH", help="also write the results as JSON")
+    p.set_defaults(func=_run_eval_stt)
+
+
+def _run_eval_stt(args: argparse.Namespace) -> int:
+    report = eval_stt.evaluate(args.folder)
+    print(eval_stt.format_report(report))
+    if args.json is not None:
+        args.json.write_text(eval_stt.to_json(report), encoding="utf-8")
+    return 0 if report.files else 1
+
+
+_COMMANDS: list[Callable[[argparse._SubParsersAction[argparse.ArgumentParser]], None]] = [_add_doctor, _add_eval_stt]

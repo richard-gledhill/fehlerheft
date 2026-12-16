@@ -105,6 +105,14 @@ disk space for your data.
 | `--ollama-url URL` | `http://127.0.0.1:11434` | Where Ollama is listening. |
 | `--tts-url URL` | `http://127.0.0.1:5000` | Where the text-to-speech server is listening. |
 
+Measure how many deliberate mistakes survive speech-to-text (a folder of `NN.<audio>` and `NN.txt` pairs, with each
+mistake in square brackets in the `.txt`; the format is described in
+[docs/how-to-use.md](https://github.com/richard-gledhill/fehlerheft/blob/main/docs/how-to-use.md)):
+
+```bash
+uv run fehlerheft eval-stt <folder> [--json PATH]
+```
+
 Planned, not built yet:
 
 ```bash
