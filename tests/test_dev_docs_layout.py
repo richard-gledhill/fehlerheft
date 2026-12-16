@@ -36,7 +36,7 @@ def test_dev_docs_template_has_no_jinja_markers(template: str) -> None:
     assert "{%" not in text
 
 
-def test_dev_docs_agent_files_belong_to_spec() -> None:
+def test_dev_docs_plan_and_todo_require_spec() -> None:
     # The template shipped without plan.md/todo.md; in this project the agent workflows create them for the
     # current SPEC.md (AGENTS.md "Development docs location"), so they may exist only alongside it.
     plan_dir = DEV_DOCS / "plan"

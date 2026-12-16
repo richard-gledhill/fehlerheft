@@ -21,8 +21,6 @@ import platformdirs
 
 _logger = logging.getLogger(__name__)
 
-# region Constants and types
-
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 DEFAULT_TTS_URL = "http://127.0.0.1:5000"
 MIN_PYTHON = (3, 12)
@@ -51,10 +49,6 @@ class CheckResult:
 
 DiskUsage = Callable[[Path], int]
 """Returns the free bytes on the volume holding the path."""
-
-# endregion
-
-# region Public API
 
 
 def check_python(
@@ -154,7 +148,7 @@ def check_disk(
     Returns:
         OK or FAIL with the free space in the detail.
     """
-    target = path or Path(platformdirs.user_data_dir("fehlerheft"))
+    target = path or Path(platformdirs.user_data_dir("fehlerheft", appauthor=False))
     probe = free_bytes or (lambda p: shutil.disk_usage(p).free)
     existing = target
     while not existing.exists() and existing != existing.parent:
@@ -187,6 +181,8 @@ def run_checks(
     results.extend(check_ollama(client, ollama_url, models or []))
     results.append(check_tts(client, tts_url))
     results.append(check_disk())
+    for r in results:
+        _logger.debug("check %s: %s (%s)", r.name, r.status.value, r.detail)
     return results
 
 
@@ -211,13 +207,21 @@ def format_report(results: list[CheckResult]) -> str:
 
 
 def has_failure(results: list[CheckResult]) -> bool:
-    """Return True when any check failed (warnings do not count)."""
+    """Report whether any check failed.
+
+    Args:
+        results: Results from :func:`run_checks`.
+
+    Returns:
+        True when any check has status FAIL; warnings do not count.
+    """
     return any(r.status is Status.FAIL for r in results)
 
 
 def make_client() -> httpx.Client:
-    """Build the HTTP client doctor uses, with a short timeout."""
+    """Build the HTTP client doctor uses, with a short timeout.
+
+    Returns:
+        A client whose requests time out after a few seconds.
+    """
     return httpx.Client(timeout=_HTTP_TIMEOUT_S)
-
-
-# endregion

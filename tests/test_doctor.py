@@ -5,9 +5,12 @@ Covers: FR7, NFR2, NFR7
 
 from __future__ import annotations
 
+import re
+import sys
 from pathlib import Path
 
 import httpx
+import pytest
 
 from fehlerheft import doctor
 from fehlerheft.doctor import CheckResult, Status
@@ -17,8 +20,12 @@ from fehlerheft.doctor import CheckResult, Status
 _GB = 1024**3
 
 
-def _client(handler: httpx.MockTransport | None = None, tags: list[str] | None = None) -> httpx.Client:
+def _client(
+    handler: httpx.MockTransport | None = None, tags: list[str] | None = None, seen: list[httpx.Request] | None = None
+) -> httpx.Client:
     def respond(request: httpx.Request) -> httpx.Response:
+        if seen is not None:
+            seen.append(request)
         return httpx.Response(200, json={"models": [{"name": n} for n in tags or []]})
 
     return httpx.Client(transport=handler or httpx.MockTransport(respond))
@@ -58,7 +65,9 @@ def test_check_python_unsupported_platform_fails() -> None:
 
 
 def test_check_python_defaults_use_running_interpreter() -> None:
-    assert doctor.check_python().name == "Python and platform"
+    result = doctor.check_python()
+    assert result.status is Status.OK
+    assert f"Python {sys.version_info.major}.{sys.version_info.minor}" in result.detail
 
 
 # endregion
@@ -69,6 +78,28 @@ def test_check_python_defaults_use_running_interpreter() -> None:
 def test_check_ollama_models_pulled_ok() -> None:
     results = doctor.check_ollama(_client(tags=["qwen3:8b", "llama3:latest"]), "http://x", ["qwen3:8b", "llama3"])
     assert [r.status for r in results] == [Status.OK, Status.OK, Status.OK]
+
+
+def test_check_ollama_requests_api_tags() -> None:
+    seen: list[httpx.Request] = []
+    doctor.check_ollama(_client(seen=seen), "http://x", [])
+    assert [r.url.path for r in seen] == ["/api/tags"]
+
+
+def test_check_ollama_trailing_slash_url_requests_api_tags() -> None:
+    seen: list[httpx.Request] = []
+    doctor.check_ollama(_client(seen=seen), "http://x/", [])
+    assert [str(r.url) for r in seen] == ["http://x/api/tags"]
+
+
+def test_check_ollama_untagged_name_does_not_match_other_tag() -> None:
+    results = doctor.check_ollama(_client(tags=["qwen3:8b"]), "http://x", ["qwen3"])
+    assert results[1].status is Status.FAIL
+
+
+def test_check_ollama_untagged_pulled_matches_latest_only() -> None:
+    results = doctor.check_ollama(_client(tags=["llama3:latest"]), "http://x", ["llama3", "llama3:8b"])
+    assert [r.status for r in results[1:]] == [Status.OK, Status.FAIL]
 
 
 def test_check_ollama_model_missing_fails_with_pull_fix() -> None:
@@ -149,7 +180,11 @@ def test_check_disk_missing_folder_measures_nearest_parent(tmp_path: Path) -> No
 
 
 def test_check_disk_defaults_measure_real_disk() -> None:
-    assert doctor.check_disk(min_gb=0).status is Status.OK
+    result = doctor.check_disk(min_gb=0)
+    assert result.status is Status.OK
+    match = re.match(r"([\d.]+) GB free", result.detail)
+    assert match
+    assert float(match.group(1)) > 0
 
 
 # endregion
@@ -164,7 +199,8 @@ def test_run_checks_lists_every_check_in_order() -> None:
 
 
 def test_run_checks_no_models_checks_only_reachability() -> None:
-    assert len(doctor.run_checks(_client())) == 4
+    names = [r.name for r in doctor.run_checks(_client())]
+    assert names == ["Python and platform", "Ollama", "TTS server", "Disk space"]
 
 
 # endregion
@@ -189,9 +225,9 @@ def test_format_report_prints_fix_only_for_non_ok() -> None:
 # region has_failure
 
 
-def test_has_failure_warnings_do_not_count() -> None:
-    assert not doctor.has_failure([CheckResult("A", Status.WARN, "")])
-    assert doctor.has_failure([CheckResult("A", Status.FAIL, "")])
+@pytest.mark.parametrize(("status", "expected"), [(Status.OK, False), (Status.WARN, False), (Status.FAIL, True)])
+def test_has_failure_status_only_fail_counts(status: Status, expected: bool) -> None:
+    assert doctor.has_failure([CheckResult("A", status, "")]) is expected
 
 
 # endregion

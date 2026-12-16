@@ -41,9 +41,12 @@ def test_main_doctor_all_ok_exit_zero(monkeypatch: pytest.MonkeyPatch, capsys: p
     assert "[OK  ] A: fine" in capsys.readouterr().out
 
 
-def test_main_doctor_warning_exit_zero(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_main_doctor_warning_exit_zero(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     _patch(monkeypatch, [CheckResult("A", Status.WARN, "meh", "try")])
     assert cli.main(["doctor"]) == 0
+    out = capsys.readouterr().out
+    assert "[WARN] A: meh" in out
+    assert "fix: try" in out
 
 
 def test_main_doctor_failure_exit_nonzero(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -62,6 +65,19 @@ def test_main_doctor_options_passed_to_checks(monkeypatch: pytest.MonkeyPatch) -
     calls = _patch(monkeypatch, [])
     cli.main(["doctor", "--ollama-url", "http://o", "--tts-url", "http://t", "--model", "a", "--model", "b"])
     assert calls.args == ("http://o", "http://t", ["a", "b"])
+
+
+def test_main_doctor_unreachable_services_exit_nonzero(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    monkeypatch.setattr(doctor, "make_client", lambda: httpx.Client(transport=httpx.MockTransport(refuse)))
+    assert cli.main(["doctor"]) != 0
+    out = capsys.readouterr().out
+    assert "[FAIL] Ollama" in out
+    assert "fix:" in out
 
 
 def test_main_no_command_exits_with_usage_error(capsys: pytest.CaptureFixture[str]) -> None:

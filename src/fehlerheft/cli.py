@@ -12,10 +12,6 @@ from collections.abc import Callable, Sequence
 
 from fehlerheft import doctor
 
-_logger = logging.getLogger(__name__)
-
-# region Public API
-
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the command line.
@@ -32,11 +28,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     return int(args.func(args))
 
 
-# endregion
-
-# region Helpers
-
-
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="fehlerheft", description="Fehlerheft, a German speaking tutor.")
     sub = parser.add_subparsers(dest="command", required=True, metavar="command")
@@ -45,6 +36,8 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+# ``_SubParsersAction`` is private in argparse; it is the only name for the object ``add_subparsers`` returns,
+# so annotations use it (mypy needs the annotation, nothing is called on it beyond the public ``add_parser``).
 def _add_doctor(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p = sub.add_parser("doctor", help="check the local setup and print fixes")
     p.add_argument("--ollama-url", default=doctor.DEFAULT_OLLAMA_URL, help="Ollama base URL (default: %(default)s)")
@@ -61,5 +54,3 @@ def _run_doctor(args: argparse.Namespace) -> int:
 
 
 _COMMANDS: list[Callable[[argparse._SubParsersAction[argparse.ArgumentParser]], None]] = [_add_doctor]
-
-# endregion
