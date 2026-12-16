@@ -36,10 +36,14 @@ def test_dev_docs_template_has_no_jinja_markers(template: str) -> None:
     assert "{%" not in text
 
 
-def test_dev_docs_agent_files_not_shipped() -> None:
-    # Created later by the agent workflows, not shipped.
-    assert not (DEV_DOCS / "plan" / "plan.md").exists()
-    assert not (DEV_DOCS / "plan" / "todo.md").exists()
+def test_dev_docs_plan_and_todo_require_spec() -> None:
+    # The template shipped without plan.md/todo.md; in this project the agent workflows create them for the
+    # current SPEC.md (AGENTS.md "Development docs location"), so they may exist only alongside it.
+    plan_dir = DEV_DOCS / "plan"
+    if (plan_dir / "plan.md").exists() or (plan_dir / "todo.md").exists():
+        assert (plan_dir / "SPEC.md").is_file()
+        assert (plan_dir / "plan.md").is_file()
+        assert (plan_dir / "todo.md").is_file()
 
 
 @pytest.mark.parametrize("old_path", ["SPEC.md", "tasks", OLD_PLAN_DIR])

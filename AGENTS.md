@@ -4,12 +4,19 @@ This file provides guidance to AI Agents and Claude Code (claude.ai/code) when w
 
 ## What this is
 
-<One paragraph: what the project does, who it is for, and its key guarantees or constraints.>
+Fehlerheft ("mistake notebook") is a local, private German speaking tutor for A1-B1 learners. The learner holds
+short spoken conversations with an AI partner at their level, reviews the mistakes afterwards, and a mistake memory
+steers later sessions towards the patterns they get wrong most often. Key guarantees: everything (speech-to-text,
+language model, text-to-speech, storage) runs on the learner's own computer and no learner data leaves it (NFR1);
+it runs natively on Windows 11 (NFR7); the code is MIT-licensed, so no GPL package is ever imported (ADR-003).
+The requirements are in
+[docs/development/requirements/speaking-tutor-prd.md](docs/development/requirements/speaking-tutor-prd.md) and the
+build plan for the first release is [docs/development/plan/SPEC.md](docs/development/plan/SPEC.md).
 Full design rationale: [docs/development/architecture/](docs/development/architecture/README.md).
-Domain language (<key terms>) is defined in [CONTEXT.md](CONTEXT.md) — use those terms.
+Domain language (turn, session, mistake, pattern, focus pattern, recast, review) is defined in [CONTEXT.md](CONTEXT.md) — use those terms.
 
 **Before assuming a described feature is fully wired, check
-[docs/development/<roadmap>.md](docs/development/<roadmap>.md)** — it tracks what's
+[docs/development/plan/todo.md](docs/development/plan/todo.md)** — it tracks what's
 actually implemented vs. still partial or deferred. See
 [docs/development/README.md](docs/development/README.md) for the full doc index.
 
@@ -95,57 +102,100 @@ Check it is linked with `gh repo view --json projectsV2`; if no project is linke
 
 ```bash
 make install    # uv sync + install pre-commit hooks
-make check      # uv lock --locked, pre-commit run -a, <type checker>, <dependency checker>
+make check      # uv lock --locked, pre-commit run -a, mypy, deptry src
 make test       # pytest --doctest-modules --cov --cov-report=term-missing
-make docs       # <docs tool> serve
-make <target>   # <project-specific target, e.g. regenerate a schema or diagram>
-make build      # build the release artefacts into dist/ and check them
+make docs       # mkdocs serve
+make docs-test  # mkdocs build -s (fails on any warning)
+make build      # build the sdist and wheel into dist/
+uv run fehlerheft doctor   # check the local setup (Ollama, TTS server, disk); see README Usage
 ```
 
 Single test / narrower run:
 
 ```bash
-uv run pytest tests/<path>/test_<module>.py -k some_case
+uv run pytest tests/test_doctor.py -k some_case
 ```
 
-<If a uv workspace:> run one package's own checks (e.g. what `make check` does per-package for deptry):
+Tests that need hardware or a running service are marked `gpu`, `ollama` or `tts` and are excluded by default
+(`addopts`). The plan's convention (the markers are registered in Phase 0 Checkpoint 2) is to run them on the
+owner's machine with `uv run pytest -m gpu` (or `-m ollama`, `-m tts`); the default `make test` never needs a GPU,
+Ollama, a microphone or the network.
 
-```bash
-cd packages/<package> && uv run deptry src
-```
-
-`tox.ini` runs the same pytest + type-check pass across Python <min>–<max>; `make check`/`make test` on
+`tox.ini` runs the same pytest + type-check pass across Python 3.12–3.15; `make check`/`make test` on
 your local interpreter are what you want day to day.
 
 ## Architecture
 
-<Layout in one sentence: single package, or a uv workspace and how the packages depend on each other.>
+Single package `src/fehlerheft` (not a uv workspace), a local FastAPI web app plus a CLI, with every model behind a
+seam. Planned modules are from SPEC.md §5.1; check `src/fehlerheft/` and `docs/development/plan/todo.md` for what
+exists.
 
 ```
-<src/package/>     # <what lives here>
-<tests/>           # <how tests mirror the source layout>
+src/fehlerheft/    # the package (import name and distribution name are both `fehlerheft`)
+tests/             # pytest; test files mirror the modules, see conventions.md
+docs/              # MkDocs site (user docs); docs/development/ is not published
 ```
 
-**Names.** <Distribution vs import names, namespace packages, and any import rule agents must follow.>
+**Names.** The distribution and import name are both `fehlerheft`; the console script is `fehlerheft`
+(`fehlerheft.cli:main`). Never import a GPL-licensed package (ADR-003): the Piper TTS engine is GPL, so Fehlerheft
+only talks to it over HTTP as a separate process.
 
-<Tooling config that depends on the layout: coverage, mypy, deptry.>
+Tooling follows the layout: coverage measures `src` (branch coverage, at least 90%), mypy checks `src`, and
+`deptry src` checks dependencies. All run through `make check` and `make test`.
 
-### <Main flow or pipeline (entry point)>
+### Main flow: turn, edit, review (SPEC.md §5.2)
 
-1. **<Step / component>**: <what it does and the one thing to know about it.>
-2. **<Step / component>**: <...>
+1. **Turn.** Push-to-talk audio (or a typed turn) goes to the `Transcriber`; the turn is stored with its heard text;
+   `tutor` asks the live `ChatModel` for the partner's reply (a recast when enabled); the `Synthesizer` speaks it.
+   Each stage's milliseconds are stored on the turn. The partner replies to the heard text, never waiting for edits.
+2. **Edit.** The learner may correct any learner turn's text; that only updates the final text the review reads and
+   never triggers a new reply.
+3. **Review.** When the session ends, the review model (a different, stronger model than the live one) analyses every
+   learner turn's final text in a background task and stores proposed mistakes; the learner accepts or rejects each;
+   only accepted mistakes update pattern counts.
+4. **Focus.** At the next session start `memory` picks the top unmastered patterns, which `tutor` weaves into the
+   live prompt without naming them.
 
-### <Other major components>
+### Modules (SPEC.md §5.1)
 
-- **`<module>`**: <what it owns, and what not to reintroduce.>
+Exist now (Phase 0 Checkpoint 1):
+
+- **`cli`**: entry point, `argparse` subcommands. Add a command by writing an `_add_<name>` function and listing it
+  in `_COMMANDS`.
+- **`doctor`**: independent environment checks (Python and platform, Ollama and its models, TTS server, free disk
+  space) that take their probes as parameters, so tests use `httpx.MockTransport` and need no network.
+
+Planned (phase in brackets):
+
+- **`models`** (P0 C2, P2): the three seam `Protocol`s and their real adapters. See below.
+- **`review`** (P0 C2, P1): post-session analysis into structured `Mistake` records; may answer "no mistakes".
+- **`languages/de`** (P0 C2): data-driven `categories.toml` and `scenarios.toml`, overridable from the config folder.
+- **`prompts/`** (P0 C2): versioned prompt text files, not inline strings.
+- **`config`** (P1): settings model and loading.
+- **`store`** (P1): the SQLite schema, migrations and all SQL; nothing else writes SQL.
+- **`tutor`** (P1): builds the live prompt from level, scenario, recast setting and focus patterns; runs a turn;
+  handles help commands.
+- **`memory`** (P1): recurrence counts, focus selection and the mastery rule; pure logic over `store`.
+- **`web`** (P1, P2): FastAPI app, Jinja2 templates, vendored HTMX; binds to `127.0.0.1` only (NFR1).
+- **`audio`** (P2): session-scoped audio files, deleted at session end unless the learner keeps them.
+- **`services`** (P2): starts, checks and stops the TTS server process, and unloads and loads Ollama models so the
+  live and review models never share VRAM (NFR4).
+- **`eval_stt`, `eval_corrections`, `eval_live`** (P0 C2): the Phase 0 spike commands.
 
 ### Config resolution
 
-<Where config lives, how defaults and overrides merge, and where each setting is documented.>
+Config arrives in Phase 1 (`config`): a TOML file in the user config folder (`platformdirs`), parsed with
+`pydantic-settings`, with environment variables overriding the file (SPEC.md §3). Until then Phase 0 commands take
+service URLs and model names as command-line options with local defaults (for example Ollama at
+`http://127.0.0.1:11434`); Phase 1 points those defaults at `config`. Learner data lives in one SQLite file in the
+user data folder.
 
-### <Subsystem, e.g. parsers, adapters, plugins>
+### Model seams (ADR-002)
 
-<How it is structured, its public entry points, and how failures are handled.>
+`ChatModel` (LLM), `Transcriber` (STT) and `Synthesizer` (TTS) are `Protocol`s, each with a real adapter
+(`OllamaChatModel`, `FasterWhisperTranscriber`, `HttpSynthesizer`) and a scriptable fake in `tests/`. These three are
+the only seams; fake them and nothing else. Adapters raise one readable error type for connection and format
+failures, and are unit-tested without hardware (`httpx.MockTransport`, injected model objects).
 
 ## Conventions
 
@@ -163,15 +213,15 @@ Docs-only changes and questions don't need the full suite.
 
 Run the narrowest check that exercises what you changed, e.g.:
 ```bash
-uv run pytest tests/<path>/test_<module>.py -k <test_name>
-uv run <dependency checker> <source path>
+uv run pytest tests/test_doctor.py -k <test_name>
+uv run deptry src
 ```
 These are for fast iteration; they don't replace full verification.
 
 ### Before reporting complete: full verification
 
 ```bash
-make check   # uv lock --locked, pre-commit run -a, <type checker>, <dependency checker>
+make check   # uv lock --locked, pre-commit run -a, mypy, deptry src
 make test    # pytest --doctest-modules with coverage
 ```
 

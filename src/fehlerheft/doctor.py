@@ -1,0 +1,227 @@
+"""Environment checks behind ``fehlerheft doctor``.
+
+Each check is an independent function returning one :class:`CheckResult`; :func:`run_checks` runs them all and
+:func:`format_report` renders them. Checks take their probes (HTTP client, platform name, disk usage) as parameters so
+tests need no network. To add a check, write another function and append it in :func:`run_checks`.
+"""
+
+from __future__ import annotations
+
+import enum
+import logging
+import platform
+import shutil
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+import httpx
+import platformdirs
+
+_logger = logging.getLogger(__name__)
+
+DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
+DEFAULT_TTS_URL = "http://127.0.0.1:5000"
+MIN_PYTHON = (3, 12)
+MIN_FREE_GB = 10.0
+_GB = 1024**3
+_HTTP_TIMEOUT_S = 3.0
+
+
+class Status(enum.Enum):
+    """Outcome of one check."""
+
+    OK = "ok"
+    WARN = "warn"
+    FAIL = "fail"
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    """One line of the doctor report."""
+
+    name: str
+    status: Status
+    detail: str
+    fix: str = ""
+
+
+DiskUsage = Callable[[Path], int]
+"""Returns the free bytes on the volume holding the path."""
+
+
+def check_python(
+    version: tuple[int, int] | None = None, system: str | None = None, release: str | None = None
+) -> CheckResult:
+    """Check the Python version and that the platform is Windows 11 or Linux (NFR7).
+
+    Args:
+        version: ``(major, minor)``; defaults to the running interpreter.
+        system: ``platform.system()`` value; defaults to the real one.
+        release: ``platform.release()`` value; defaults to the real one.
+
+    Returns:
+        FAIL when Python is too old or the platform is unsupported, WARN for a Windows release other than 11.
+    """
+    version = version or (sys.version_info.major, sys.version_info.minor)
+    system = system or platform.system()
+    release = release or platform.release()
+    name = "Python and platform"
+    detail = f"Python {version[0]}.{version[1]} on {system} {release}"
+    if version < MIN_PYTHON:
+        return CheckResult(name, Status.FAIL, detail, f"Install Python {MIN_PYTHON[0]}.{MIN_PYTHON[1]} or newer.")
+    if system == "Windows":
+        if release != "11":
+            return CheckResult(name, Status.WARN, detail, "Windows 11 is the supported Windows release.")
+        return CheckResult(name, Status.OK, detail)
+    if system == "Linux":
+        return CheckResult(name, Status.OK, detail)
+    return CheckResult(name, Status.FAIL, detail, "Fehlerheft supports Windows 11 and Linux only.")
+
+
+def check_ollama(client: httpx.Client, url: str, models: list[str]) -> list[CheckResult]:
+    """Check that Ollama answers at ``url`` and that each model is pulled.
+
+    Args:
+        client: HTTP client used for ``GET /api/tags``.
+        url: Base URL of the Ollama server.
+        models: Model names that must be pulled, such as ``qwen3:8b``.
+
+    Returns:
+        One result for reachability, then one per model when the server answered.
+    """
+    name = "Ollama"
+    start = f"Start Ollama (https://ollama.com) and check it listens at {url}."
+    try:
+        response = client.get(f"{url.rstrip('/')}/api/tags")
+        response.raise_for_status()
+        pulled = {str(m["name"]) for m in response.json()["models"]}
+    except httpx.HTTPError as exc:
+        return [CheckResult(name, Status.FAIL, f"not reachable at {url}: {exc}", start)]
+    except (ValueError, KeyError, TypeError) as exc:
+        return [CheckResult(name, Status.FAIL, f"unexpected reply from {url}: {exc!r}", start)]
+    results = [CheckResult(name, Status.OK, f"reachable at {url}, {len(pulled)} model(s) pulled")]
+    for model in models:
+        # Ollama lists untagged names as ``name:latest``.
+        found = model in pulled or (":" not in model and f"{model}:latest" in pulled)
+        if found:
+            results.append(CheckResult(f"Model {model}", Status.OK, "pulled"))
+        else:
+            results.append(CheckResult(f"Model {model}", Status.FAIL, "not pulled", f"ollama pull {model}"))
+    return results
+
+
+def check_tts(client: httpx.Client, url: str) -> CheckResult:
+    """Check that the TTS server answers at ``url``. Only a warning: TTS arrives in Phase 2.
+
+    Args:
+        client: HTTP client used for ``GET``.
+        url: Base URL of the TTS server.
+
+    Returns:
+        OK when the server answers with any HTTP response, WARN otherwise.
+    """
+    name = "TTS server"
+    try:
+        client.get(url)
+    except httpx.HTTPError as exc:
+        return CheckResult(
+            name,
+            Status.WARN,
+            f"not reachable at {url}: {exc}",
+            "Not needed until spoken replies are built; start the TTS server then.",
+        )
+    return CheckResult(name, Status.OK, f"reachable at {url}")
+
+
+def check_disk(
+    path: Path | None = None, free_bytes: DiskUsage | None = None, min_gb: float = MIN_FREE_GB
+) -> CheckResult:
+    """Check free disk space where Fehlerheft keeps its data.
+
+    Args:
+        path: Folder to check; defaults to the user data folder. The nearest existing parent is measured.
+        free_bytes: Probe returning free bytes for a path; defaults to :func:`shutil.disk_usage`.
+        min_gb: Free space below which the check fails.
+
+    Returns:
+        OK or FAIL with the free space in the detail.
+    """
+    target = path or Path(platformdirs.user_data_dir("fehlerheft", appauthor=False))
+    probe = free_bytes or (lambda p: shutil.disk_usage(p).free)
+    existing = target
+    while not existing.exists() and existing != existing.parent:
+        existing = existing.parent
+    free_gb = probe(existing) / _GB
+    detail = f"{free_gb:.1f} GB free for {target}"
+    if free_gb < min_gb:
+        return CheckResult("Disk space", Status.FAIL, detail, f"Free at least {min_gb:.0f} GB for models and audio.")
+    return CheckResult("Disk space", Status.OK, detail)
+
+
+def run_checks(
+    client: httpx.Client,
+    ollama_url: str = DEFAULT_OLLAMA_URL,
+    tts_url: str = DEFAULT_TTS_URL,
+    models: list[str] | None = None,
+) -> list[CheckResult]:
+    """Run every check in report order.
+
+    Args:
+        client: HTTP client for the network checks.
+        ollama_url: Base URL of the Ollama server.
+        tts_url: Base URL of the TTS server.
+        models: Ollama models that must be pulled.
+
+    Returns:
+        All results; append new checks here.
+    """
+    results = [check_python()]
+    results.extend(check_ollama(client, ollama_url, models or []))
+    results.append(check_tts(client, tts_url))
+    results.append(check_disk())
+    for r in results:
+        _logger.debug("check %s: %s (%s)", r.name, r.status.value, r.detail)
+    return results
+
+
+def format_report(results: list[CheckResult]) -> str:
+    """Render results as one line per check, with the fix on the next line when there is one.
+
+    Args:
+        results: Results from :func:`run_checks`.
+
+    Returns:
+        The report text, ending in a summary line.
+    """
+    lines: list[str] = []
+    for r in results:
+        lines.append(f"[{r.status.value.upper():<4}] {r.name}: {r.detail}")
+        if r.fix and r.status is not Status.OK:
+            lines.append(f"       fix: {r.fix}")
+    failed = sum(r.status is Status.FAIL for r in results)
+    warned = sum(r.status is Status.WARN for r in results)
+    lines.append(f"{len(results)} checks: {failed} failed, {warned} warning(s).")
+    return "\n".join(lines)
+
+
+def has_failure(results: list[CheckResult]) -> bool:
+    """Report whether any check failed.
+
+    Args:
+        results: Results from :func:`run_checks`.
+
+    Returns:
+        True when any check has status FAIL; warnings do not count.
+    """
+    return any(r.status is Status.FAIL for r in results)
+
+
+def make_client() -> httpx.Client:
+    """Build the HTTP client doctor uses, with a short timeout.
+
+    Returns:
+        A client whose requests time out after a few seconds.
+    """
+    return httpx.Client(timeout=_HTTP_TIMEOUT_S)

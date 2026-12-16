@@ -1,31 +1,69 @@
-# <Project name>
+# Fehlerheft
 
-<One or two sentences: what the project does, in the project's own words.>
+A local German speaking tutor: a learner talks with an AI partner, reviews the mistakes afterwards, and a memory of
+recurring mistakes steers later conversations.
 
 ## Language
 
-### <Area 1, e.g. the main structure the project manages>
+### People and setup
 
-**<Term>**:
-<One-sentence definition: what it is, and how it relates to neighbouring terms.>
-_Avoid_: <Synonym>, <synonym>, <synonym>
+**Learner**:
+The person practising German; Fehlerheft has one learner per installation, with their level and settings stored in
+one local profile.
+_Avoid_: User, student, player
 
-**<Term>**:
-<Definition.>
-_Avoid_: <Synonym>. <Optional note on where the avoided word still appears and what it means there.>
+**Partner**:
+The AI conversation partner that speaks German to the learner at their level during a session.
+_Avoid_: Bot, assistant, teacher, tutor (the tutor is the whole app and the `tutor` module that builds the partner's prompt)
 
-### <Area 2, e.g. how decisions or processing work>
+**Level**:
+The learner's CEFR level (A1, A2 or B1), which sets how simple the partner's German is.
+_Avoid_: Difficulty, grade, proficiency
 
-**<Term>**:
-<Definition.>
-_Avoid_: <Synonym> (<why it is wrong: it means something else, e.g. "that one renames files">)
+**Scenario**:
+A topic or role-play for a session, such as ordering at a café; a session with no scenario is free chat.
+_Avoid_: Topic, theme, lesson
 
-**<Term>**:
-<Definition.>
-_Avoid_: <Synonym>, <synonym>
+### Conversation
 
-### <Area 3, e.g. records, state and history>
+**Session**:
+One conversation between the learner and the partner, from start to end, made of turns; it is reviewed once it ends.
+_Avoid_: Chat, lesson, call
 
-**<Term>**:
-<Definition.>
-_Avoid_: <Synonym>, <synonym>
+**Turn**:
+One utterance in a session, spoken or typed, by either the learner or the partner.
+_Avoid_: Message, line, exchange (an exchange is a learner turn plus the partner's reply)
+
+**Heard text**:
+What speech-to-text produced from a learner's spoken turn, kept unchanged.
+_Avoid_: Transcript (when the edited version is meant), raw text
+
+**Final text**:
+The text of a learner turn after any edit by the learner; equal to the heard text if unedited, and the only text the review reads.
+_Avoid_: Corrected text (that is the review's job), edited transcript
+
+**Recast**:
+The partner models the correct form of something the learner got wrong in its next reply, without stopping to correct them; on by default.
+_Avoid_: Correction (explicit correction happens only in the review), interruption
+
+### Mistakes and memory
+
+**Review**:
+The analysis after a session in which the review model examines each learner turn's final text and proposes mistakes for the learner to accept or reject.
+_Avoid_: Feedback, grading, assessment
+
+**Mistake**:
+One error in a learner turn found by the review, with the original wording, a corrected version, a category and a short English explanation; it is proposed, then accepted or rejected.
+_Avoid_: Error, correction, wrong answer
+
+**Category**:
+A broad kind of error, such as word order, case, article and gender, verb conjugation or Perfekt auxiliary; the categories are data files, not code.
+_Avoid_: Type, tag, topic
+
+**Pattern**:
+A recurring kind of mistake within a category (for example choosing `haben` instead of `sein` for movement verbs in the Perfekt), counted across sessions and marked mastered when the learner gets it right often enough.
+_Avoid_: Rule, weakness, error type
+
+**Focus pattern**:
+One of the learner's most frequent unmastered patterns, which the next session's partner is steered towards giving natural chances to practise, without naming it.
+_Avoid_: Target, goal, drill (drills are a later feature)

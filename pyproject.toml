@@ -1,10 +1,10 @@
 [project]
-name = "python-uv-template"
+name = "fehlerheft"
 version = "0.2.0"
-description = "A template for Python projects managed with uv, with tooling, a development-docs layout and guidance for AI coding agents."
+description = "Fehlerheft, a German speaking tutor with mistake memory."
 authors = [{ name = "Richard Gledhill", email = "rich_gledhill@hotmail.com" }]
 readme = "README.md"
-keywords = ['python']
+keywords = ["german", "speaking", "tutor", "language-learning"]
 requires-python = ">=3.12,<4.0"
 classifiers = [
     "Intended Audience :: Developers",
@@ -18,11 +18,18 @@ classifiers = [
     # PyPI rejects any upload with this classifier. Remove it if a project built from this template is published.
     "Private :: Do Not Upload",
 ]
+dependencies = [
+    "httpx>=0.29.0",
+    "platformdirs>=4.13.0",
+]
+
+[project.scripts]
+fehlerheft = "fehlerheft.cli:main"
 
 [project.urls]
-Homepage = "https://richard-gledhill.github.io/python-uv-template/"
-Repository = "https://github.com/richard-gledhill/python-uv-template"
-Documentation = "https://richard-gledhill.github.io/python-uv-template/"
+Homepage = "https://richard-gledhill.github.io/fehlerheft/"
+Repository = "https://github.com/richard-gledhill/fehlerheft"
+Documentation = "https://richard-gledhill.github.io/fehlerheft/"
 
 [dependency-groups]
 dev = [
@@ -51,11 +58,11 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/python_uv_template"]
+packages = ["src/fehlerheft"]
 
 [tool.hatch.build.targets.sdist]
 # Sources only; hatchling adds pyproject.toml, README.md and LICENSE itself.
-only-include = ["src/python_uv_template"]
+only-include = ["src/fehlerheft"]
 
 [tool.mypy]
 files = ["src"]

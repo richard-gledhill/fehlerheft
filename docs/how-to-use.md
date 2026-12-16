@@ -1,6 +1,6 @@
 # How to use
 
-This guide is for anyone working on the project. For new projects it can be used as a template and modified to suit.
+This guide is for anyone working on Fehlerheft.
 Follow [Getting started](#getting-started) once to set up your environment. Use [Common tasks](#common-tasks) when
 you need to do something specific, [Reference](#reference) to look something up, and
 [How it fits together](#how-it-fits-together) for the background.
@@ -65,6 +65,18 @@ uv run python -m pytest tests/test_foo.py -k some_case
 
 To run the tests across every supported Python version (3.12 to 3.15), run `uv run tox`.
 
+### Check your local setup with `doctor`
+
+```bash
+uv run fehlerheft doctor [--model NAME] [--ollama-url URL] [--tts-url URL]
+```
+
+Prints one line per check with a fix for anything that is not fine, and exits non-zero if a check fails. Checks:
+Python version and platform (NFR7), Ollama reachable and each `--model` pulled, a TTS server reachable (a warning
+only until Phase 2), and free disk space in the user data folder. `--model` may be repeated; `--ollama-url` defaults
+to `http://127.0.0.1:11434` and `--tts-url` to `http://127.0.0.1:5000`. GPU, CUDA and voice-file checks arrive in
+Phase 0 Checkpoint 2.
+
 ### Preview the documentation
 
 ```bash
@@ -123,14 +135,14 @@ review. A final `ci-ok` job reports the overall result, and it is the one check 
 
 The project ships rules and guard rails for AI coding agents such as Claude Code.
 
-- [`AGENTS.md`](https://github.com/richard-gledhill/python-uv-template/blob/main/AGENTS.md) is the entry point: what
+- [`AGENTS.md`](https://github.com/richard-gledhill/fehlerheft/blob/main/AGENTS.md) is the entry point: what
   the project is, where development docs go, how work is tracked, the commands, the architecture and how to verify a
   change. `CLAUDE.md` imports it, so Claude Code reads the same rules as other agents.
-- [`CONTEXT.md`](https://github.com/richard-gledhill/python-uv-template/blob/main/CONTEXT.md) defines the project's
+- [`CONTEXT.md`](https://github.com/richard-gledhill/fehlerheft/blob/main/CONTEXT.md) defines the project's
   domain language. Agents use its terms in code, docs and commits.
-- [`docs/development/conventions.md`](https://github.com/richard-gledhill/python-uv-template/blob/main/docs/development/conventions.md)
+- [`docs/development/conventions.md`](https://github.com/richard-gledhill/fehlerheft/blob/main/docs/development/conventions.md)
   is the style guide for judgement calls that tools can't check: design, module layout, test names, docs and git.
-- [`docs/development/constraints.md`](https://github.com/richard-gledhill/python-uv-template/blob/main/docs/development/constraints.md)
+- [`docs/development/constraints.md`](https://github.com/richard-gledhill/fehlerheft/blob/main/docs/development/constraints.md)
   is the bar that tools check: what `make check` and `make test` run, the mypy settings, coverage and what must never
   be silenced. Agents must not weaken it to make a change pass.
 - The guard hook, `.claude/hooks/guard_docs.py`, runs before each Claude Code file write (it is registered in
