@@ -485,7 +485,10 @@ def _parse_mistake(raw: object, path: Path, label: str) -> ExpectedMistake:
 def _find_match(item: EvalSentence, suggestion: Mistake, free: list[int]) -> int | None:
     span = normalise(suggestion.corrected_span)
     for index in free:
-        if span in {normalise(s) for s in item.mistakes[index].corrected_spans}:
+        expected = item.mistakes[index]
+        if span in {normalise(s) for s in expected.corrected_spans} and _overlap(
+            item.sentence, expected.original_span, suggestion.original_span
+        ):
             return index
     if normalise(suggestion.corrected_sentence) in {normalise(s) for s in item.corrected_sentences}:
         for index in free:

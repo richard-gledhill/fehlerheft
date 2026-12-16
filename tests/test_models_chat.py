@@ -11,10 +11,10 @@ from typing import Any
 
 import httpx
 import pytest
-from fakes import FakeChatModel
 
 from fehlerheft import doctor
 from fehlerheft.models import DEFAULT_OLLAMA_URL, ChatMessage, ModelError, OllamaChatModel
+from fehlerheft.models.chat import DEFAULT_TIMEOUT_S
 
 # region Test helpers
 
@@ -34,7 +34,38 @@ def _reply(content: str = "Hi") -> Any:
 
 # endregion
 
+# region Constants and types
+
+
+def test_default_ollama_url_is_loopback_and_shared_with_doctor() -> None:
+    assert DEFAULT_OLLAMA_URL == "http://127.0.0.1:11434"
+    assert doctor.DEFAULT_OLLAMA_URL == DEFAULT_OLLAMA_URL
+
+
+# endregion
+
+# region Public API
+
 # region OllamaChatModel
+
+# region constructor
+
+
+def test_init_default_timeout_covers_model_load(monkeypatch: pytest.MonkeyPatch) -> None:
+    made: list[dict[str, Any]] = []
+    real_client = httpx.Client
+
+    def fake_client(**kwargs: Any) -> httpx.Client:
+        made.append(kwargs)
+        return real_client(**kwargs)
+
+    monkeypatch.setattr(httpx, "Client", fake_client)
+    OllamaChatModel()
+    assert made == [{"timeout": DEFAULT_TIMEOUT_S}]
+    assert DEFAULT_TIMEOUT_S >= 120.0
+
+
+# endregion
 
 # region chat
 
@@ -137,42 +168,6 @@ def test_unload_error_raises_model_error() -> None:
         _model(lambda request: httpx.Response(500, text="boom")).unload("m")
 
 
-# endregion
-
-# endregion
-
-# region Constants
-
-
-def test_default_url_shared_with_doctor_and_loopback() -> None:
-    assert doctor.DEFAULT_OLLAMA_URL is DEFAULT_OLLAMA_URL
-    assert "127.0.0.1" in DEFAULT_OLLAMA_URL
-
-
-# endregion
-
-# region FakeChatModel
-
-
-def test_fake_chat_model_replays_queue_and_records_calls() -> None:
-    fake = FakeChatModel()
-    fake.queue("one", ModelError("bad"))
-    assert fake.chat(_MESSAGES, model="m", schema={"type": "object"}, keep_alive=0) == "one"
-    with pytest.raises(ModelError):
-        fake.chat(_MESSAGES, model="m")
-    with pytest.raises(ModelError, match="no queued reply"):
-        fake.chat(_MESSAGES, model="m")
-    fake.unload("m")
-    assert fake.calls[0].schema == {"type": "object"}
-    assert fake.calls[0].keep_alive == 0
-    assert fake.unloaded == ["m"]
-
-
-# endregion
-
-# region Real Ollama
-
-
 @pytest.mark.ollama
 def test_ollama_smoke_structured_reply_and_unload() -> None:
     name = os.environ.get("FEHLERHEFT_TEST_MODEL")
@@ -184,5 +179,9 @@ def test_ollama_smoke_structured_reply_and_unload() -> None:
     assert isinstance(json.loads(text)["word"], str)
     ollama.unload(name)
 
+
+# endregion
+
+# endregion
 
 # endregion

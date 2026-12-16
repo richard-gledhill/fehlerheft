@@ -166,6 +166,24 @@ def test_evaluate_no_audio_reports_problem(tmp_path: Path) -> None:
     assert "no audio files" in report.problems[0]
 
 
+def test_evaluate_default_chat_model_gets_no_short_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The 10 s client is for /api/ps only; chat calls (cold model load) must keep the adapter's own timeout.
+    built: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+
+    class _Recorder(FakeChatModel):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__()
+            built.append((args, kwargs))
+            self.queue("ok")
+
+    monkeypatch.setattr(eval_live, "OllamaChatModel", _Recorder)
+    stt = FakeTranscriber()
+    stt.queue("hallo")
+    seams = Seams(transcriber=stt, client=_ps_client([{"name": "m", "size_vram": _GB}]), gpu_probe=lambda: None)
+    evaluate(_folder(tmp_path), ["m"], turns=1, ollama_url="http://host:1", seams=seams)
+    assert built == [(("http://host:1",), {})]
+
+
 def test_evaluate_zero_turns_reports_problem(tmp_path: Path) -> None:
     seams = Seams(transcriber=FakeTranscriber(), chat=FakeChatModel(), client=_ps_client(), gpu_probe=lambda: None)
     report = evaluate(_folder(tmp_path), ["m"], turns=0, seams=seams)

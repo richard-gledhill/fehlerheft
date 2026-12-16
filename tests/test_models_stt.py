@@ -13,9 +13,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from fakes import FakeTranscriber
 
-from fehlerheft.models import FasterWhisperTranscriber, ModelError, Transcription
+from fehlerheft.models import FasterWhisperTranscriber, ModelError
 
 # region Test helpers
 
@@ -41,6 +40,8 @@ def _audio(tmp_path: Path) -> Path:
 
 
 # endregion
+
+# region Public API
 
 # region FasterWhisperTranscriber
 
@@ -101,6 +102,25 @@ def test_transcribe_factory_model_error_passes_through(tmp_path: Path) -> None:
         FasterWhisperTranscriber(model_factory=factory).transcribe(_audio(tmp_path))
 
 
+@pytest.mark.gpu
+def test_faster_whisper_gpu_transcribes_recording() -> None:
+    audio = os.environ.get("FEHLERHEFT_TEST_AUDIO")
+    if not audio:
+        pytest.skip("set FEHLERHEFT_TEST_AUDIO to a recording of German speech to run this test")
+    result = FasterWhisperTranscriber().transcribe(Path(audio))
+    assert result.text
+    assert result.elapsed_ms > 0
+
+
+# endregion
+
+# endregion
+
+# region Helpers
+
+# region _load_whisper
+
+
 def test_transcribe_default_factory_without_package_raises_model_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -123,39 +143,5 @@ def test_transcribe_default_factory_builds_whisper_model(tmp_path: Path, monkeyp
 
 
 # endregion
-
-# region FakeTranscriber
-
-
-def test_fake_transcriber_returns_queued_text_and_records_path(tmp_path: Path) -> None:
-    fake = FakeTranscriber()
-    fake.queue("Hallo")
-    assert fake.transcribe(tmp_path / "x.wav") == Transcription("Hallo", 1.0)
-    assert fake.paths == [tmp_path / "x.wav"]
-
-
-def test_fake_transcriber_queued_error_raised_and_empty_queue_raises(tmp_path: Path) -> None:
-    fake = FakeTranscriber()
-    fake.queue(ModelError("boom"))
-    with pytest.raises(ModelError, match="boom"):
-        fake.transcribe(tmp_path / "x.wav")
-    with pytest.raises(ModelError, match="no queued reply"):
-        fake.transcribe(tmp_path / "x.wav")
-
-
-# endregion
-
-# region gpu
-
-
-@pytest.mark.gpu
-def test_faster_whisper_gpu_transcribes_recording() -> None:
-    audio = os.environ.get("FEHLERHEFT_TEST_AUDIO")
-    if not audio:
-        pytest.skip("set FEHLERHEFT_TEST_AUDIO to a recording of German speech to run this test")
-    result = FasterWhisperTranscriber().transcribe(Path(audio))
-    assert result.text
-    assert result.elapsed_ms > 0
-
 
 # endregion

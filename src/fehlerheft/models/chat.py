@@ -148,10 +148,6 @@ class OllamaChatModel:
         """
         self._post({"model": model, "messages": [], "stream": False, "keep_alive": 0})
 
-    # endregion
-
-    # region Helpers
-
     def _post(self, body: dict[str, Any]) -> dict[str, Any]:
         url = f"{self._base_url}/api/chat"
         try:

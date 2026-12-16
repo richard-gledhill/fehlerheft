@@ -93,8 +93,10 @@ Record yourself saying sentences that contain deliberate mistakes, and put them 
 Reference and transcript are lower-cased, stripped of punctuation (umlauts and ß are kept) and aligned word by word. A
 mistake *survives* only if every word inside its brackets was transcribed as the same word at that position; the same
 word appearing elsewhere in the transcript does not count. The command prints one row per file (transcript, mistakes
-survived out of total, word error rate, speech-to-text time in milliseconds) and a total row. `--json PATH` also writes
-the same data as JSON. Missing partners, malformed brackets and failed transcriptions are listed under "Problems"
+survived out of total, word error rate, speech-to-text time in milliseconds) and a total row. The first file includes
+loading the Whisper model, so it is marked `*` (cold): it stays in the table but is left out of the STT time total and
+the median shown below it. With a single file there is no warm time. `--json PATH` also writes the same data as JSON
+(`total.stt_ms` and `total.median_stt_ms` are warm; `total.cold_stt_ms` is the first file). Missing partners, malformed brackets and failed transcriptions are listed under "Problems"
 and skipped; the exit code is non-zero only when no file could be scored. It uses the local faster-whisper model, so
 it needs the GPU setup that `doctor` checks.
 

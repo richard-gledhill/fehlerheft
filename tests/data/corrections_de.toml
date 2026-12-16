@@ -96,13 +96,13 @@ category_key = "word_order"
 [[sentences]]
 id = "wo-07"
 level = "A1"
-sentence = "Kannst du mir helfen morgen?"
-corrected_sentences = ["Kannst du mir morgen helfen?"]
-note = "Infinitive goes to the end."
+sentence = "Morgen ich muss arbeiten."
+corrected_sentences = ["Morgen muss ich arbeiten."]
+note = "The verb is second: after morgen comes muss, then ich."
 
 [[sentences.mistakes]]
-original_span = "helfen morgen"
-corrected_spans = ["morgen helfen"]
+original_span = "ich muss"
+corrected_spans = ["muss ich"]
 category_key = "word_order"
 
 # endregion
@@ -675,13 +675,13 @@ category_key = "prepositions"
 [[sentences]]
 id = "pr-06"
 level = "A1"
-sentence = "Das Buch liegt an dem Tisch."
-corrected_sentences = ["Das Buch liegt auf dem Tisch."]
-note = "On top of a surface is auf; the dative is right."
+sentence = "Ich lache auf den Witz."
+corrected_sentences = ["Ich lache über den Witz."]
+note = "Laughing about something is lachen über."
 
 [[sentences.mistakes]]
-original_span = "an dem"
-corrected_spans = ["auf dem"]
+original_span = "auf den"
+corrected_spans = ["über den"]
 category_key = "prepositions"
 
 [[sentences]]

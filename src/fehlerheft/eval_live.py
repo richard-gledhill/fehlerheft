@@ -13,6 +13,7 @@ how much the whole GPU uses, and the model is unloaded (``keep_alive: 0``) befor
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import shutil
@@ -48,11 +49,13 @@ GPU_BUDGET_MB = 16 * 1024
 # Placeholder until Phase 1 provides the real partner prompts.
 PLACEHOLDER_SYSTEM_PROMPT = (
     "Du bist ein freundlicher Gesprächspartner für Deutsch auf Niveau A2. "
-    "Antworte kurz (höchstens zwei Saetze), mit einfachen Wörtern, und stelle am Ende eine einfache Frage."
+    "Antworte kurz (höchstens zwei Sätze), mit einfachen Wörtern, und stelle am Ende eine einfache Frage."
 )
 _MB_PER_GB = 1024
 _BYTES_PER_GB = 1024**3
 _NVIDIA_SMI_TIMEOUT_S = 10.0
+_PS_TIMEOUT_S = 10.0
+"""Seconds to wait for ``/api/ps``; the chat calls use the adapter's own, longer timeout."""
 _NOT_AVAILABLE = "not available"
 
 
@@ -158,21 +161,22 @@ def evaluate(
     if turns < 1:
         report.problems.append("--turns must be at least 1")
         return report
-    http = seams.client or httpx.Client(timeout=_PS_TIMEOUT_S)
-    chat = seams.chat or OllamaChatModel(ollama_url, client=http)
     transcriber = seams.transcriber or FasterWhisperTranscriber()
+    chat = seams.chat or OllamaChatModel(ollama_url)
     probe = seams.gpu_probe or probe_nvidia_smi
-    for model in models:
-        result = ModelResult(model)
-        report.models.append(result)
-        try:
-            _run_turns(result, audio, turns, transcriber, chat, seams.clock)
-            result.gpu = probe()
-            result.ollama_vram_gb = _ollama_vram_gb(http, ollama_url, model, result.problems)
-        except ModelError as exc:
-            result.problems.append(str(exc))
-        finally:
-            _unload(chat, model, result)
+    with contextlib.ExitStack() as stack:
+        http = seams.client or stack.enter_context(httpx.Client(timeout=_PS_TIMEOUT_S))
+        for model in models:
+            result = ModelResult(model)
+            report.models.append(result)
+            try:
+                _run_turns(result, audio, turns, transcriber, chat, seams.clock)
+                result.gpu = probe()
+                result.ollama_vram_gb = _ollama_vram_gb(http, ollama_url, model, result.problems)
+            except ModelError as exc:
+                result.problems.append(str(exc))
+            finally:
+                _unload(chat, model, result)
     return report
 
 
@@ -266,8 +270,6 @@ def to_json(report: Report) -> str:
 # endregion
 
 # region Helpers
-
-_PS_TIMEOUT_S = 10.0
 
 
 def _run_turns(

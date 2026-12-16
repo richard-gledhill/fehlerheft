@@ -7,6 +7,9 @@ A folder holds pairs ``NN.<audio>`` and ``NN.txt``. In ``NN.txt`` each deliberat
 brackets; removing the brackets gives the reference text. Reference and transcript are normalised and aligned
 word by word with Levenshtein distance. A mistake *survives* only if every reference word inside its brackets is
 aligned to an identical transcript word at that position.
+
+The first file includes loading the Whisper model, so its time is reported as *cold*: it is still listed, but it is
+left out of the timing total and median (the same rule as ``eval-live``).
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import statistics
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -80,9 +84,19 @@ class Report:
         return sum(f.edits for f in self.files) / words if words else 0.0
 
     @property
+    def cold_stt_ms(self) -> float | None:
+        """Time of the first file, which includes loading the model; ``None`` without files."""
+        return self.files[0].stt_ms if self.files else None
+
+    @property
     def stt_ms(self) -> float:
-        """Total speech-to-text time in milliseconds."""
-        return sum(f.stt_ms for f in self.files)
+        """Total speech-to-text time in milliseconds, without the cold first file."""
+        return sum(f.stt_ms for f in self.files[1:])
+
+    @property
+    def median_stt_ms(self) -> float | None:
+        """Median speech-to-text time in milliseconds, without the cold first file; ``None`` if no warm file."""
+        return statistics.median(f.stt_ms for f in self.files[1:]) if len(self.files) > 1 else None
 
 
 # endregion
@@ -227,12 +241,20 @@ def format_report(report: Report) -> str:
     Returns:
         The text to print.
     """
-    lines = [f"{'file':<10} {'survived':>8} {'WER':>7} {'STT ms':>8}  transcript"]
+    lines = [
+        "eval-stt: the first file (cold, includes model load) is listed but left out of the STT ms total and median.",
+        f"{'file':<10} {'survived':>8} {'WER':>7} {'STT ms':>8}  transcript",
+    ]
     lines.extend(
-        f"{f.name:<10} {f'{f.survived}/{f.total}':>8} {f.wer:>7.1%} {f.stt_ms:>8.0f}  {f.transcript}"
-        for f in report.files
+        f"{f.name + ('*' if i == 0 else ''):<10} {f'{f.survived}/{f.total}':>8} {f.wer:>7.1%} {f.stt_ms:>8.0f}  "
+        f"{f.transcript}"
+        for i, f in enumerate(report.files)
     )
     lines.append(f"{'TOTAL':<10} {f'{report.survived}/{report.total}':>8} {report.wer:>7.1%} {report.stt_ms:>8.0f}")
+    if report.median_stt_ms is not None:
+        lines.append(f"STT median over {len(report.files) - 1} warm file(s): {report.median_stt_ms:.0f} ms")
+    if report.files:
+        lines.append("* cold file")
     if report.problems:
         lines.append("")
         lines.append("Problems:")
@@ -247,7 +269,7 @@ def to_json(report: Report) -> str:
         report: The report.
 
     Returns:
-        A JSON document with ``files``, ``total`` and ``problems``.
+        A JSON document with ``files``, ``total`` (timing totals leave out the cold first file) and ``problems``.
     """
     data: dict[str, Any] = {
         "files": [asdict(f) for f in report.files],
@@ -256,6 +278,8 @@ def to_json(report: Report) -> str:
             "total": report.total,
             "wer": report.wer,
             "stt_ms": report.stt_ms,
+            "median_stt_ms": report.median_stt_ms,
+            "cold_stt_ms": report.cold_stt_ms,
         },
         "problems": report.problems,
     }

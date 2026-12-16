@@ -122,6 +122,8 @@ def _item(sentence: str, spans: dict[str, list[str]], corrected: list[str] | Non
 
 # endregion
 
+# region Public API
+
 # region load_eval_sentences
 
 
@@ -162,11 +164,16 @@ def test_load_eval_sentences_shipped_data_loads() -> None:
 
 # endregion
 
-# region normalise and match_suggestions
+# region normalise
 
 
 def test_normalise_case_whitespace_punctuation_ignored() -> None:
     assert normalise("  Gehe   ICH. ") == normalise("gehe ich")
+
+
+# endregion
+
+# region match_suggestions
 
 
 def test_match_suggestions_span_equal_after_normalising_matches() -> None:
@@ -227,6 +234,28 @@ def test_match_suggestions_correct_sentence_suggestion_unmatched() -> None:
     result = match_suggestions(_item("Ich wohne hier.", {}), [_mistake("hier", "da")])
 
     assert not result.suggestions[0].matched
+
+
+def test_match_suggestions_corrected_span_aimed_at_other_mistake_unmatched() -> None:
+    # Two mistakes: the fix "bin" is right for "habe", but the suggestion points at "Hunger", so it must not match.
+    item = _item(
+        "Ich habe nach Hause gegangen und Hunger gehabt.",
+        {"habe": ["bin"], "gegangen": ["gegangen"]},
+    )
+
+    result = match_suggestions(item, [_mistake("Hunger", "bin")])
+
+    assert not result.suggestions[0].matched
+    assert result.expected_found == 0
+
+
+def test_match_suggestions_two_mistakes_each_matched_at_own_place() -> None:
+    item = _item("Ich habe nach Hause gehen und Hunger.", {"habe": ["bin"], "gehen": ["gegangen"]})
+
+    result = match_suggestions(item, [_mistake("gehen", "gegangen"), _mistake("habe", "bin")])
+
+    assert [s.matched for s in result.suggestions] == [True, True]
+    assert result.expected_found == 2
 
 
 # endregion
@@ -322,9 +351,22 @@ def test_evaluate_empty_data_reports_problem() -> None:
     assert evaluate([], ["m"], seams=Seams(chat=FakeChatModel())).problems
 
 
+@pytest.mark.ollama
+def test_evaluate_three_sentences_against_real_ollama() -> None:
+    name = os.environ.get("FEHLERHEFT_TEST_MODEL")
+    if not name:
+        pytest.skip("FEHLERHEFT_TEST_MODEL is not set; name an Ollama model already pulled")
+    data = load_eval_sentences(Path(__file__).parent / "data" / "corrections_de.toml")[:3]
+
+    report = evaluate(data, [name])
+
+    assert report.has_results
+    assert len(report.models[0].sentences) == 3
+
+
 # endregion
 
-# region Reports
+# region format_report
 
 
 def test_format_report_shows_numbers_and_labels(tmp_path: Path) -> None:
@@ -338,6 +380,19 @@ def test_format_report_shows_numbers_and_labels(tmp_path: Path) -> None:
     assert "false positives on correct sentences: 0/1 (0%)" in text
     assert "recall word_order: 1/1" in text
     assert "estimated review time" in text
+
+
+def test_reports_list_problems(tmp_path: Path) -> None:
+    report, _, sentences = _run(tmp_path, [_reply()] * 3)
+    report.problems.append("a | problem")
+
+    assert "a | problem" in format_report(report)
+    assert "a \\| problem" in format_markdown(report, sentences)
+
+
+# endregion
+
+# region format_markdown
 
 
 def test_format_markdown_lists_only_unmatched_with_blank_judgement(tmp_path: Path) -> None:
@@ -354,12 +409,9 @@ def test_format_markdown_lists_only_unmatched_with_blank_judgement(tmp_path: Pat
     assert rows[0].endswith("|  |")
 
 
-def test_reports_list_problems(tmp_path: Path) -> None:
-    report, _, sentences = _run(tmp_path, [_reply()] * 3)
-    report.problems.append("a | problem")
+# endregion
 
-    assert "a | problem" in format_report(report)
-    assert "a \\| problem" in format_markdown(report, sentences)
+# region to_json
 
 
 def test_to_json_has_summary(tmp_path: Path) -> None:
@@ -372,6 +424,8 @@ def test_to_json_has_summary(tmp_path: Path) -> None:
     assert summary["recall"] == pytest.approx(0.5)
     assert summary["estimate_turns"] == eval_corrections.ESTIMATE_TURNS
 
+
+# endregion
 
 # endregion
 
@@ -422,26 +476,24 @@ def test_main_eval_corrections_missing_data_clear_error(tmp_path: Path, capsys: 
     assert "--data" in capsys.readouterr().err
 
 
-def test_main_eval_corrections_default_data_path_is_relative_to_cwd() -> None:
-    assert not eval_corrections.DEFAULT_DATA_PATH.is_absolute()
+def test_main_eval_corrections_default_data_path_resolves_from_repo_root(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(Path(__file__).parent.parent)
+
+    assert eval_corrections.DEFAULT_DATA_PATH.is_file()
+    assert len(load_eval_sentences(eval_corrections.DEFAULT_DATA_PATH)) >= 65
 
 
-# endregion
+def test_main_eval_corrections_default_data_path_other_cwd_exits_two(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
 
-# region Real Ollama
+    code = cli.main(["eval-corrections", "--model", "m"])
 
-
-@pytest.mark.ollama
-def test_evaluate_three_sentences_against_real_ollama() -> None:
-    name = os.environ.get("FEHLERHEFT_TEST_MODEL")
-    if not name:
-        pytest.skip("FEHLERHEFT_TEST_MODEL is not set; name an Ollama model already pulled")
-    data = load_eval_sentences(Path(__file__).parent / "data" / "corrections_de.toml")[:3]
-
-    report = evaluate(data, [name])
-
-    assert report.has_results
-    assert len(report.models[0].sentences) == 3
+    assert code == 2
+    assert "Run from the repository root or pass --data" in capsys.readouterr().err
 
 
 # endregion

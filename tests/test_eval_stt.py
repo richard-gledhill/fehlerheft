@@ -23,7 +23,40 @@ def _pair(folder: Path, stem: str, text: str, audio: str = "wav") -> None:
     (folder / f"{stem}.txt").write_text(text, encoding="utf-8")
 
 
+def _file(name: str, stt_ms: float) -> eval_stt.FileResult:
+    return eval_stt.FileResult(name, "text", 1, 1, 0, 3, 0.0, stt_ms)
+
+
 # endregion
+
+# region Constants and types
+
+# region Report
+
+
+def test_report_timing_leaves_out_cold_first_file() -> None:
+    files = [_file("01", 5000.0), _file("02", 100.0), _file("03", 300.0)]
+    report = eval_stt.Report(files=files)
+    assert report.cold_stt_ms == 5000.0
+    assert report.stt_ms == 400.0
+    assert report.median_stt_ms == 200.0
+
+
+def test_report_single_file_is_cold_only() -> None:
+    report = eval_stt.Report(files=[_file("01", 5000.0)])
+    assert (report.cold_stt_ms, report.stt_ms, report.median_stt_ms) == (5000.0, 0.0, None)
+
+
+def test_report_no_files_has_no_timing() -> None:
+    report = eval_stt.Report()
+    assert (report.cold_stt_ms, report.stt_ms, report.median_stt_ms) == (None, 0.0, None)
+
+
+# endregion
+
+# endregion
+
+# region Public API
 
 # region normalise
 
@@ -82,6 +115,18 @@ def test_align_empty_hypothesis_all_deleted() -> None:
 
 # endregion
 
+# region list_audio
+
+
+def test_list_audio_sorted_audio_only_missing_folder_empty(tmp_path: Path) -> None:
+    for name in ("02.WAV", "01.mp3", "01.txt", "notes.md"):
+        (tmp_path / name).write_bytes(b"")
+    assert [p.name for p in eval_stt.list_audio(tmp_path)] == ["01.mp3", "02.WAV"]
+    assert eval_stt.list_audio(tmp_path / "missing") == []
+
+
+# endregion
+
 # region evaluate
 
 
@@ -130,7 +175,7 @@ def test_evaluate_totals_across_files(tmp_path: Path) -> None:
     fake = FakeTranscriber(elapsed_ms=10.0)
     fake.queue("ich bin da", "du bin da")
     report = evaluate(tmp_path, fake)
-    assert (report.survived, report.total, report.stt_ms) == (1, 2, 20.0)
+    assert (report.survived, report.total) == (1, 2)
     assert report.wer == pytest.approx(1 / 6)
 
 
@@ -174,7 +219,7 @@ def test_evaluate_default_transcriber_is_faster_whisper(tmp_path: Path, monkeypa
 
 # endregion
 
-# region format_report and to_json
+# region format_report
 
 
 def test_format_report_and_json_same_data(tmp_path: Path) -> None:
@@ -192,13 +237,42 @@ def test_format_report_and_json_same_data(tmp_path: Path) -> None:
     data = json.loads(eval_stt.to_json(report))
     assert data["files"][0]["transcript"] == "Ich bin dä"
     assert data["files"][0]["survived"] == 1
-    assert data["total"] == {"survived": 1, "total": 1, "wer": pytest.approx(1 / 3), "stt_ms": 50.0}
+    assert data["total"] == {
+        "survived": 1,
+        "total": 1,
+        "wer": pytest.approx(1 / 3),
+        "stt_ms": 0.0,
+        "median_stt_ms": None,
+        "cold_stt_ms": 50.0,
+    }
     assert data["problems"] == ["02.wav: no 02.txt"]
 
 
 def test_format_report_no_problems_omits_section() -> None:
     assert "Problems" not in eval_stt.format_report(eval_stt.Report())
 
+
+def test_format_report_marks_cold_file_and_shows_median(tmp_path: Path) -> None:
+    _pair(tmp_path, "01", "Ich [bin] da")
+    _pair(tmp_path, "02", "Ich [bin] da")
+    _pair(tmp_path, "03", "Ich [bin] da")
+    fake = FakeTranscriber(elapsed_ms=50.0)
+    fake.queue("ich bin da", "ich bin da", "ich bin da")
+    table = eval_stt.format_report(evaluate(tmp_path, fake))
+    assert "left out of the STT ms total and median" in table
+    assert "01*" in table
+    assert "02*" not in table
+    assert "STT median over 2 warm file(s): 50 ms" in table
+
+
+def test_format_report_single_file_has_no_median(tmp_path: Path) -> None:
+    _pair(tmp_path, "01", "Ich [bin] da")
+    fake = FakeTranscriber()
+    fake.queue("ich bin da")
+    assert "median over" not in eval_stt.format_report(evaluate(tmp_path, fake))
+
+
+# endregion
 
 # endregion
 
@@ -229,19 +303,6 @@ def test_main_eval_stt_no_usable_pairs_exit_one(
     _patch_transcriber(monkeypatch, FakeTranscriber())
     assert cli.main(["eval-stt", str(tmp_path)]) == 1
     assert "no 01.txt" in capsys.readouterr().out
-
-
-# endregion
-
-
-# region list_audio
-
-
-def test_list_audio_sorted_audio_only_missing_folder_empty(tmp_path: Path) -> None:
-    for name in ("02.WAV", "01.mp3", "01.txt", "notes.md"):
-        (tmp_path / name).write_bytes(b"")
-    assert [p.name for p in eval_stt.list_audio(tmp_path)] == ["01.mp3", "02.WAV"]
-    assert eval_stt.list_audio(tmp_path / "missing") == []
 
 
 # endregion

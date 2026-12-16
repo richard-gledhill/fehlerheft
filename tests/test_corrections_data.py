@@ -62,7 +62,7 @@ def test_corrections_data_levels_valid() -> None:
 
 
 def test_corrections_data_has_two_mistake_sentences() -> None:
-    assert any(len(item.mistakes) >= 2 for item in SENTENCES)
+    assert sum(len(item.mistakes) >= 2 for item in SENTENCES) >= 5
 
 
 # endregion
