@@ -11,9 +11,9 @@ Standing answers (SPEC.md §11 defaults, until the owner says otherwise):
 
 ### Checkpoint 1: Project bootstrap (`chore/phase-0-bootstrap`)
 
-- [ ] Task 1: Rename the package to `fehlerheft` (PRD QU-4, NFR7). Check: no template names left; `import fehlerheft`; `make docs-test`.
-- [ ] Task 2: `AGENTS.md`, `README.md` and `CONTEXT.md` filled for Fehlerheft (FR3, FR4, FR4.1, FR3.3 terms). Check: `make docs-test`; docs layout test.
-- [ ] Task 3: CLI skeleton with `doctor` (FR7, NFR2, NFR7). Check: `fehlerheft doctor` runs; every check's ok/fail path tested.
+- [x] Task 1: Rename the package to `fehlerheft` (PRD QU-4, NFR7). Check: no template names left; `import fehlerheft`; `make docs-test`.
+- [x] Task 2: `AGENTS.md`, `README.md` and `CONTEXT.md` filled for Fehlerheft (FR3, FR4, FR4.1, FR3.3 terms). Check: `make docs-test`; docs layout test.
+- [x] Task 3: CLI skeleton with `doctor` (FR7, NFR2, NFR7). Check: `fehlerheft doctor` runs; every check's ok/fail path tested.
 - [ ] Task 4: **NEEDS YOU** — fill the placeholders in `docs/development/conventions.md`. The proposed text is in
   the Checkpoint 1 PR description. Copy it in (or edit it) and commit it on `phase-0` or `main`. Nothing waits on it.
 
@@ -56,4 +56,4 @@ Standing answers (SPEC.md §11 defaults, until the owner says otherwise):
 
 | Task | Result | PR | Notes |
 |---|---|---|---|
-| | | | |
+| Phase 0 Checkpoint 1, Tasks 1–3 | Done: package `fehlerheft`, docs, CLI with `doctor`; 127 tests, 100% coverage | #3 | Template docs-layout test rewritten (plan files now expected). Task 4 (conventions.md) waits on the owner. |
