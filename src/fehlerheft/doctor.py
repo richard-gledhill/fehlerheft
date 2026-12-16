@@ -19,9 +19,10 @@ from pathlib import Path
 import httpx
 import platformdirs
 
+from fehlerheft.models import DEFAULT_OLLAMA_URL
+
 _logger = logging.getLogger(__name__)
 
-DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 DEFAULT_TTS_URL = "http://127.0.0.1:5000"
 MIN_PYTHON = (3, 12)
 MIN_FREE_GB = 10.0

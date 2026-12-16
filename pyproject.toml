@@ -76,6 +76,13 @@ show_error_codes = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "src"]
+# Hardware tests are opt-in: `uv run pytest -m ollama` replaces this default selection.
+addopts = "-m 'not gpu and not ollama and not tts'"
+markers = [
+    "gpu: needs a CUDA GPU",
+    "ollama: needs a running local Ollama server",
+    "tts: needs the TTS server",
+]
 
 [tool.coverage.run]
 source = ["src"]
