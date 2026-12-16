@@ -123,14 +123,14 @@ review. A final `ci-ok` job reports the overall result, and it is the one check 
 
 The project ships rules and guard rails for AI coding agents such as Claude Code.
 
-- [`AGENTS.md`](https://github.com/richard-gledhill/python-uv-template/blob/main/AGENTS.md) is the entry point: what
+- [`AGENTS.md`](https://github.com/richard-gledhill/fehlerheft/blob/main/AGENTS.md) is the entry point: what
   the project is, where development docs go, how work is tracked, the commands, the architecture and how to verify a
   change. `CLAUDE.md` imports it, so Claude Code reads the same rules as other agents.
-- [`CONTEXT.md`](https://github.com/richard-gledhill/python-uv-template/blob/main/CONTEXT.md) defines the project's
+- [`CONTEXT.md`](https://github.com/richard-gledhill/fehlerheft/blob/main/CONTEXT.md) defines the project's
   domain language. Agents use its terms in code, docs and commits.
-- [`docs/development/conventions.md`](https://github.com/richard-gledhill/python-uv-template/blob/main/docs/development/conventions.md)
+- [`docs/development/conventions.md`](https://github.com/richard-gledhill/fehlerheft/blob/main/docs/development/conventions.md)
   is the style guide for judgement calls that tools can't check: design, module layout, test names, docs and git.
-- [`docs/development/constraints.md`](https://github.com/richard-gledhill/python-uv-template/blob/main/docs/development/constraints.md)
+- [`docs/development/constraints.md`](https://github.com/richard-gledhill/fehlerheft/blob/main/docs/development/constraints.md)
   is the bar that tools check: what `make check` and `make test` run, the mypy settings, coverage and what must never
   be silenced. Agents must not weaken it to make a change pass.
 - The guard hook, `.claude/hooks/guard_docs.py`, runs before each Claude Code file write (it is registered in

@@ -1,10 +1,10 @@
-site_name: python-uv-template
-repo_url: https://github.com/richard-gledhill/python-uv-template
-site_url: https://richard-gledhill.github.io/python-uv-template
+site_name: fehlerheft
+repo_url: https://github.com/richard-gledhill/fehlerheft
+site_url: https://richard-gledhill.github.io/fehlerheft
 site_description: A template for Python projects managed with uv, with tooling, a development-docs layout and guidance for AI coding agents.
 site_author: Richard Gledhill
 edit_uri: edit/main/docs/
-repo_name: richard-gledhill/python-uv-template
+repo_name: richard-gledhill/fehlerheft
 copyright: Maintained by <a href="https://richard-gledhill.com">richard-gledhill</a>.
 
 # docs/development/ holds internal docs
@@ -24,7 +24,7 @@ plugins:
   - mkdocstrings:
       handlers:
         python:
-          paths: ["src/python_uv_template"]
+          paths: ["src/fehlerheft"]
 theme:
   name: material
   feature:
@@ -50,7 +50,7 @@ theme:
 extra:
   social:
     - icon: fontawesome/brands/github
-      link: https://github.com/richard-gledhill/python-uv-template
+      link: https://github.com/richard-gledhill/fehlerheft
 
 markdown_extensions:
   - toc:
