@@ -232,3 +232,16 @@ def test_main_eval_stt_no_usable_pairs_exit_one(
 
 
 # endregion
+
+
+# region list_audio
+
+
+def test_list_audio_sorted_audio_only_missing_folder_empty(tmp_path: Path) -> None:
+    for name in ("02.WAV", "01.mp3", "01.txt", "notes.md"):
+        (tmp_path / name).write_bytes(b"")
+    assert [p.name for p in eval_stt.list_audio(tmp_path)] == ["01.mp3", "02.WAV"]
+    assert eval_stt.list_audio(tmp_path / "missing") == []
+
+
+# endregion

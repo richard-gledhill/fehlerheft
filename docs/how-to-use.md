@@ -98,6 +98,23 @@ the same data as JSON. Missing partners, malformed brackets and failed transcrip
 and skipped; the exit code is non-zero only when no file could be scored. It uses the local faster-whisper model, so
 it needs the GPU setup that `doctor` checks.
 
+### Compare live models with `eval-live`
+
+```bash
+uv run fehlerheft eval-live <folder> --model NAME [--model NAME2 ...] [--turns 5] [--ollama-url URL] [--json PATH]
+```
+
+Gives the numbers for choosing the live conversation model. Point it at a folder of recordings (any audio files; no
+`.txt` needed). Whisper is loaded once. For each model it runs `--turns` turns (default 5): transcribe one recording
+(cycling through the folder), send the transcript with a short placeholder German A2 partner prompt to the model, and
+time speech-to-text and the model separately. The first turn includes loading the model, so it is shown as the cold
+turn and left out of the median and maximum. Per model the command prints the median and maximum of STT, LLM and
+STT+LLM in milliseconds, the GPU memory Ollama reports for the model (`/api/ps`), and, if `nvidia-smi` is on your
+`PATH`, the memory in use on the whole GPU and whether Whisper plus the model fit in 16 GB. Without `nvidia-smi` that
+part says "not available"; the rest still runs. Each model is unloaded before the next one starts. STT+LLM is a lower
+bound for the response time: text-to-speech is added in Phase 2. Use `--turns 2` or more to get a median. The exit
+code is non-zero when a model could not be run at all or any problem is listed.
+
 ### Preview the documentation
 
 ```bash

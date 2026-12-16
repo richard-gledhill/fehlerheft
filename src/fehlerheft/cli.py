@@ -11,7 +11,7 @@ import logging
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from fehlerheft import doctor, eval_stt
+from fehlerheft import doctor, eval_live, eval_stt
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -70,4 +70,26 @@ def _run_eval_stt(args: argparse.Namespace) -> int:
     return 0 if report.files else 1
 
 
-_COMMANDS: list[Callable[[argparse._SubParsersAction[argparse.ArgumentParser]], None]] = [_add_doctor, _add_eval_stt]
+def _add_eval_live(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    p = sub.add_parser("eval-live", help="time speech-to-text plus model per candidate and measure GPU memory")
+    p.add_argument("folder", type=Path, help="folder of recordings (any audio files)")
+    p.add_argument("--model", action="append", required=True, help="Ollama model to test (repeatable)")
+    p.add_argument("--turns", type=int, default=eval_live.DEFAULT_TURNS, help="turns per model (default: %(default)s)")
+    p.add_argument("--ollama-url", default=doctor.DEFAULT_OLLAMA_URL, help="Ollama base URL (default: %(default)s)")
+    p.add_argument("--json", type=Path, default=None, metavar="PATH", help="also write the results as JSON")
+    p.set_defaults(func=_run_eval_live)
+
+
+def _run_eval_live(args: argparse.Namespace) -> int:
+    report = eval_live.evaluate(args.folder, args.model, turns=args.turns, ollama_url=args.ollama_url)
+    print(eval_live.format_report(report, args.turns))
+    if args.json is not None:
+        args.json.write_text(eval_live.to_json(report), encoding="utf-8")
+    return 0 if report.models and not report.problems and all(m.cold for m in report.models) else 1
+
+
+_COMMANDS: list[Callable[[argparse._SubParsersAction[argparse.ArgumentParser]], None]] = [
+    _add_doctor,
+    _add_eval_stt,
+    _add_eval_live,
+]

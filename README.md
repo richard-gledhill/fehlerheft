@@ -113,6 +113,12 @@ mistake in square brackets in the `.txt`; the format is described in
 uv run fehlerheft eval-stt <folder> [--json PATH]
 ```
 
+Compare candidate live models: speech-to-text and model time per turn, and GPU memory (see the same guide):
+
+```bash
+uv run fehlerheft eval-live <folder> --model NAME [--model NAME2 ...] [--turns 5] [--ollama-url URL] [--json PATH]
+```
+
 Planned, not built yet:
 
 ```bash

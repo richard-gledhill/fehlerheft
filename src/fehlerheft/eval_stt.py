@@ -177,6 +177,20 @@ def align(reference: Sequence[str], hypothesis: Sequence[str]) -> tuple[int, lis
     return dist[rows][cols], matched
 
 
+def list_audio(folder: Path) -> list[Path]:
+    """List the audio files in a folder, sorted by name.
+
+    Args:
+        folder: Folder to look in (non-recursive); the suffix check ignores case.
+
+    Returns:
+        The files whose suffix is in :data:`AUDIO_SUFFIXES`; empty if ``folder`` is not a folder.
+    """
+    if not folder.is_dir():
+        return []
+    return [p for p in sorted(folder.iterdir()) if p.suffix.casefold() in AUDIO_SUFFIXES]
+
+
 def evaluate(folder: Path, transcriber: Transcriber | None = None) -> Report:
     """Transcribe every usable audio and reference pair in a folder and score the transcripts.
 
