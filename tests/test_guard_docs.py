@@ -120,12 +120,14 @@ def test_guard_missing_protected_file_creation_passes(tmp_path: Path, rel_path: 
     "rel_path",
     ["docs/development/requirements/auth-flow-prd.md", "docs/development/requirements/archive/old-prd.md"],
 )
-def test_guard_existing_requirements_file_edit_passes(tmp_path: Path, rel_path: str, run_hook: HookRunner) -> None:
-    # PROTECTED_DIRS is empty by default, so existing requirements files are not protected.
+def test_guard_existing_requirements_file_edit_blocked(tmp_path: Path, rel_path: str, run_hook: HookRunner) -> None:
+    # This project lists requirements/ in PROTECTED_DIRS, so existing requirements files are protected.
     existing = tmp_path / rel_path
     existing.parent.mkdir(parents=True)
     existing.write_text("Status: Draft", encoding="utf-8")
-    assert run_hook(str(existing)).returncode == 0
+    result = run_hook(str(existing))
+    assert result.returncode == 2
+    assert "is protected" in result.stderr
 
 
 @pytest.mark.parametrize(
