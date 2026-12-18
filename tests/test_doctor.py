@@ -237,6 +237,21 @@ def test_check_cuda_default_probe_uses_ctranslate2(monkeypatch: pytest.MonkeyPat
     assert doctor.check_cuda().detail.startswith("2 ")
 
 
+def test_check_cuda_default_probe_registers_dll_dir_before_import(monkeypatch: pytest.MonkeyPatch) -> None:
+    events: list[str] = []
+    fake = SimpleNamespace(get_cuda_device_count=lambda: events.append("count") or 1)
+
+    def register() -> None:
+        events.append("register")
+        # The fake appears only now, so the import succeeds only if it runs after registration.
+        monkeypatch.setitem(sys.modules, "ctranslate2", fake)
+
+    monkeypatch.delitem(sys.modules, "ctranslate2", raising=False)
+    monkeypatch.setattr("fehlerheft.doctor.register_cublas_dll_dir", register)
+    assert doctor.check_cuda().status is Status.OK
+    assert events == ["register", "count"]
+
+
 def test_check_cuda_default_probe_missing_package_fails(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "ctranslate2", None)  # makes ``import ctranslate2`` raise ImportError
     assert doctor.check_cuda().status is Status.FAIL
@@ -249,28 +264,34 @@ def test_check_cuda_default_probe_missing_package_fails(monkeypatch: pytest.Monk
 
 def test_check_cuda_dlls_loadable_ok() -> None:
     loaded: list[str] = []
-    result = doctor.check_cuda_dlls(loaded.append, "Windows")
+    result = doctor.check_cuda_dlls(loaded.append, "Windows", lambda: None)
     assert result.status is Status.OK
-    assert loaded == ["cublas64_12.dll", "cudnn64_9.dll"]
+    assert loaded == ["cublas64_12.dll", "cublasLt64_12.dll"]
 
 
-def test_check_cuda_dlls_missing_fails_with_pip_fix() -> None:
+def test_check_cuda_dlls_registers_dll_dir_before_loading() -> None:
+    events: list[str] = []
+    doctor.check_cuda_dlls(events.append, "Windows", lambda: events.append("register"))
+    assert events[0] == "register"
+
+
+def test_check_cuda_dlls_missing_fails_with_uv_sync_fix() -> None:
     def load(name: str) -> None:
-        if name.startswith("cudnn"):
+        if name.startswith("cublasLt"):
             raise OSError(name)
 
-    result = doctor.check_cuda_dlls(load, "Windows")
+    result = doctor.check_cuda_dlls(load, "Windows", lambda: None)
     assert result.status is Status.FAIL
-    assert "cudnn64_9.dll" in result.detail
+    assert "cublasLt64_12.dll" in result.detail
     assert "cublas64_12.dll" not in result.detail
-    assert "nvidia-cublas-cu12 nvidia-cudnn-cu12" in result.fix
+    assert "uv sync" in result.fix
 
 
 def test_check_cuda_dlls_linux_not_checked() -> None:
     def never(name: str) -> None:
         raise AssertionError(name)
 
-    assert doctor.check_cuda_dlls(never, "Linux").status is Status.OK
+    assert doctor.check_cuda_dlls(never, "Linux", lambda: None).status is Status.OK
 
 
 def test_check_cuda_dlls_default_system_uses_real_platform() -> None:

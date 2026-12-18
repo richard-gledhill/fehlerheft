@@ -21,7 +21,7 @@ import httpx
 import platformdirs
 
 from fehlerheft.models import DEFAULT_OLLAMA_URL
-from fehlerheft.models.stt import DEFAULT_WHISPER_MODEL
+from fehlerheft.models.stt import DEFAULT_WHISPER_MODEL, register_cublas_dll_dir
 
 _logger = logging.getLogger(__name__)
 
@@ -31,10 +31,11 @@ MIN_FREE_GB = 10.0
 _GB = 1024**3
 _HTTP_TIMEOUT_S = 3.0
 _WHISPER_REPO = "mobiuslabsgmbh/faster-whisper-large-v3-turbo"
-_CUDA_DLLS = ("cublas64_12.dll", "cudnn64_9.dll")
-_CUDA_PIP_FIX = (
-    "Install CUDA 12.8+ and cuDNN 9, or run: uv pip install nvidia-cublas-cu12 nvidia-cudnn-cu12 "
-    "(and put their bin folders on PATH)."
+# CTranslate2's Windows wheel bundles cuDNN; cuBLAS comes from the nvidia-cublas-cu12 dependency.
+_CUDA_DLLS = ("cublas64_12.dll", "cublasLt64_12.dll")
+_CUDA_FIX = (
+    "Run `uv sync`: the project depends on nvidia-cublas-cu12 on Windows. "
+    "Alternatively install the CUDA 12 toolkit and put its bin folder on PATH."
 )
 
 
@@ -197,12 +198,19 @@ def check_cuda(device_count: Callable[[], int] | None = None) -> CheckResult:
     return CheckResult(name, Status.OK, f"{count} CUDA device(s) visible")
 
 
-def check_cuda_dlls(load: Callable[[str], None] | None = None, system: str | None = None) -> CheckResult:
+def check_cuda_dlls(
+    load: Callable[[str], None] | None = None,
+    system: str | None = None,
+    register: Callable[[], object] | None = None,
+) -> CheckResult:
     """Check on Windows that the CUDA runtime DLLs CTranslate2 needs can be loaded.
+
+    Registers the ``nvidia-cublas-cu12`` wheel's DLL folder first, as the transcriber does before it loads the model.
 
     Args:
         load: Probe that loads a DLL by name and raises ``OSError`` when it cannot; defaults to ``ctypes.WinDLL``.
         system: ``platform.system()`` value; defaults to the real one.
+        register: Registers the wheel's DLL folder; defaults to :func:`register_cublas_dll_dir`.
 
     Returns:
         OK (nothing to check) off Windows, otherwise FAIL naming the DLLs that did not load.
@@ -210,6 +218,7 @@ def check_cuda_dlls(load: Callable[[str], None] | None = None, system: str | Non
     name = "CUDA runtime DLLs"
     if (system or platform.system()) != "Windows":
         return CheckResult(name, Status.OK, "only checked on Windows")
+    (register or register_cublas_dll_dir)()
     probe = load or _load_dll
     missing: list[str] = []
     for dll in _CUDA_DLLS:
@@ -218,7 +227,7 @@ def check_cuda_dlls(load: Callable[[str], None] | None = None, system: str | Non
         except OSError:
             missing.append(dll)
     if missing:
-        return CheckResult(name, Status.FAIL, f"cannot load {', '.join(missing)}", _CUDA_PIP_FIX)
+        return CheckResult(name, Status.FAIL, f"cannot load {', '.join(missing)}", _CUDA_FIX)
     return CheckResult(name, Status.OK, f"{', '.join(_CUDA_DLLS)} load")
 
 
@@ -335,6 +344,7 @@ def make_client() -> httpx.Client:
 
 
 def _ctranslate2_device_count() -> int:
+    register_cublas_dll_dir()
     import ctranslate2  # lazy: heavy import, and absent on Python 3.15
 
     return ctranslate2.get_cuda_device_count()
