@@ -118,10 +118,34 @@ def test_faster_whisper_gpu_transcribes_recording() -> None:
 # region register_cublas_dll_dir
 
 
-def test_register_cublas_dll_dir_windows_registers_found_folder(tmp_path: Path) -> None:
+def test_register_cublas_dll_dir_windows_registers_found_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    handles: dict[Path, object] = {}
+    monkeypatch.setattr(stt, "_dll_dir_handles", handles)
     added: list[Path] = []
-    folder = register_cublas_dll_dir(system="win32", locate=lambda: tmp_path, add_dir=lambda p: added.append(p))
-    assert folder == tmp_path
+
+    def add_dir(folder: Path) -> object:
+        added.append(folder)
+        return "handle"
+
+    assert register_cublas_dll_dir(system="win32", locate=lambda: tmp_path, add_dir=add_dir) == tmp_path
+    assert added == [tmp_path]
+    assert handles == {tmp_path: "handle"}
+
+
+def test_register_cublas_dll_dir_second_call_does_not_register_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(stt, "_dll_dir_handles", {})
+    added: list[Path] = []
+
+    def add_dir(folder: Path) -> object:
+        added.append(folder)
+        return object()
+
+    register_cublas_dll_dir(system="win32", locate=lambda: tmp_path, add_dir=add_dir)
+    assert register_cublas_dll_dir(system="win32", locate=lambda: tmp_path, add_dir=add_dir) == tmp_path
     assert added == [tmp_path]
 
 
@@ -133,10 +157,9 @@ def test_register_cublas_dll_dir_wheel_not_installed_returns_none() -> None:
 
 
 def test_register_cublas_dll_dir_non_windows_is_noop() -> None:
-    system = "locate must not run"
-
     def never() -> Path:
-        raise AssertionError(system)
+        msg = "locate must not run off Windows"
+        raise AssertionError(msg)
 
     assert register_cublas_dll_dir(system="linux", locate=never) is None
 

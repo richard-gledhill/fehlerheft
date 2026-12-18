@@ -237,6 +237,21 @@ def test_check_cuda_default_probe_uses_ctranslate2(monkeypatch: pytest.MonkeyPat
     assert doctor.check_cuda().detail.startswith("2 ")
 
 
+def test_check_cuda_default_probe_registers_dll_dir_before_import(monkeypatch: pytest.MonkeyPatch) -> None:
+    events: list[str] = []
+    fake = SimpleNamespace(get_cuda_device_count=lambda: events.append("count") or 1)
+
+    def register() -> None:
+        events.append("register")
+        # The fake appears only now, so the import succeeds only if it runs after registration.
+        monkeypatch.setitem(sys.modules, "ctranslate2", fake)
+
+    monkeypatch.delitem(sys.modules, "ctranslate2", raising=False)
+    monkeypatch.setattr("fehlerheft.doctor.register_cublas_dll_dir", register)
+    assert doctor.check_cuda().status is Status.OK
+    assert events == ["register", "count"]
+
+
 def test_check_cuda_default_probe_missing_package_fails(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "ctranslate2", None)  # makes ``import ctranslate2`` raise ImportError
     assert doctor.check_cuda().status is Status.FAIL

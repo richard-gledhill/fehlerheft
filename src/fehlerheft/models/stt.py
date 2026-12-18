@@ -28,7 +28,7 @@ DEFAULT_DEVICE = "cuda"
 DEFAULT_COMPUTE_TYPE = "float16"
 DEFAULT_LANGUAGE = "de"
 _MS_PER_S = 1000.0
-_dll_dir_handles: list[object] = []
+_dll_dir_handles: dict[Path, object] = {}
 
 
 @dataclass(frozen=True)
@@ -81,7 +81,7 @@ def register_cublas_dll_dir(
 
     CTranslate2's Windows wheel bundles cuDNN but imports ``cublas64_12.dll``, which the ``nvidia-cublas-cu12``
     dependency supplies in a folder that is not on the DLL search path. Call this before CTranslate2 loads.
-    Repeated calls are cheap and harmless.
+    Idempotent: a folder is registered once, and its handle is kept for the life of the process.
 
     Args:
         system: ``sys.platform`` value; defaults to the real one. Only ``win32`` does anything.
@@ -96,8 +96,10 @@ def register_cublas_dll_dir(
     folder = (locate or _locate_cublas_dir)()
     if folder is None:
         return None
+    if folder in _dll_dir_handles:
+        return folder
     # Keep the handle: closing it (or letting it be collected) would unregister the folder.
-    _dll_dir_handles.append((add_dir or _add_dll_directory)(folder))
+    _dll_dir_handles[folder] = (add_dir or _add_dll_directory)(folder)
     return folder
 
 
