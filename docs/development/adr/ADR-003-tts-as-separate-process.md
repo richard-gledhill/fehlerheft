@@ -44,6 +44,10 @@ imported. This is QU-6's default. Kokoro German is the fallback if Piper's Germa
 - Bad: one more process to install, start, health-check (`fehlerheft doctor`) and stop.
 - Neutral: `certifi` (MPL-2.0, file-level copyleft) arrives unmodified as a transitive dependency of `httpx`. That
   is compatible with MIT, because MPL obligations apply only to modified MPL files.
+- Neutral: `nvidia-cublas-cu12` is a Windows-only runtime dependency (the cuBLAS DLLs CTranslate2 needs) under NVIDIA's
+  proprietary redistributable licence, not the GPL; it is installed, never modified or bundled in the Fehlerheft wheel.
+  The `av` wheels that faster-whisper pulls in bundle FFmpeg under the LGPL, dynamically linked, which is compatible
+  with MIT.
 
 ## Confirmation
 No GPL-licensed package may become a project dependency; the code-reviewer checks the licences of new dependencies at each checkpoint (SPEC.md §10). Revisit if the Phase 2

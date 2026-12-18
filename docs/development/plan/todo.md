@@ -33,9 +33,9 @@ Standing answers (SPEC.md §11 defaults, until the owner says otherwise):
      `ollama pull gemma4:12b`, `ollama pull qwen3.5:9b`, `ollama pull mistral-small`, `ollama pull gpt-oss:20b`.
   3. In the repository: `uv sync`, then
      `uv run fehlerheft doctor --model <live candidate> --model <review candidate>`. Fix each failed line using
-     the fix it prints (CUDA 12.8+ driver; on Windows possibly `uv pip install nvidia-cublas-cu12 nvidia-cudnn-cu12`
-      inside the project environment; `uv sync` and `make install` remove these again, so rerun that
-     install after either). Rerun until only the TTS and voice-file lines warn.
+     the fix it prints (a CUDA 12.8+ driver; on Windows `uv sync` installs the `nvidia-cublas-cu12` wheel that
+     CTranslate2 needs, and Fehlerheft registers its DLL folder itself, so nothing goes on PATH).
+     Rerun until only the TTS and voice-file lines warn.
   4. Record about 20 sentences, each with one or two deliberate A1/A2 mistakes, as `01.m4a` … `20.m4a` (Windows
      Sound Recorder's default is fine; `.wav` also works) in a folder outside the repository, for example
      `C:\Users\rich_\fehlerheft-eval-stt\`. Next to each, write `NN.txt` with exactly what you said, each deliberate

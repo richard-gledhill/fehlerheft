@@ -9,6 +9,8 @@ still import this module.
 from __future__ import annotations
 
 import logging
+import os
+import sys
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -26,6 +28,7 @@ DEFAULT_DEVICE = "cuda"
 DEFAULT_COMPUTE_TYPE = "float16"
 DEFAULT_LANGUAGE = "de"
 _MS_PER_S = 1000.0
+_dll_dir_handles: list[object] = []
 
 
 @dataclass(frozen=True)
@@ -66,6 +69,36 @@ ModelFactory = Callable[[], _WhisperModel]
 # endregion
 
 # region Public API
+
+
+def register_cublas_dll_dir(
+    *,
+    system: str | None = None,
+    locate: Callable[[], Path | None] | None = None,
+    add_dir: Callable[[Path], object] | None = None,
+) -> Path | None:
+    """Make the cuBLAS DLLs of the ``nvidia-cublas-cu12`` wheel loadable by CTranslate2 on Windows.
+
+    CTranslate2's Windows wheel bundles cuDNN but imports ``cublas64_12.dll``, which the ``nvidia-cublas-cu12``
+    dependency supplies in a folder that is not on the DLL search path. Call this before CTranslate2 loads.
+    Repeated calls are cheap and harmless.
+
+    Args:
+        system: ``sys.platform`` value; defaults to the real one. Only ``win32`` does anything.
+        locate: Finds the wheel's DLL folder, or returns None if the wheel is not installed.
+        add_dir: Registers a folder on the DLL search path; defaults to ``os.add_dll_directory``.
+
+    Returns:
+        The registered folder, or None off Windows or when the wheel is not installed.
+    """
+    if (system or sys.platform) != "win32":
+        return None
+    folder = (locate or _locate_cublas_dir)()
+    if folder is None:
+        return None
+    # Keep the handle: closing it (or letting it be collected) would unregister the folder.
+    _dll_dir_handles.append((add_dir or _add_dll_directory)(folder))
+    return folder
 
 
 class FasterWhisperTranscriber:
@@ -131,8 +164,28 @@ class FasterWhisperTranscriber:
 # region Helpers
 
 
+def _locate_cublas_dir() -> Path | None:
+    try:
+        import nvidia.cublas  # namespace package from nvidia-cublas-cu12; its folders hold the DLLs
+    except ImportError:
+        return None
+    for root in nvidia.cublas.__path__:
+        candidate = Path(root) / "bin"
+        if candidate.is_dir():
+            return candidate
+    return None
+
+
+def _add_dll_directory(folder: Path) -> object:
+    if sys.platform == "win32":
+        return os.add_dll_directory(str(folder))
+    msg = "DLL directories exist only on Windows"
+    raise OSError(msg)
+
+
 def _load_whisper(model_name: str, device: str, compute_type: str) -> _WhisperModel:
-    # Lazy: heavy import, and absent on Python 3.15.
+    # Lazy: heavy import, and absent on Python 3.15. The DLL folder must be registered before it loads CTranslate2.
+    register_cublas_dll_dir()
     try:
         from faster_whisper import WhisperModel
     except ImportError as exc:

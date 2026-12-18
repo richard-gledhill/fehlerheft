@@ -14,7 +14,8 @@ from typing import Any
 
 import pytest
 
-from fehlerheft.models import FasterWhisperTranscriber, ModelError
+from fehlerheft.models import FasterWhisperTranscriber, ModelError, stt
+from fehlerheft.models.stt import register_cublas_dll_dir
 
 # region Test helpers
 
@@ -114,11 +115,99 @@ def test_faster_whisper_gpu_transcribes_recording() -> None:
 
 # endregion
 
+# region register_cublas_dll_dir
+
+
+def test_register_cublas_dll_dir_windows_registers_found_folder(tmp_path: Path) -> None:
+    added: list[Path] = []
+    folder = register_cublas_dll_dir(system="win32", locate=lambda: tmp_path, add_dir=lambda p: added.append(p))
+    assert folder == tmp_path
+    assert added == [tmp_path]
+
+
+def test_register_cublas_dll_dir_wheel_not_installed_returns_none() -> None:
+    def never(folder: Path) -> None:
+        raise AssertionError(folder)
+
+    assert register_cublas_dll_dir(system="win32", locate=lambda: None, add_dir=never) is None
+
+
+def test_register_cublas_dll_dir_non_windows_is_noop() -> None:
+    system = "locate must not run"
+
+    def never() -> Path:
+        raise AssertionError(system)
+
+    assert register_cublas_dll_dir(system="linux", locate=never) is None
+
+
+# endregion
+
 # endregion
 
 # region Helpers
 
+# region _locate_cublas_dir
+
+
+def test_locate_cublas_dir_finds_bin_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "bin").mkdir()
+    package = SimpleNamespace(__path__=[str(tmp_path / "missing"), str(tmp_path)])
+    monkeypatch.setitem(sys.modules, "nvidia", SimpleNamespace(cublas=package))
+    monkeypatch.setitem(sys.modules, "nvidia.cublas", package)
+    assert stt._locate_cublas_dir() == tmp_path / "bin"
+
+
+def test_locate_cublas_dir_without_bin_folder_returns_none(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    package = SimpleNamespace(__path__=[str(tmp_path)])
+    monkeypatch.setitem(sys.modules, "nvidia", SimpleNamespace(cublas=package))
+    monkeypatch.setitem(sys.modules, "nvidia.cublas", package)
+    assert stt._locate_cublas_dir() is None
+
+
+def test_locate_cublas_dir_wheel_not_installed_returns_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "nvidia.cublas", None)  # makes the import raise ImportError
+    assert stt._locate_cublas_dir() is None
+
+
+# endregion
+
+# region _add_dll_directory
+
+
+def test_add_dll_directory_windows_delegates_to_os(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str] = []
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(os, "add_dll_directory", lambda p: seen.append(p) or "handle", raising=False)
+    assert stt._add_dll_directory(tmp_path) == "handle"
+    assert seen == [str(tmp_path)]
+
+
+def test_add_dll_directory_elsewhere_raises_os_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    with pytest.raises(OSError, match="only on Windows"):
+        stt._add_dll_directory(tmp_path)
+
+
+# endregion
+
 # region _load_whisper
+
+
+def test_transcribe_default_factory_registers_dll_dir_before_import(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events: list[str] = []
+
+    class _Whisper(_StandInModel):
+        def __init__(self, name: str, device: str, compute_type: str) -> None:
+            super().__init__(["ok"])
+            events.append("load")
+
+    monkeypatch.setattr("fehlerheft.models.stt.register_cublas_dll_dir", lambda: events.append("register"))
+    monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=_Whisper))
+    FasterWhisperTranscriber().transcribe(_audio(tmp_path))
+    assert events == ["register", "load"]
 
 
 def test_transcribe_default_factory_without_package_raises_model_error(
