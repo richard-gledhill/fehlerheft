@@ -73,13 +73,14 @@ def _mistake(original: str, corrected: str, sentence: str = "x", category: str =
         corrected_span=corrected,
         corrected_sentence=sentence,
         category_key=category,
+        pattern_key=f"{category}-pattern",
         explanation_en="Because.",
         confidence=0.9,
     )
 
 
 def _reply(*mistakes: Mistake) -> str:
-    return json.dumps({"mistakes": [m.model_dump(exclude={"pattern_key"}) for m in mistakes]})
+    return json.dumps({"mistakes": [m.model_dump() for m in mistakes]})
 
 
 _WO = _mistake("ich gehe", "gehe ich", "Heute gehe ich ins Kino.")
@@ -246,6 +247,20 @@ def test_match_suggestions_original_span_not_in_sentence_unmatched() -> None:
     assert match_suggestions(item, [_mistake("du gehst", "gehe ich")]).expected_found == 0
 
 
+def test_match_suggestions_original_span_in_other_case_still_located() -> None:
+    # The model wrote "Ich Gehe" for "ich gehe": located case-insensitively, but its fix is still compared as written.
+    item = _item("Heute ich gehe ins Kino.", {"ich gehe": ["gehe ich"]})
+
+    assert match_suggestions(item, [_mistake("Ich Gehe", "gehe ich")]).expected_found == 1
+    assert match_suggestions(item, [_mistake("Ich Gehe", "Gehe ich")]).expected_found == 0
+
+
+def test_match_suggestions_original_span_in_other_case_far_from_expected_unmatched() -> None:
+    item = _item("Ich fahre mit dem Bus und du fährst mit dem BUS.", {"du fährst": ["du fährst"]})
+
+    assert match_suggestions(item, [_mistake("ICH FAHRE", "du fährst")]).expected_found == 0
+
+
 def test_match_suggestions_any_accepted_span_matches() -> None:
     item = _item("Ich habe Hunger gehabt.", {"habe": ["hatte", "habe gehabt"]})
 
@@ -402,6 +417,29 @@ def test_match_suggestions_two_mistakes_each_matched_at_own_place() -> None:
 # endregion
 
 # region evaluate
+
+
+def test_evaluate_reviews_with_shipped_prompt_without_context(tmp_path: Path) -> None:
+    _, chat, sentences = _run(tmp_path, [_reply(), _reply(), _reply()])
+
+    system = chat.calls[0].messages[0]["content"]
+    assert "Focus patterns for this session" in system
+    assert "None for this session" in system
+    assert chat.calls[0].messages[-1] == {"role": "user", "content": sentences[0].sentence}
+
+
+def test_evaluate_suggestion_without_pattern_key_dropped_and_counted(tmp_path: Path) -> None:
+    keyless = _mistake("ich gehe", "gehe ich", "Heute gehe ich ins Kino.").model_copy(update={"pattern_key": ""})
+
+    report, _, sentences = _run(tmp_path, [_reply(keyless), _reply(), _reply()])
+
+    assert report.models[0].suggestions == []
+    assert report.models[0].dropped_pattern == 1
+    assert report.dropped_pattern == 1
+    assert "dropped for an empty pattern key (lower recall): 1" in format_report(report)
+    assert "all models: 1" in format_report(report)
+    assert "all models: 1" in format_markdown(report, sentences)
+    assert json.loads(to_json(report))["models"][0]["summary"]["dropped_pattern"] == 1
 
 
 def test_evaluate_scores_precision_recall_false_positives(tmp_path: Path) -> None:

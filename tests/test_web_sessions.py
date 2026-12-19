@@ -7,9 +7,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 import pytest
 from fakes import FakeChatModel
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from fehlerheft import config, web
@@ -134,6 +136,31 @@ def test_start_session_during_review_refused(rig: Rig) -> None:
     assert response.status_code == 409
     assert "review is still running" in response.text
     assert rig.store.active_session() is None
+
+
+def test_start_session_checks_and_creates_under_review_lock(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[bool] = []
+
+    class _SpyLock:
+        locked = False
+
+        def __enter__(self) -> None:
+            self.locked = True
+
+        def __exit__(self, *args: object) -> None:
+            self.locked = False
+
+    lock = _SpyLock()
+    cast("FastAPI", rig.client.app).state.review_lock = lock
+    real_active_review = rig.store.active_review
+    real_start = rig.store.start_session
+    monkeypatch.setattr(rig.store, "active_review", lambda: seen.append(lock.locked) or real_active_review())
+    monkeypatch.setattr(rig.store, "start_session", lambda **kw: seen.append(lock.locked) or real_start(**kw))
+
+    _start(rig)
+
+    assert seen == [True, True]
+    assert not lock.locked
 
 
 @pytest.mark.parametrize(

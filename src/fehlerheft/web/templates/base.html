@@ -8,7 +8,8 @@
   <script src="{{ url_for('static', path='htmx.min.js') }}" defer></script>
 </head>
 <body>
-  <header><a href="{{ url_for('start_page') }}">Fehlerheft</a></header>
+  <header><a href="{{ url_for('start_page') }}">Fehlerheft</a>
+    <a href="{{ url_for('show_patterns') }}" class="nav">Patterns</a></header>
   <main>
     <div id="flash" aria-live="polite"></div>
     {% block content %}{% endblock %}

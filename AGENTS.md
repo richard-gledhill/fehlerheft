@@ -150,15 +150,18 @@ Tooling follows the layout: coverage measures `src` (branch coverage, at least 9
    Each stage's milliseconds are stored on the turn. The partner replies to the heard text, never waiting for edits.
 2. **Edit.** The learner may correct any learner turn's text; that only updates the final text the review reads and
    never triggers a new reply.
-3. **Review.** When the session ends, the review model (a different, stronger model than the live one) analyses every
-   learner turn's final text in a background task and stores proposed mistakes; the learner accepts or rejects each;
-   only accepted mistakes update pattern counts.
+3. **Review.** After the session ends and the learner has made last edits, they start the review: the review model
+   (by default the same model as the live one; it is unloaded first only when they differ) analyses every learner
+   turn's final text in a background thread and stores proposed mistakes, new patterns and correct uses in one
+   transaction; the learner accepts or rejects each mistake (and may change a decision); only accepted mistakes
+   update pattern counts, and a pattern is mastered after `mastery_threshold` correct uses since its last accepted
+   mistake.
 4. **Focus.** At the next session start `memory` picks the top unmastered patterns, which `tutor` weaves into the
    live prompt without naming them.
 
 ### Modules (SPEC.md §5.1)
 
-Exist now (Phase 0, Phase 1 Checkpoints 1 and 2):
+Exist now (Phase 0, Phase 1 Checkpoints 1 to 3):
 
 - **`cli`**: entry point, `argparse` subcommands. Add a command by writing an `_add_<name>` function and listing it
   in `_COMMANDS`.
@@ -172,20 +175,22 @@ Exist now (Phase 0, Phase 1 Checkpoints 1 and 2):
   levels.
 - **`models`**: the `ChatModel` and `Transcriber` seam `Protocol`s with `OllamaChatModel` and
   `FasterWhisperTranscriber` (`Synthesizer` arrives in Phase 2). See below.
-- **`review`**: per-sentence analysis into structured `Mistake` records; may answer "no mistakes". Extended to whole
-  sessions, pattern keys and correct uses in Phase 1 Checkpoint 3.
+- **`review`**: `review_turn` analyses one learner turn (with the partner's turn before it as context) into structured
+  `Mistake` records with pattern keys, and may answer "no mistakes"; `review_session` runs every learner turn and
+  returns the mistakes, new patterns and correct uses that `store.record_review` stores.
+- **`memory`**: `top_focus_patterns`, the focus selection by count and recency; read-only logic over `store` (which
+  keeps counts and mastery).
 - **`prompts/`**: versioned prompt text files, not inline strings.
 - **`tutor`**: builds the live prompt from level, scenario and recast setting (focus patterns arrive with `memory`),
   runs the partner's opening line and replies, and answers the help commands.
 - **`web`**: the FastAPI app (`127.0.0.1` only, Host and Origin checks), Jinja2 templates and vendored HTMX behind
-  `fehlerheft serve`; sessions, typed turns, turn edits, help and the transcript page. Review routes arrive in
-  Checkpoint 3.
+  `fehlerheft serve`; sessions, typed turns, turn edits, help and the transcript page, plus the review routes
+  (`web.reviews`: start and retry a review in a background thread, decide on mistakes, the patterns page).
 - **`eval_stt`, `eval_corrections`, `eval_live`**: the Phase 0 spike commands.
 
 Planned (phase in brackets):
 
-- **`memory`** (P1): focus selection; read-only logic over `store` (which keeps counts and mastery).
-- **`web`** extensions (P1 Checkpoint 3, P2): review routes, then audio and push-to-talk.
+- **`web`** extensions (P2): audio and push-to-talk.
 - **`audio`** (P2): session-scoped audio files, deleted at session end unless the learner keeps them.
 - **`services`** (P2): starts, checks and stops the TTS server process, and unloads and loads Ollama models so the
   live and review models never share VRAM (NFR4).
