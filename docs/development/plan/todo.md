@@ -61,7 +61,7 @@ Owner answers (Task 9; SPEC.md §11 open questions):
 |---|---|---|---|
 | Phase 0 Checkpoint 1, Tasks 1–3 | Done: package `fehlerheft`, docs, CLI with `doctor`; 127 tests, 100% coverage | #3 | Template docs-layout test rewritten (plan files now expected). Task 4 (conventions.md) waits on the owner. |
 | Phase 0 Checkpoint 2, Tasks 1–8 | Done: ADR-001–004 (Proposed), ChatModel/Transcriber seams, `eval-stt`, `eval-live`, `eval-corrections`, review slice, 78 + 20 sentence evaluation set; 590 tests, 99.7% coverage | #4 | For Phase 1: `OllamaChatModel` needs `close()`; `_overlap` in eval_corrections uses the first occurrence only; pin hatchling the same in build-system and dev group. `av` wheels bundle LGPL FFmpeg (dynamic, acceptable under ADR-003). |
-| Phase 0 Checkpoint 2, Tasks 9–10 | Done: spike results recorded, ADR-005 (Accepted): gemma4:12b for live and review, thinking off | | See "Phase 0 spike results" below. |
+| Phase 0 Checkpoint 2, Tasks 9–10 | Done: spike results recorded, ADR-005 (Accepted): gemma4:12b for live and review, thinking off | #7, #8 | See "Phase 0 spike results" below. |
 
 ### Phase 0 spike results
 
@@ -69,15 +69,15 @@ Owner's PC, Windows 11, 16 GB VRAM GPU, 64 GB RAM. Raw outputs: run 1 before the
 (thinking off, case-sensitive region matching). Figures are run 2 unless stated.
 
 - **STT (`eval-stt`, 23 deliberate mistakes):** 14/23 survived transcription (61%), below the PRD's 70% target.
-  Whisper normalises wrong endings and keeps word order, so case and conjugation mistakes disappear while word-order
-  mistakes survive. Word error rate 11.8%; warm transcription median 131 ms, cold 2.3 s.
+  Mistakes in word endings are lost most often (Whisper writes the expected form), but survival is mixed across
+  categories: two conjugation mistakes survived and one word-order mistake was lost. Word error rate 11.8%; warm transcription median 131 ms, cold 2.3 s.
 - **Live (`eval-live`):** gemma4:12b STT+LLM median 316 ms, 12.8 / 15.9 GB (nvidia-smi); qwen3.5:9b 330 ms (about
-  18 s in run 1 with thinking on); gemma4:26b about 2.2 s, 21% on CPU, 15.6 / 15.9 GB, slowed STT to 841 ms, so it
-  fails NFR4 headroom. Ollama under-reports size and size_vram: trust nvidia-smi.
+  18 s in run 1 with thinking on); gemma4:26b about 2.2 s, 21% on CPU, 15.6 / 15.9 GB, slowed STT to 841 ms: it fits only
+  by putting 21% on the CPU, with 0.3 GB spare, so it is unsuitable as a live model. Ollama under-reports size and size_vram: trust nvidia-smi.
 - **Review (`eval-corrections`, 86 expected mistakes, 20 correct sentences):** gemma4:12b recall 94%, 0/20 false
   positives, 16 s per 20 turns; gemma4:26b 99%, 0/20, 22 s; gpt-oss:20b 80%, 2/20, 19 s. Run 1 (thinking on):
-  gemma4:12b recall 98% but 69 s; mistral-small3.2 failed NFR6. Estimated precision after the orchestrator's judgement
-  of the unmatched rows (not hand-labelled): 26b about 99%, 12b about 96%, gpt-oss about 91%.
+  gemma4:12b recall 98% but 69 s; mistral-small3.2 failed NFR6 (about 88% precision) and NFR5 (about 138 s). Estimated precision after the orchestrator's judgement
+  of the unmatched rows (not hand-labelled): 26b about 99%, 12b about 96%, gpt-oss about 94%.
 - **Decision (ADR-005):** gemma4:12b for both roles, thinking off. gemma4:26b reviews better but the owner finds the
   speed cost not worth it for now; it is the measured upgrade path for review (the live model is unloaded first, so it
   can run partly offloaded).
