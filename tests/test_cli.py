@@ -10,7 +10,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from fehlerheft import cli, doctor
+from fehlerheft import cli, config, doctor
 from fehlerheft.doctor import CheckResult, Status
 
 # region Test helpers
@@ -57,10 +57,12 @@ def test_main_doctor_failure_exit_nonzero(monkeypatch: pytest.MonkeyPatch, capsy
     assert "fix: fix it" in capsys.readouterr().out
 
 
-def test_main_doctor_defaults_passed_to_checks(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_main_doctor_defaults_passed_to_checks(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(config.platformdirs, "user_config_dir", lambda *a, **k: str(tmp_path))
     calls = _patch(monkeypatch, [])
     cli.main(["doctor"])
-    assert calls.args == (doctor.DEFAULT_OLLAMA_URL, doctor.DEFAULT_TTS_URL, [], None)
+    # Both roles default to one model, so it is checked once.
+    assert calls.args == (doctor.DEFAULT_OLLAMA_URL, doctor.DEFAULT_TTS_URL, ["gemma4:12b"], None)
 
 
 def test_main_doctor_options_passed_to_checks(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1,0 +1,224 @@
+"""Settings: defaults, the ``config.toml`` file and ``FEHLERHEFT_*`` environment variables (FR7, FR7.1, NFR1).
+
+Precedence, highest first: environment variables, the file, the defaults. A missing file means defaults. The Phase 0
+commands take their option defaults from here; an explicit option still wins.
+"""
+
+from __future__ import annotations
+
+import re
+from importlib import resources
+from pathlib import Path
+from typing import Literal
+
+import platformdirs
+from pydantic import Field, ValidationError, field_validator, model_validator
+from pydantic_settings import (
+    BaseSettings,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+    TomlConfigSettingsSource,
+)
+
+from fehlerheft.models import DEFAULT_OLLAMA_URL, Think
+
+__all__ = ["CONFIG_FILE", "ConfigError", "Settings", "init_config", "load_settings"]
+
+# region Constants and types
+
+APP_NAME = "fehlerheft"
+CONFIG_FILE = "config.toml"
+DATABASE_FILE = "fehlerheft.db"
+LOCAL_HOST: Literal["127.0.0.1"] = "127.0.0.1"
+_LANGUAGE_FILES = ("categories.toml", "scenarios.toml")
+_LANGUAGE_PATTERN = re.compile(r"[a-z]{2,3}")
+
+_TEMPLATE = """\
+# Fehlerheft settings. Every line is optional: a missing setting uses the default shown.
+# An environment variable FEHLERHEFT_<SETTING> (for example FEHLERHEFT_LIVE_MODEL) overrides this file.
+
+# Ollama server.
+# ollama_url = "{ollama_url}"
+
+# Model for the conversation partner and for the review; thinking is off, a level is "low", "medium" or "high".
+# live_model = "{live_model}"
+# review_model = "{review_model}"
+# think = false
+
+# Minimum confidence (0 to 1) for a proposed mistake to be shown.
+# review_threshold = 0.7
+
+# Focus patterns per session, correct uses to master a pattern, and the half-life of a mistake's weight in days.
+# focus_count = 3
+# mastery_threshold = 3
+# recency_half_life_days = 14
+
+# The local server. The host is always 127.0.0.1: the app never listens on the network.
+# port = 8765
+
+# Where the learner's data is kept (default: the user data folder).
+# database_path = "C:/Users/you/AppData/Local/fehlerheft/fehlerheft.db"
+
+# Target language, a folder name under languages/.
+# language = "de"
+"""
+
+
+class Settings(BaseSettings):
+    """The effective settings.
+
+    Attributes:
+        ollama_url: Ollama base URL.
+        live_model: Model that plays the conversation partner.
+        review_model: Model that reviews a finished session.
+        think: Thinking mode for both models (ADR-005: off).
+        review_threshold: Minimum confidence for a proposed mistake.
+        focus_count: Focus patterns given to each session.
+        mastery_threshold: Correct uses since the last mistake that master a pattern.
+        recency_half_life_days: Half-life of a mistake's weight when ranking focus patterns.
+        host: Always ``127.0.0.1`` (NFR1).
+        port: Port of the local web server.
+        database_path: The SQLite file; defaults to the user data folder.
+        language: Target language code.
+        config_dir: Folder holding ``config.toml`` and the language overrides.
+        data_dir: Folder for learner data.
+    """
+
+    model_config = SettingsConfigDict(env_prefix="FEHLERHEFT_", extra="forbid")
+
+    ollama_url: str = DEFAULT_OLLAMA_URL
+    live_model: str = "gemma4:12b"
+    review_model: str = "gemma4:12b"
+    think: Think = False
+    review_threshold: float = Field(default=0.7, ge=0, le=1)
+    focus_count: int = Field(default=3, ge=0)
+    mastery_threshold: int = Field(default=3, ge=1)
+    recency_half_life_days: float = Field(default=14, gt=0)
+    host: Literal["127.0.0.1"] = LOCAL_HOST
+    port: int = Field(default=8765, ge=1, le=65535)
+    database_path: Path | None = None
+    language: str = "de"
+    config_dir: Path = Path(platformdirs.user_config_dir(APP_NAME, appauthor=False))
+    data_dir: Path = Path(platformdirs.user_data_dir(APP_NAME, appauthor=False))
+
+    @field_validator("language")
+    @classmethod
+    def _check_language(cls, value: str) -> str:
+        if not _LANGUAGE_PATTERN.fullmatch(value):
+            msg = "must be a language code of two or three lowercase letters"
+            raise ValueError(msg)
+        return value
+
+    @model_validator(mode="after")
+    def _default_database_path(self) -> Settings:
+        if self.database_path is None:
+            self.database_path = self.data_dir / DATABASE_FILE
+        return self
+
+    @property
+    def config_file(self) -> Path:
+        """Path of ``config.toml`` (it may not exist)."""
+        return self.config_dir / CONFIG_FILE
+
+    @property
+    def language_override_dir(self) -> Path:
+        """Folder whose language files replace the packaged ones."""
+        return self.config_dir / "languages" / self.language
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        """Order the sources: init arguments, environment, then the TOML file (set by :func:`load_settings`)."""
+        return (init_settings, env_settings, TomlConfigSettingsSource(settings_cls))
+
+
+# endregion
+
+# region Errors
+
+
+class ConfigError(Exception):
+    """The settings file or an environment variable is invalid; the message says which setting and why."""
+
+
+# endregion
+
+# region Public API
+
+
+def load_settings(config_dir: Path | None = None) -> Settings:
+    """Load the settings.
+
+    Args:
+        config_dir: Folder holding ``config.toml``; defaults to the user config folder.
+
+    Returns:
+        The effective settings.
+
+    Raises:
+        ConfigError: The file is not valid TOML or a value is invalid.
+    """
+    folder = config_dir if config_dir is not None else Path(platformdirs.user_config_dir(APP_NAME, appauthor=False))
+
+    class _Loaded(Settings):
+        model_config = SettingsConfigDict(toml_file=folder / CONFIG_FILE)
+
+    try:
+        loaded = _Loaded(config_dir=folder)
+    except (ValidationError, ValueError) as exc:
+        msg = f"Invalid settings ({folder / CONFIG_FILE} or FEHLERHEFT_* variables): {exc}"
+        raise ConfigError(msg) from exc
+    return loaded
+
+
+def init_config(settings: Settings, *, languages: bool = False) -> list[Path]:
+    """Write a commented ``config.toml``, and optionally the packaged language files, for editing.
+
+    Existing files are never overwritten.
+
+    Args:
+        settings: Settings naming the config folder and language.
+        languages: Also copy the packaged ``categories.toml`` and ``scenarios.toml`` (those that exist) to the
+            language override folder. A copy no longer follows package updates.
+
+    Returns:
+        The files written, in order; empty when everything already existed.
+    """
+    written: list[Path] = []
+    defaults = Settings()
+    template = _TEMPLATE.format(
+        ollama_url=defaults.ollama_url, live_model=defaults.live_model, review_model=defaults.review_model
+    )
+    if _write_new(settings.config_file, template):
+        written.append(settings.config_file)
+    if languages:
+        source = resources.files("fehlerheft.languages").joinpath(settings.language)
+        for name in _LANGUAGE_FILES:
+            packaged = source.joinpath(name)
+            if packaged.is_file() and _write_new(
+                settings.language_override_dir / name, packaged.read_text(encoding="utf-8")
+            ):
+                written.append(settings.language_override_dir / name)
+    return written
+
+
+# endregion
+
+# region Helpers
+
+
+def _write_new(path: Path, text: str) -> bool:
+    if path.exists():
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return True
+
+
+# endregion

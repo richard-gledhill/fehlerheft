@@ -12,7 +12,7 @@ import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from fehlerheft import doctor, eval_corrections, eval_live, eval_stt
+from fehlerheft import config, doctor, eval_corrections, eval_live, eval_stt
 from fehlerheft.models import Think
 
 _THINK_CHOICES = ("off", "on", "low", "medium", "high")
@@ -30,20 +30,31 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
-    return int(args.func(args))
+    try:
+        return int(args.func(args))
+    except config.ConfigError as exc:
+        print(exc, file=sys.stderr)
+        return 2
 
 
-def _think_value(text: str) -> Think:
+def _think_value(text: str | None, default: Think) -> Think:
     """Turn a ``--think`` choice into the ``think`` value: ``off`` is ``False``, ``on`` is ``True``, a level stays."""
+    if text is None:
+        return default
     return {"off": False, "on": True}.get(text, text)
+
+
+def _settings() -> config.Settings:
+    """Load the settings; a bad config file or variable is reported by :func:`main`."""
+    return config.load_settings()
 
 
 def _add_think(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--think",
         choices=_THINK_CHOICES,
-        default="off",
-        help="thinking mode: off, on, or a level (low, medium, high: gpt-oss) (default: %(default)s)",
+        default=None,
+        help="thinking mode: off, on, or a level (low, medium, high: gpt-oss) (default: from config, normally off)",
     )
 
 
@@ -59,16 +70,25 @@ def _build_parser() -> argparse.ArgumentParser:
 # so annotations use it (mypy needs the annotation, nothing is called on it beyond the public ``add_parser``).
 def _add_doctor(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p = sub.add_parser("doctor", help="check the local setup and print fixes")
-    p.add_argument("--ollama-url", default=doctor.DEFAULT_OLLAMA_URL, help="Ollama base URL (default: %(default)s)")
+    p.add_argument("--ollama-url", default=None, help="Ollama base URL (default: from config)")
     p.add_argument("--tts-url", default=doctor.DEFAULT_TTS_URL, help="TTS server base URL (default: %(default)s)")
-    p.add_argument("--model", action="append", default=[], help="Ollama model that must be pulled (repeatable)")
+    p.add_argument(
+        "--model",
+        action="append",
+        default=[],
+        help="Ollama model that must be pulled (repeatable; default: the configured live and review models)",
+    )
     p.add_argument("--voice-file", type=Path, default=None, help="Piper voice file (.onnx) to look for")
     p.set_defaults(func=_run_doctor)
 
 
 def _run_doctor(args: argparse.Namespace) -> int:
+    settings = _settings()
+    models = args.model or list(dict.fromkeys([settings.live_model, settings.review_model]))
     with doctor.make_client() as client:
-        results = doctor.run_checks(client, args.ollama_url, args.tts_url, args.model, args.voice_file)
+        results = doctor.run_checks(
+            client, args.ollama_url or settings.ollama_url, args.tts_url, models, args.voice_file
+        )
     print(doctor.format_report(results))
     return 1 if doctor.has_failure(results) else 0
 
@@ -91,17 +111,24 @@ def _run_eval_stt(args: argparse.Namespace) -> int:
 def _add_eval_live(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p = sub.add_parser("eval-live", help="time speech-to-text plus model per candidate and measure GPU memory")
     p.add_argument("folder", type=Path, help="folder of recordings (any audio files)")
-    p.add_argument("--model", action="append", required=True, help="Ollama model to test (repeatable)")
+    p.add_argument(
+        "--model", action="append", default=[], help="Ollama model to test (repeatable; default: the live model)"
+    )
     p.add_argument("--turns", type=int, default=eval_live.DEFAULT_TURNS, help="turns per model (default: %(default)s)")
-    p.add_argument("--ollama-url", default=doctor.DEFAULT_OLLAMA_URL, help="Ollama base URL (default: %(default)s)")
+    p.add_argument("--ollama-url", default=None, help="Ollama base URL (default: from config)")
     _add_think(p)
     p.add_argument("--json", type=Path, default=None, metavar="PATH", help="also write the results as JSON")
     p.set_defaults(func=_run_eval_live)
 
 
 def _run_eval_live(args: argparse.Namespace) -> int:
+    settings = _settings()
     report = eval_live.evaluate(
-        args.folder, args.model, turns=args.turns, ollama_url=args.ollama_url, think=_think_value(args.think)
+        args.folder,
+        args.model or [settings.live_model],
+        turns=args.turns,
+        ollama_url=args.ollama_url or settings.ollama_url,
+        think=_think_value(args.think, settings.think),
     )
     print(eval_live.format_report(report, args.turns))
     if args.json is not None:
@@ -117,13 +144,15 @@ def _add_eval_corrections(sub: argparse._SubParsersAction[argparse.ArgumentParse
         default=eval_corrections.DEFAULT_DATA_PATH,
         help="evaluation set, resolved from the current directory (default: %(default)s)",
     )
-    p.add_argument("--model", action="append", required=True, help="Ollama model to test (repeatable)")
-    p.add_argument("--ollama-url", default=doctor.DEFAULT_OLLAMA_URL, help="Ollama base URL (default: %(default)s)")
+    p.add_argument(
+        "--model", action="append", default=[], help="Ollama model to test (repeatable; default: the review model)"
+    )
+    p.add_argument("--ollama-url", default=None, help="Ollama base URL (default: from config)")
     p.add_argument(
         "--threshold",
         type=float,
-        default=eval_corrections.DEFAULT_CONFIDENCE_THRESHOLD,
-        help="minimum confidence to keep a suggestion (default: %(default)s)",
+        default=None,
+        help="minimum confidence to keep a suggestion (default: from config, normally 0.7)",
     )
     _add_think(p)
     p.add_argument("--out", type=Path, default=None, metavar="PATH", help="also write a Markdown report")
@@ -137,8 +166,13 @@ def _run_eval_corrections(args: argparse.Namespace) -> int:
     except eval_corrections.EvalDataError as exc:
         print(f"{exc} Run from the repository root or pass --data PATH.", file=sys.stderr)
         return 2
+    settings = _settings()
     report = eval_corrections.evaluate(
-        data, args.model, threshold=args.threshold, ollama_url=args.ollama_url, think=_think_value(args.think)
+        data,
+        args.model or [settings.review_model],
+        threshold=args.threshold if args.threshold is not None else settings.review_threshold,
+        ollama_url=args.ollama_url or settings.ollama_url,
+        think=_think_value(args.think, settings.think),
     )
     print(eval_corrections.format_report(report))
     if args.out is not None:
@@ -148,9 +182,41 @@ def _run_eval_corrections(args: argparse.Namespace) -> int:
     return 0 if report.has_results else 1
 
 
+def _add_config(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    p = sub.add_parser("config", help="show the effective settings, or write a config file to edit")
+    p.add_argument("--init", action="store_true", help="write a commented config.toml (never overwrites)")
+    p.add_argument(
+        "--languages",
+        action="store_true",
+        help="with --init, also copy the category and scenario files for editing (they stop following updates)",
+    )
+    p.set_defaults(func=_run_config)
+
+
+def _run_config(args: argparse.Namespace) -> int:
+    settings = _settings()
+    if args.languages and not args.init:
+        print("--languages only works together with --init.", file=sys.stderr)
+        return 2
+    if args.init:
+        written = config.init_config(settings, languages=args.languages)
+        for path in written:
+            print(f"Wrote {path}")
+        if not written:
+            print("Nothing written: the files already exist.")
+        return 0
+    print(f"Config file: {settings.config_file} ({'found' if settings.config_file.is_file() else 'not found'})")
+    print(f"Language overrides: {settings.language_override_dir}")
+    print(f"Data folder: {settings.data_dir}")
+    for name, value in settings.model_dump(exclude={"config_dir", "data_dir"}).items():
+        print(f"{name} = {value}")
+    return 0
+
+
 _COMMANDS: list[Callable[[argparse._SubParsersAction[argparse.ArgumentParser]], None]] = [
     _add_doctor,
     _add_eval_stt,
     _add_eval_live,
     _add_eval_corrections,
+    _add_config,
 ]

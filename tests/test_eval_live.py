@@ -14,7 +14,7 @@ import httpx
 import pytest
 from fakes import FakeChatModel, FakeTranscriber
 
-from fehlerheft import cli, eval_live
+from fehlerheft import cli, config, eval_live
 from fehlerheft.eval_live import GpuMemory, Seams, evaluate, format_report, parse_nvidia_smi, to_json
 from fehlerheft.models import ModelError
 
@@ -425,11 +425,13 @@ def test_main_eval_live_no_models_run_exit_nonzero(monkeypatch: pytest.MonkeyPat
     assert cli.main(["eval-live", "rec", "--model", "a"]) == 1
 
 
-def test_main_eval_live_without_model_usage_error(capsys: pytest.CaptureFixture[str]) -> None:
-    with pytest.raises(SystemExit) as exc:
-        cli.main(["eval-live", "rec"])
-    assert exc.value.code == 2
-    assert "--model" in capsys.readouterr().err
+def test_main_eval_live_without_model_uses_configured_live_model(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(config.platformdirs, "user_config_dir", lambda *a, **k: str(tmp_path))
+    seen = _capture(monkeypatch, _good_report())
+    cli.main(["eval-live", "rec"])
+    assert seen["models"] == ["gemma4:12b"]
 
 
 # endregion
