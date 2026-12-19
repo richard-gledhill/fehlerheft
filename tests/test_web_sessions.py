@@ -306,7 +306,7 @@ def test_add_turn_unknown_session_is_404(rig: Rig) -> None:
     assert rig.client.post("/sessions/99/turns", data={"text": "Hallo"}, headers=ORIGIN).status_code == 404
 
 
-def test_add_turn_reply_prompt_follows_recast_setting(rig: Rig) -> None:
+def test_add_turn_prompt_follows_recast_setting(rig: Rig) -> None:
     off = _start(rig, recasts=False)
     rig.model.queue(ANSWER)
     rig.client.post(f"/sessions/{off}/turns", data={"text": "Hallo"}, headers=ORIGIN)
@@ -317,7 +317,43 @@ def test_add_turn_reply_prompt_follows_recast_setting(rig: Rig) -> None:
     prompt_on = rig.model.calls[2].messages[0]["content"]
     assert prompt_off == rig.model.calls[1].messages[0]["content"]
     assert prompt_on != prompt_off
+    assert "use the correct form naturally" in prompt_on
+    assert "use the correct form naturally" not in prompt_off
+    assert "Do not correct the learner in any way" in prompt_off
     assert rig.model.calls[1].model == rig.store.get_session(on).live_model
+
+
+def test_add_turn_session_ended_during_model_call_stores_no_reply(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.model.queue(ANSWER)
+    rig.model.before_reply = lambda: rig.store.end_session(session_id)
+
+    response = rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Hallo"}, headers=HTMX)
+
+    assert response.status_code == 502
+    assert "takes no new turns" in response.text
+    assert [t.role for t in rig.store.list_turns(session_id)] == ["partner", "learner"]
+
+
+def test_retry_reply_concurrent_answer_stores_one_reply(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.store.add_turn(session_id, role="learner", text="Hallo")
+    rig.model.queue(ANSWER)
+    rig.model.before_reply = lambda: rig.store.add_turn(session_id, role="partner", text="Schon da")
+
+    response = rig.client.post(f"/sessions/{session_id}/reply", headers=HTMX)
+
+    assert "moved on" in response.text
+    assert [t.role for t in rig.store.list_turns(session_id)] == ["partner", "learner", "partner"]
+
+
+def test_conversation_forms_guard_double_submit(rig: Rig) -> None:
+    session_id = _start(rig)
+
+    html = rig.client.get(f"/sessions/{session_id}").text
+
+    assert html.count('hx-sync="this:drop"') == html.count("hx-post=")
+    assert html.count("hx-disabled-elt") == html.count("hx-post=")
 
 
 def test_retry_reply_when_partner_already_answered_is_409(rig: Rig) -> None:
@@ -331,7 +367,7 @@ def test_retry_reply_when_partner_already_answered_is_409(rig: Rig) -> None:
 # region PATCH /turns/{id}
 
 
-def test_edit_turn_updates_text_final_and_never_replies(rig: Rig) -> None:
+def test_edit_turn_updates_final_never_replies(rig: Rig) -> None:
     session_id = _start(rig)
     rig.model.queue(ANSWER)
     rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Ich habe gegangen"}, headers=ORIGIN)
@@ -377,6 +413,18 @@ def test_edit_turn_refused_during_and_after_review(rig: Rig, status: str) -> Non
     assert rig.store.get_turn(turn.id).text_final == "Hallo"
 
 
+def test_edit_turn_invalid_text_after_review_stays_read_only(rig: Rig) -> None:
+    session_id = _start(rig)
+    turn = rig.store.add_turn(session_id, role="learner", text="Hallo")
+    rig.store.end_session(session_id)
+    rig.store.set_session_status(session_id, "reviewing", expected="ended")
+
+    response = rig.client.patch(f"/turns/{turn.id}", data={"text": ""}, headers=HTMX)
+
+    assert response.status_code == 422
+    assert "<textarea" not in response.text
+
+
 def test_edit_turn_partner_turn_refused(rig: Rig) -> None:
     session_id = _start(rig)
     partner = rig.store.list_turns(session_id)[0]
@@ -401,7 +449,7 @@ def test_edit_turn_unknown_is_404(rig: Rig) -> None:
 # region POST /sessions/{id}/help/{kind}
 
 
-def test_help_explain_shows_answer_inline_without_storing_a_turn(rig: Rig) -> None:
+def test_help_explain_shows_answer_stores_no_turn(rig: Rig) -> None:
     session_id = _start(rig)
     rig.model.queue("The partner asks what you want to drink.")
 
@@ -457,6 +505,40 @@ def test_help_ended_session_refused(rig: Rig) -> None:
 
 # endregion
 
+# region HTMX error responses
+
+
+def test_htmx_error_returns_flash_fragment_with_retarget(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.store.end_session(session_id)
+
+    response = rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Hallo"}, headers=HTMX)
+
+    assert response.status_code == 409
+    assert response.headers["x-fragment"] == "1"
+    assert response.headers["hx-retarget"] == "#flash"
+    assert "<html" not in response.text
+    assert "takes no new turns" in response.text
+
+
+@pytest.mark.parametrize(("path", "status"), [("/sessions/99/end", 404), ("/nowhere", 404)])
+def test_htmx_not_found_returns_fragment(rig: Rig, path: str, status: int) -> None:
+    response = rig.client.post(path, headers=HTMX)
+
+    assert response.status_code == status
+    assert response.headers["x-fragment"] == "1"
+    assert "<html" not in response.text
+
+
+def test_plain_error_still_full_page(rig: Rig) -> None:
+    response = rig.client.post("/sessions/99/end", headers=ORIGIN)
+
+    assert "<html" in response.text
+    assert "x-fragment" not in response.headers
+
+
+# endregion
+
 # region POST /sessions/{id}/end
 
 
@@ -483,6 +565,11 @@ def test_end_session_twice_is_409(rig: Rig) -> None:
 
 def test_end_session_unknown_is_404(rig: Rig) -> None:
     assert rig.client.post("/sessions/99/end", headers=ORIGIN).status_code == 404
+
+
+# endregion
+
+# region Origin guard
 
 
 def test_state_changing_route_with_foreign_origin_refused(rig: Rig) -> None:

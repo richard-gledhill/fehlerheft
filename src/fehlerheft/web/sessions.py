@@ -116,9 +116,9 @@ def add_turn(request: Request, session_id: int, text: Annotated[str, Form()] = "
     cleaned = text.strip()
     if problem := _turn_problem(cleaned):
         return _session_page(request, session_id, error=problem, status=422, draft=text)
-    store.add_turn(session.id, role="learner", text=cleaned, input_mode="typed")
-    error = _answer(request, session)
-    return _after_change(request, session_id, error=error)
+    store.add_turn(session.id, role="learner", text=cleaned, input_mode="typed")  # a ConflictError answers 409
+    answer_error = _answer(request, session)
+    return _after_change(request, session_id, error=answer_error)
 
 
 @router.post("/sessions/{session_id}/reply", name="retry_reply")
@@ -139,10 +139,15 @@ def edit_turn(request: Request, turn_id: int, text: Annotated[str, Form()] = "")
     """
     store = _store(request)
     turn = store.get_turn(turn_id)
+    editable = store.get_session(turn.session_id).status in _EDITABLE
     cleaned = text.strip()
     if problem := _turn_problem(cleaned):
         return _render(
-            request, "_turn.html", {"turn": turn, "editable": True, "error": problem}, 422, headers=_FRAGMENT_HEADER
+            request,
+            "_turn.html",
+            {"turn": turn, "editable": editable, "error": problem},
+            422,
+            headers=_FRAGMENT_HEADER,
         )
     try:
         updated = store.edit_turn_text(turn_id, cleaned)
@@ -268,7 +273,17 @@ def _answer(request: Request, session: Session) -> str | None:
     except ModelError as error:
         _logger.warning("The partner could not answer in session %s: %s", session.id, error)
         return f"The partner could not answer: {error}"
-    store.add_turn(session.id, role="partner", text=partner.text, llm_ms=partner.llm_ms)
+    try:
+        store.add_turn(
+            session.id,
+            role="partner",
+            text=partner.text,
+            llm_ms=partner.llm_ms,
+            expected_last_role="learner" if turns else "none",
+        )
+    except ConflictError as error:
+        _logger.warning("The partner's line was dropped in session %s: %s", session.id, error)
+        return str(error)
     return None
 
 

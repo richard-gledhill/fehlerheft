@@ -265,6 +265,30 @@ def test_add_turn_indexes_from_zero_and_stores_timings(tmp_path: Path) -> None:
         store.get_turn(404)
 
 
+def test_add_turn_expected_last_role_mismatch_conflicts(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    session = store.start_session(level="A2", scenario_key=None, live_model="m")
+    store.add_turn(session.id, role="partner", text="Hallo", expected_last_role="none")
+    with pytest.raises(ConflictError, match="moved on"):
+        store.add_turn(session.id, role="partner", text="Nochmal", expected_last_role="none")
+    store.add_turn(session.id, role="learner", text="Hi")
+    store.add_turn(session.id, role="partner", text="Wie geht's?", expected_last_role="learner")
+    with pytest.raises(ConflictError, match="moved on"):
+        store.add_turn(session.id, role="partner", text="Doppelt", expected_last_role="learner")
+    assert len(store.list_turns(session.id)) == 3
+
+
+@pytest.mark.parametrize("status", ["ended", "reviewing", "reviewed", "review_failed"])
+def test_add_turn_inactive_session_conflicts(tmp_path: Path, status: str) -> None:
+    store = _store(tmp_path)
+    session = store.start_session(level="A2", scenario_key=None, live_model="m")
+    with sqlite3.connect(store.path) as conn:
+        conn.execute("UPDATE session SET status = ?", (status,))
+    with pytest.raises(ConflictError, match=status):
+        store.add_turn(session.id, role="learner", text="x")
+    assert store.list_turns(session.id) == []
+
+
 def test_edit_turn_text_updates_final_only(tmp_path: Path) -> None:
     store = _store(tmp_path)
     session = store.start_session(level="A2", scenario_key=None, live_model="m")

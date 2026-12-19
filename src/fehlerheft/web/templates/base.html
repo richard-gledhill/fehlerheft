@@ -9,7 +9,10 @@
 </head>
 <body>
   <header><a href="{{ url_for('start_page') }}">Fehlerheft</a></header>
-  <main>{% block content %}{% endblock %}</main>
+  <main>
+    <div id="flash" aria-live="polite"></div>
+    {% block content %}{% endblock %}
+  </main>
   <script>
     // Swap in the fragments the server marks with X-Fragment even when their status is an error (a message to show).
     document.body.addEventListener("htmx:beforeSwap", function (event) {

@@ -100,7 +100,7 @@ def create_app(settings: config.Settings, store: Store, chat_model: ChatModel) -
 
     @app.exception_handler(ConflictError)
     async def conflict(request: Request, exc: Exception) -> Response:
-        return _error_page(request, 409, _STATUS_MESSAGES[409])
+        return _error_page(request, 409, str(exc) or _STATUS_MESSAGES[409])
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, exc: Exception) -> Response:
@@ -166,6 +166,12 @@ def _templates(request: Request) -> Jinja2Templates:
 
 
 def _error_page(request: Request, status_code: int, message: str) -> Response:
+    if request.headers.get("hx-request") == "true":
+        # HTMX: show the message in the page's flash slot instead of swapping a whole page into the conversation.
+        headers = {"X-Fragment": "1", "HX-Retarget": "#flash", "HX-Reswap": "innerHTML"}
+        return _templates(request).TemplateResponse(
+            request, "_flash.html", {"message": message}, status_code=status_code, headers=headers
+        )
     context: dict[str, Any] = {"status_code": status_code, "message": message}
     return _templates(request).TemplateResponse(request, "error.html", context, status_code=status_code)
 

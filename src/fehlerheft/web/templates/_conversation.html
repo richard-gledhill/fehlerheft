@@ -8,13 +8,15 @@
   {% if session.status == 'active' %}
     {% if pending %}
     <form method="post" action="{{ url_for('retry_reply', session_id=session.id) }}"
-          hx-post="{{ url_for('retry_reply', session_id=session.id) }}" hx-target="#conversation" hx-swap="outerHTML">
+          hx-post="{{ url_for('retry_reply', session_id=session.id) }}" hx-target="#conversation" hx-swap="outerHTML"
+          hx-sync="this:drop" hx-disabled-elt="find button">
       <p>{% if turns %}The partner has not answered yet.{% else %}The partner has not said anything yet.{% endif %}</p>
       <button type="submit">Try again</button>
     </form>
     {% endif %}
     <form method="post" action="{{ url_for('add_turn', session_id=session.id) }}"
-          hx-post="{{ url_for('add_turn', session_id=session.id) }}" hx-target="#conversation" hx-swap="outerHTML">
+          hx-post="{{ url_for('add_turn', session_id=session.id) }}" hx-target="#conversation" hx-swap="outerHTML"
+          hx-sync="this:drop" hx-disabled-elt="find button">
       <label for="text">Your turn</label>
       <textarea id="text" name="text" rows="3" required>{{ draft }}</textarea>
       <button type="submit">Send</button>
@@ -23,7 +25,8 @@
     <div class="help-buttons" role="group" aria-label="Help">
       {% for kind in help_kinds %}
       <form method="post" action="{{ url_for('help', session_id=session.id, kind=kind) }}"
-            hx-post="{{ url_for('help', session_id=session.id, kind=kind) }}" hx-target="#conversation" hx-swap="outerHTML">
+            hx-post="{{ url_for('help', session_id=session.id, kind=kind) }}" hx-target="#conversation" hx-swap="outerHTML"
+          hx-sync="this:drop" hx-disabled-elt="find button">
         <button type="submit">{{ 'Explain in English' if kind == 'explain' else 'Say it more simply' }}</button>
       </form>
       {% endfor %}
