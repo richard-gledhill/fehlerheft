@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any, Protocol, TypedDict
+from typing import Any, Protocol, Self, TypedDict
 
 import httpx
 
@@ -124,8 +124,26 @@ class OllamaChatModel:
             timeout: Seconds to wait for a reply when no client is injected.
         """
         self._base_url = base_url.rstrip("/")
+        self._owns_client = client is None
         self._client = client or httpx.Client(timeout=timeout)
         self._no_thinking: set[str] = set()
+
+    def __enter__(self) -> Self:
+        """Use the adapter in a ``with`` block; :meth:`close` runs on exit."""
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        """Close the adapter."""
+        self.close()
+
+    def close(self) -> None:
+        """Close the HTTP client the adapter created; an injected client belongs to its caller and stays open.
+
+        Not part of the :class:`ChatModel` protocol: a fake holds nothing to release, and a caller that was handed a
+        model leaves closing it to whoever made it.
+        """
+        if self._owns_client:
+            self._client.close()
 
     def chat(
         self,

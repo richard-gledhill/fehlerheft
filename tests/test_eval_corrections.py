@@ -589,8 +589,18 @@ def test_to_json_has_summary(tmp_path: Path) -> None:
 # region CLI
 
 
+class _ManagedChat(FakeChatModel):
+    """A fake that works as a context manager, as the command uses the real adapter (nothing to clean up)."""
+
+    def __enter__(self) -> _ManagedChat:
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        return None
+
+
 def _patch_chat(monkeypatch: pytest.MonkeyPatch, replies: list[str | Exception]) -> FakeChatModel:
-    chat = FakeChatModel()
+    chat = _ManagedChat()
     chat.queue(*replies)
     monkeypatch.setattr(eval_corrections, "OllamaChatModel", lambda *_a, **_k: chat)
     return chat

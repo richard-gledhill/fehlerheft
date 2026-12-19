@@ -154,7 +154,9 @@ Phase 1 requirements; **NEEDS YOU**: two real typed sessions, then review the ph
   allowed while the session is `active`, `ended` or `review_failed`, and refused with 409 while `reviewing` or
   `reviewed`, so a mistake's `original_span` always matches the text that was reviewed.
 - **Review run.** `POST /sessions/{id}/review` starts a background thread; status `reviewing` → `reviewed` or
-  `review_failed` (with the reason and a retry button). The review page polls with HTMX until done. One review at a
+  `review_failed` (with the reason and a retry button). `store.record_review` stores the results and sets `reviewed` in one
+  transaction, and a retry replaces the earlier attempt's proposed mistakes and correct uses, so a crash never
+  leaves duplicates. Decisions on mistakes are allowed only once the session is `reviewed`. The review page polls with HTMX until done. One review at a
   time; the store's status guard refuses a second start. While a review runs, starting a new session is refused
   with a message (NFR4: the live model would load beside the review model), and a review cannot start while another
   session is `active` (the learner ends it first); after the review, the review model is

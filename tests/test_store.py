@@ -1,0 +1,549 @@
+"""Tests for the SQLite store.
+
+Covers: FR2, FR4, FR4.2, NFR8
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from fehlerheft import store as store_module
+from fehlerheft.store import (
+    ConflictError,
+    NewPattern,
+    NotFoundError,
+    ProposedMistake,
+    ReviewResult,
+    Store,
+    StoreError,
+)
+
+# region Test helpers
+
+T0 = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+def _store(tmp_path: Path) -> Store:
+    return Store(tmp_path / "data" / "fehlerheft.db")
+
+
+def _pattern(key: str = "perfekt-sein", category: str = "perfekt_auxiliary") -> NewPattern:
+    return NewPattern(key, category, "Uses sein with movement verbs", "Ich bin gegangen.")
+
+
+def _mistake(turn_id: int, key: str = "perfekt-sein", category: str = "perfekt_auxiliary") -> ProposedMistake:
+    return ProposedMistake(turn_id, "habe gegangen", "bin gegangen", "Ich bin gegangen.", category, key, "sein", 0.9)
+
+
+def _reviewing_session(store: Store, at: datetime = T0) -> tuple[int, int]:
+    """Return the ids of a ``reviewing`` session and its one learner turn, all stamped ``at``."""
+    session = store.start_session(level="A2", scenario_key=None, live_model="live", now=at)
+    turn = store.add_turn(session.id, role="learner", text="Ich habe gegangen.", now=at)
+    store.end_session(session.id, now=at)
+    store.set_session_status(session.id, "reviewing", expected="ended", now=at)
+    return session.id, turn.id
+
+
+def _review(
+    store: Store, at: datetime = T0, *, count: int = 0, correct_uses: tuple[str, ...] = (), threshold: int = 2
+) -> tuple[int, list[int]]:
+    """Run a whole review at ``at``: ``count`` proposed mistakes on one pattern plus the given correct uses.
+
+    Returns the session id and the mistake ids. The mistakes' turn and the review share the time ``at``.
+    """
+    session_id, turn_id = _reviewing_session(store, at)
+    result = ReviewResult(mistakes=[_mistake(turn_id)] * count, new_patterns=[_pattern()], correct_uses=correct_uses)
+    mistakes = store.record_review(session_id, result, mastery_threshold=threshold, now=at)
+    return session_id, [m.id for m in mistakes]
+
+
+def _session_with_mistakes(store: Store, count: int = 1) -> tuple[int, list[int]]:
+    """Return a reviewed session id and the ids of ``count`` proposed mistakes on one pattern."""
+    return _review(store, count=count)
+
+
+def _day(days: int) -> datetime:
+    return T0 + timedelta(days=days)
+
+
+def _pattern_state(store: Store) -> tuple[int, int, str | None, str | None]:
+    pattern = store.get_pattern("perfekt-sein")
+    assert pattern is not None
+    return pattern.times_wrong, pattern.times_right, pattern.last_seen_at, pattern.mastered_at
+
+
+# endregion
+
+# region Public API
+
+# region Store
+
+
+def test_store_open_new_file_migrates_and_creates_default_profile(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    profile = store.get_profile()
+    assert (profile.level, profile.recasts_enabled, profile.keep_audio, profile.playback_speed) == (
+        "A2",
+        True,
+        False,
+        1.0,
+    )
+
+
+def test_store_reopen_is_idempotent_and_keeps_data(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.update_profile(level="B1")
+    reopened = Store(store.path)
+    assert reopened.get_profile().level == "B1"
+    with sqlite3.connect(store.path) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 1
+
+
+def test_store_newer_schema_raises(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    with sqlite3.connect(store.path) as conn:
+        conn.execute("INSERT INTO schema_version (version) VALUES (99)")
+    with pytest.raises(StoreError, match="newer"):
+        Store(store.path)
+
+
+def test_store_unreadable_file_raises_store_error(tmp_path: Path) -> None:
+    bad = tmp_path / "bad.db"
+    bad.write_bytes(b"this is not a database" * 100)
+    with pytest.raises(StoreError, match="Database error"):
+        Store(bad)
+
+
+def test_store_uncreatable_folder_raises_store_error(tmp_path: Path) -> None:
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    with pytest.raises(StoreError, match="Cannot create"):
+        Store(blocker / "sub" / "db.sqlite")
+
+
+def test_store_foreign_keys_enforced(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    with pytest.raises(NotFoundError):
+        store.add_turn(999, role="learner", text="x")
+    session_id, _ = _reviewing_session(store)
+    with pytest.raises(StoreError, match="unknown pattern"):
+        store.record_review(session_id, ReviewResult(correct_uses=["no-such-pattern"]))
+
+
+def test_store_failing_migration_leaves_no_partial_schema(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = _store(tmp_path)
+    broken = (("CREATE TABLE half_done (x INTEGER)", "INSERT INTO missing_table VALUES (1)"),)
+    monkeypatch.setattr(store_module, "_MIGRATIONS", (*store_module._MIGRATIONS, *broken))
+    with pytest.raises(StoreError, match="Database error"):
+        Store(store.path)
+    with sqlite3.connect(store.path) as conn:
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        assert "half_done" not in tables
+        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 1
+
+
+def test_store_constraint_violation_raises_store_error(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    session = store.start_session(level="A2", scenario_key=None, live_model="m")
+    bad_role: Any = "robot"
+    with pytest.raises(StoreError, match="Database error"):
+        store.add_turn(session.id, role=bad_role, text="x")
+
+
+# region Profile
+
+
+def test_update_profile_changes_given_fields_only(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    profile = store.update_profile(recasts_enabled=False, keep_audio=True, playback_speed=0.8)
+    assert (profile.level, profile.recasts_enabled, profile.keep_audio, profile.playback_speed) == (
+        "A2",
+        False,
+        True,
+        0.8,
+    )
+
+
+def test_update_profile_invalid_level_raises(tmp_path: Path) -> None:
+    with pytest.raises(StoreError, match="level"):
+        _store(tmp_path).update_profile(level="C2")
+
+
+def test_update_profile_non_positive_speed_raises(tmp_path: Path) -> None:
+    with pytest.raises(StoreError, match="speed"):
+        _store(tmp_path).update_profile(playback_speed=0)
+
+
+# endregion
+
+# region Sessions
+
+
+def test_session_lifecycle_stamps_and_guards(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    session = store.start_session(level="A1", scenario_key="cafe", live_model="live", now=T0)
+    assert session.status == "active"
+    assert store.active_session() == session
+    assert store.get_session(session.id) == session
+    assert store.list_sessions() == [session]
+
+    ended = store.end_session(session.id, now=T0 + timedelta(minutes=5))
+    assert (ended.status, ended.ended_at) == ("ended", (T0 + timedelta(minutes=5)).isoformat())
+    assert store.active_session() is None
+
+    reviewing = store.set_session_status(session.id, "reviewing", expected="ended", now=T0 + timedelta(hours=1))
+    assert reviewing.review_started_at == (T0 + timedelta(hours=1)).isoformat()
+    assert store.active_review() == reviewing
+
+    failed = store.set_session_status(session.id, "review_failed", expected="reviewing", error="boom", now=T0)
+    assert (failed.review_error, failed.review_ended_at is not None) == ("boom", True)
+    again = store.set_session_status(session.id, "reviewing", expected=["review_failed"], now=T0)
+    assert (again.review_error, again.review_ended_at) == (None, None)
+    done = store.set_session_status(session.id, "reviewed", expected="reviewing", now=T0)
+    assert (done.status, done.review_error) == ("reviewed", None)
+
+
+def test_set_session_status_wrong_current_status_raises(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    session = store.start_session(level="A2", scenario_key=None, live_model="m")
+    with pytest.raises(ConflictError, match="active"):
+        store.set_session_status(session.id, "reviewing", expected="ended")
+    with pytest.raises(ConflictError):
+        store.end_session(store.end_session(session.id).id)
+    with pytest.raises(NotFoundError):
+        store.get_session(404)
+    with pytest.raises(NotFoundError):
+        store.set_session_status(404, "ended", expected="active")
+
+
+def test_fail_interrupted_reviews_marks_reviewing_sessions(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    first = store.start_session(level="A2", scenario_key=None, live_model="m")
+    second = store.start_session(level="A2", scenario_key=None, live_model="m")
+    store.end_session(first.id)
+    store.set_session_status(first.id, "reviewing", expected="ended")
+    assert store.fail_interrupted_reviews(now=T0) == 1
+    assert store.get_session(first.id).review_error == "interrupted"
+    assert store.get_session(first.id).review_ended_at == T0.isoformat()
+    assert store.get_session(first.id).status == "review_failed"
+    assert store.get_session(second.id).status == "active"
+    assert store.fail_interrupted_reviews() == 0
+
+
+def test_session_focus_roundtrip_replaces_and_needs_session(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    session = store.start_session(level="A2", scenario_key=None, live_model="m")
+    assert store.session_focus(session.id) == []
+    store.set_session_focus(session.id, ["b", "a", "a"])
+    assert store.session_focus(session.id) == ["a", "b"]
+    store.set_session_focus(session.id, ["c"])
+    assert store.session_focus(session.id) == ["c"]
+    with pytest.raises(NotFoundError):
+        store.set_session_focus(404, ["a"])
+
+
+# endregion
+
+# region Turns
+
+
+def test_add_turn_indexes_from_zero_and_stores_timings(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    session = store.start_session(level="A2", scenario_key=None, live_model="m")
+    opening = store.add_turn(session.id, role="partner", text="Hallo!", llm_ms=120)
+    learner = store.add_turn(session.id, role="learner", text="Hi", input_mode="voice", stt_ms=300, audio_path="a.wav")
+    assert (opening.idx, opening.text_heard, opening.llm_ms) == (0, None, 120)
+    assert (learner.idx, learner.text_heard, learner.text_final, learner.stt_ms) == (1, "Hi", "Hi", 300)
+    assert store.list_turns(session.id) == [opening, learner]
+    assert store.get_turn(learner.id) == learner
+    with pytest.raises(NotFoundError):
+        store.get_turn(404)
+
+
+def test_edit_turn_text_updates_final_only(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    session = store.start_session(level="A2", scenario_key=None, live_model="m")
+    turn = store.add_turn(session.id, role="learner", text="Ich habe gegangen")
+    edited = store.edit_turn_text(turn.id, "Ich bin gegangen")
+    assert (edited.text_heard, edited.text_final) == ("Ich habe gegangen", "Ich bin gegangen")
+
+
+def test_edit_turn_text_partner_turn_rejected(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    session = store.start_session(level="A2", scenario_key=None, live_model="m")
+    partner = store.add_turn(session.id, role="partner", text="Hallo")
+    with pytest.raises(ConflictError, match="learner"):
+        store.edit_turn_text(partner.id, "x")
+    with pytest.raises(NotFoundError):
+        store.edit_turn_text(404, "x")
+
+
+@pytest.mark.parametrize(
+    ("status", "allowed"),
+    [("active", True), ("ended", True), ("review_failed", True), ("reviewing", False), ("reviewed", False)],
+)
+def test_edit_turn_text_by_session_status(tmp_path: Path, status: str, allowed: bool) -> None:
+    store = _store(tmp_path)
+    session = store.start_session(level="A2", scenario_key=None, live_model="m")
+    turn = store.add_turn(session.id, role="learner", text="a")
+    with sqlite3.connect(store.path) as conn:
+        conn.execute("UPDATE session SET status = ?", (status,))
+    if allowed:
+        assert store.edit_turn_text(turn.id, "b").text_final == "b"
+    else:
+        with pytest.raises(ConflictError, match=status):
+            store.edit_turn_text(turn.id, "b")
+
+
+# endregion
+
+# region Review
+
+
+# region record_review
+
+
+def test_record_review_stores_proposed_mistakes_without_counts(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    session_id, ids = _session_with_mistakes(store)
+    mistakes = store.list_mistakes(session_id)
+    assert [m.id for m in mistakes] == ids
+    assert mistakes[0].status == "proposed"
+    assert _pattern_state(store) == (0, 0, None, None)
+    assert store.list_patterns(accepted_only=True) == []
+    assert store.category_counts() == {}
+    assert store.list_mistakes(session_id, status="accepted") == []
+    assert store.get_mistake(ids[0]) == mistakes[0]
+
+
+def test_record_review_marks_session_reviewed_in_same_call(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    session_id, _ = _review(store, _day(1))
+    session = store.get_session(session_id)
+    assert (session.status, session.review_ended_at, session.review_error) == ("reviewed", _day(1).isoformat(), None)
+
+
+def test_record_review_stores_review_model_and_keeps_existing_pattern(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _review(store)
+    session_id, _ = _reviewing_session(store, _day(1))
+    other = NewPattern("perfekt-sein", "other", "different", "x")
+    store.record_review(session_id, ReviewResult(new_patterns=[other], review_model="rev"))
+    pattern = store.get_pattern("perfekt-sein")
+    assert pattern is not None
+    assert pattern.category_key == "perfekt_auxiliary"
+    assert store.get_session(session_id).review_model == "rev"
+    assert store.list_patterns(category_key="other") == []
+    assert len(store.list_patterns(category_key="perfekt_auxiliary")) == 1
+
+
+def test_record_review_unknown_session_or_pattern_raises(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    with pytest.raises(NotFoundError):
+        store.record_review(404, ReviewResult())
+    session_id, turn_id = _reviewing_session(store)
+    with pytest.raises(StoreError, match="unknown"):
+        store.record_review(session_id, ReviewResult(mistakes=[_mistake(turn_id, key="missing")]))
+    assert store.list_mistakes(session_id) == []
+    assert store.get_session(session_id).status == "reviewing"
+
+
+@pytest.mark.parametrize("status", ["active", "ended", "reviewed", "review_failed"])
+def test_record_review_session_not_reviewing_raises(tmp_path: Path, status: str) -> None:
+    store = _store(tmp_path)
+    session = store.start_session(level="A2", scenario_key=None, live_model="m")
+    with sqlite3.connect(store.path) as conn:
+        conn.execute("UPDATE session SET status = ?", (status,))
+    with pytest.raises(ConflictError, match=status):
+        store.record_review(session.id, ReviewResult())
+
+
+def test_record_review_turn_of_another_session_raises(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _, other_turn = _reviewing_session(store)
+    session_id, _ = _reviewing_session(store)
+    with pytest.raises(StoreError, match="does not belong"):
+        store.record_review(session_id, ReviewResult(mistakes=[_mistake(other_turn)], new_patterns=[_pattern()]))
+    assert store.get_session(session_id).status == "reviewing"
+
+
+def test_record_review_failed_attempt_then_retry_leaves_no_duplicates(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    session_id, turn_id = _reviewing_session(store)
+    bad = ReviewResult(mistakes=[_mistake(turn_id)], new_patterns=[_pattern()], correct_uses=["no-such-pattern"])
+    with pytest.raises(StoreError, match="unknown"):
+        store.record_review(session_id, bad)
+    assert store.list_mistakes(session_id) == []  # the failed attempt rolled back completely
+    good = ReviewResult(mistakes=[_mistake(turn_id)], new_patterns=[_pattern()], correct_uses=["perfekt-sein"])
+    store.record_review(session_id, good, now=T0)
+    assert len(store.list_mistakes(session_id)) == 1
+    assert [u.correct for u in store.pattern_history("perfekt-sein")] == [True]
+
+
+def test_record_review_rerun_replaces_proposed_mistakes_and_correct_uses_only(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    session_id, (decided, _) = _review(store, count=2, correct_uses=("perfekt-sein",))
+    store.set_mistake_status(decided, "accepted")
+    turn_id = store.get_mistake(decided).turn_id
+    store.set_session_status(session_id, "reviewing", expected="reviewed", now=_day(1))
+    store.record_review(session_id, ReviewResult(mistakes=[_mistake(turn_id)]), now=_day(1))
+    remaining = store.list_mistakes(session_id)
+    assert sorted(m.status for m in remaining) == ["accepted", "proposed"]  # not three: the old proposed one went
+    assert store.get_mistake(decided).status == "accepted"
+    assert _pattern_state(store)[:2] == (1, 0)  # the earlier correct use is gone; the accepted mistake stays
+
+
+# endregion
+
+# region set_mistake_status
+
+
+def test_set_mistake_status_accept_reject_accept_keeps_counts_consistent(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    session_id, (mistake_id,) = _session_with_mistakes(store)
+
+    def state() -> tuple[int, int, int]:
+        uses = [u for u in store.pattern_history("perfekt-sein") if not u.correct]
+        return _pattern_state(store)[0], len(uses), store.category_counts().get("perfekt_auxiliary", 0)
+
+    accepted = store.set_mistake_status(mistake_id, "accepted")
+    assert accepted.status == "accepted"
+    assert state() == (1, 1, 1)
+    pattern = store.get_pattern("perfekt-sein")
+    assert pattern is not None
+    assert pattern.last_seen_at == T0.isoformat()  # when the mistake was made, not when it was decided
+    assert store.list_patterns(accepted_only=True) == [pattern]
+    assert store.pattern_history("perfekt-sein")[0].mistake_id == mistake_id
+
+    store.set_mistake_status(mistake_id, "accepted")  # repeating changes nothing
+    assert state() == (1, 1, 1)
+    store.set_mistake_status(mistake_id, "rejected")
+    assert state() == (0, 0, 0)
+    store.set_mistake_status(mistake_id, "accepted")
+    assert state() == (1, 1, 1)
+    assert store.list_mistakes(session_id, status="accepted")[0].id == mistake_id
+
+
+def test_set_mistake_status_reject_leaves_correct_uses_untouched(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _, (mistake_id,) = _review(store, count=1)
+    _review(store, _day(1), correct_uses=("perfekt-sein",))
+    store.set_mistake_status(mistake_id, "accepted")
+    store.set_mistake_status(mistake_id, "rejected")
+    assert [u.correct for u in store.pattern_history("perfekt-sein")] == [True]
+    assert _pattern_state(store)[:2] == (0, 1)
+
+
+def test_set_mistake_status_invalid_or_unknown_raises(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _, (mistake_id,) = _session_with_mistakes(store)
+    bad: Any = "proposed"
+    with pytest.raises(StoreError, match="decision"):
+        store.set_mistake_status(mistake_id, bad)
+    with pytest.raises(NotFoundError):
+        store.set_mistake_status(404, "accepted")
+    with pytest.raises(NotFoundError):
+        store.get_mistake(404)
+
+
+def test_set_mistake_status_session_not_reviewed_raises(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    session_id, (mistake_id,) = _session_with_mistakes(store)
+    store.set_session_status(session_id, "reviewing", expected="reviewed")
+    with pytest.raises(ConflictError, match="reviewing"):
+        store.set_mistake_status(mistake_id, "accepted")
+    assert store.get_mistake(mistake_id).status == "proposed"
+
+
+# endregion
+
+# region mastery
+
+
+def test_mastery_reached_at_threshold_and_cleared_by_later_accepted_mistake(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _, ids = _review(store, count=2)
+    store.set_mistake_status(ids[0], "accepted", mastery_threshold=2)
+
+    _review(store, _day(1), correct_uses=("perfekt-sein",))
+    assert _pattern_state(store) == (1, 1, T0.isoformat(), None)
+    _review(store, _day(2), correct_uses=("perfekt-sein",))
+    assert _pattern_state(store) == (1, 2, T0.isoformat(), _day(2).isoformat())
+
+    # Accepting the other, older mistake later does not disturb the mastery: it happened before the correct uses.
+    store.set_mistake_status(ids[1], "accepted", mastery_threshold=2)
+    assert _pattern_state(store) == (2, 2, T0.isoformat(), _day(2).isoformat())
+
+    # A mistake made after the correct uses clears it; rejecting it restores the earlier mastery.
+    _, (late,) = _review(store, _day(3), count=1)
+    store.set_mistake_status(late, "accepted", mastery_threshold=2)
+    assert _pattern_state(store) == (3, 2, _day(3).isoformat(), None)
+    store.set_mistake_status(late, "rejected", mastery_threshold=2)
+    assert _pattern_state(store) == (2, 2, T0.isoformat(), _day(2).isoformat())
+
+
+def test_set_mistake_status_reject_then_accept_old_mistake_keeps_mastery_and_last_seen(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _, (mistake_id,) = _review(store, count=1)
+    store.set_mistake_status(mistake_id, "accepted", mastery_threshold=2)
+    _review(store, _day(1), correct_uses=("perfekt-sein",))
+    _review(store, _day(2), correct_uses=("perfekt-sein",))
+    mastered = (1, 2, T0.isoformat(), _day(2).isoformat())
+    assert _pattern_state(store) == mastered
+
+    store.set_mistake_status(mistake_id, "rejected", mastery_threshold=2)
+    assert _pattern_state(store) == (0, 2, None, None)
+    store.set_mistake_status(mistake_id, "accepted", mastery_threshold=2)
+    assert _pattern_state(store) == mastered  # same mastered_at and last_seen_at as before the undo
+
+
+def test_mastery_timestamp_is_the_use_that_completed_the_run(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _, (mistake_id,) = _review(store, count=1)
+    store.set_mistake_status(mistake_id, "accepted", mastery_threshold=1)
+    _review(store, _day(1), correct_uses=("perfekt-sein",), threshold=1)
+    _review(store, _day(2), correct_uses=("perfekt-sein",), threshold=1)
+    assert _pattern_state(store)[3] == _day(1).isoformat()
+
+
+# endregion
+
+
+# endregion
+
+# region Patterns
+
+
+def test_category_counts_counts_accepted_mistakes_per_category(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    session_id, turn_id = _reviewing_session(store)
+    result = ReviewResult(
+        mistakes=[_mistake(turn_id), _mistake(turn_id), _mistake(turn_id, "case-x", "case")],
+        new_patterns=[_pattern(), _pattern("case-x", "case")],
+    )
+    first, second, third = (m.id for m in store.record_review(session_id, result))
+    for mistake_id in (first, second, third):
+        store.set_mistake_status(mistake_id, "accepted")
+    store.set_mistake_status(second, "rejected")
+    assert store.category_counts() == {"case": 1, "perfekt_auxiliary": 1}
+
+
+def test_list_patterns_orders_by_key_and_pattern_history_empty_for_unknown(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    session_id, _ = _reviewing_session(store)
+    store.record_review(session_id, ReviewResult(new_patterns=[_pattern("b"), _pattern("a")]))
+    assert [p.pattern_key for p in store.list_patterns()] == ["a", "b"]
+    assert store.get_pattern("zzz") is None
+    assert store.pattern_history("zzz") == []
+
+
+# endregion
+
+# endregion
+
+# endregion

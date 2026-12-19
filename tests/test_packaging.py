@@ -29,7 +29,11 @@ def wheel_names(tmp_path_factory: pytest.TempPathFactory) -> set[str]:
 
 @pytest.mark.parametrize(
     "data_file",
-    ["fehlerheft/languages/de/categories.toml", "fehlerheft/prompts/review.md"],
+    [
+        "fehlerheft/languages/de/categories.toml",
+        "fehlerheft/languages/de/scenarios.toml",
+        "fehlerheft/prompts/review.md",
+    ],
 )
 def test_wheel_contains_package_data(wheel_names: set[str], data_file: str) -> None:
     assert data_file in wheel_names
