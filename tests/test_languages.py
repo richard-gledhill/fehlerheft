@@ -39,6 +39,16 @@ def _scenarios(*entries: str, free_chat: str = _FREE_CHAT) -> str:
 
 # endregion
 
+# region Errors
+
+
+def test_language_errors_share_base_class() -> None:
+    assert issubclass(CategoryError, LanguageDataError)
+    assert issubclass(ScenarioError, LanguageDataError)
+
+
+# endregion
+
 # region Public API
 
 # region load_categories
@@ -222,11 +232,6 @@ def test_load_scenarios_unknown_language_raises() -> None:
 def test_load_scenarios_bad_language_code_raises() -> None:
     with pytest.raises(ScenarioError, match="not two or three lowercase letters"):
         load_scenarios("../de")
-
-
-def test_language_errors_share_base_class() -> None:
-    assert issubclass(CategoryError, LanguageDataError)
-    assert issubclass(ScenarioError, LanguageDataError)
 
 
 # endregion

@@ -21,7 +21,7 @@ levels = ["A1", "A2", "B1"]
 [[scenarios]]
 key = "introductions"
 title = "Meeting a new neighbour"
-setting = "Im Treppenhaus eines Mietshauses. Die lernende Person ist gerade eingezogen, und ihr trefft euch zum ersten Mal."
+setting = "Im Treppenhaus eines Mietshauses. Die lernende Person ist gerade eingezogen und trifft den Nachbarn zum ersten Mal."
 role = "ein Nachbar, der schon lange im Haus wohnt"
 levels = ["A1", "A2"]
 
@@ -63,7 +63,7 @@ levels = ["A1", "A2"]
 [[scenarios]]
 key = "weekend"
 title = "Talking about the weekend"
-setting = "Montagmorgen in der Kaffeeküche im Büro. Ihr erzählt euch gegenseitig, was ihr am Wochenende gemacht habt."
+setting = "Montagmorgen in der Kaffeeküche im Büro. Ihr erzählt euch, was ihr am Wochenende gemacht habt."
 role = "eine Kollegin aus dem Büro"
 levels = ["A1", "A2", "B1"]
 

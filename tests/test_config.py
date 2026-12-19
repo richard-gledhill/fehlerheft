@@ -31,6 +31,8 @@ def _write(folder: Path, text: str) -> None:
 
 # endregion
 
+# region Public API
+
 # region load_settings
 
 
@@ -82,10 +84,6 @@ def test_load_settings_non_localhost_host_rejected(tmp_path: Path, monkeypatch: 
         load_settings(tmp_path / "none")
 
 
-def test_settings_default_is_constructible() -> None:
-    assert Settings().host == "127.0.0.1"
-
-
 # endregion
 
 # region init_config
@@ -119,6 +117,18 @@ def test_init_config_languages_copies_existing_packaged_files(tmp_path: Path) ->
     init_config(load_settings(tmp_path), languages=True)
     assert (folder / "categories.toml").read_text(encoding="utf-8") == "edited"
 
+
+def test_init_config_template_ignores_environment_variables(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FEHLERHEFT_LIVE_MODEL", "from-env")
+    monkeypatch.setenv("FEHLERHEFT_OLLAMA_URL", "http://127.0.0.1:9")
+    init_config(load_settings(tmp_path))
+    text = (tmp_path / "config.toml").read_text(encoding="utf-8")
+    assert "from-env" not in text
+    assert "127.0.0.1:9" not in text
+    assert '# live_model = "gemma4:12b"' in text
+
+
+# endregion
 
 # endregion
 

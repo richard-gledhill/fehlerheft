@@ -191,9 +191,12 @@ def init_config(settings: Settings, *, languages: bool = False) -> list[Path]:
         The files written, in order; empty when everything already existed.
     """
     written: list[Path] = []
-    defaults = Settings()
+    # Field defaults, not Settings(): the template must not echo FEHLERHEFT_* variables of the current shell.
+    fields = Settings.model_fields
     template = _TEMPLATE.format(
-        ollama_url=defaults.ollama_url, live_model=defaults.live_model, review_model=defaults.review_model
+        ollama_url=fields["ollama_url"].default,
+        live_model=fields["live_model"].default,
+        review_model=fields["review_model"].default,
     )
     if _write_new(settings.config_file, template):
         written.append(settings.config_file)
