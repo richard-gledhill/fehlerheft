@@ -158,7 +158,7 @@ Tooling follows the layout: coverage measures `src` (branch coverage, at least 9
 
 ### Modules (SPEC.md §5.1)
 
-Exist now (Phase 0, Phase 1 Checkpoint 1):
+Exist now (Phase 0, Phase 1 Checkpoints 1 and 2):
 
 - **`cli`**: entry point, `argparse` subcommands. Add a command by writing an `_add_<name>` function and listing it
   in `_COMMANDS`.
@@ -175,14 +175,17 @@ Exist now (Phase 0, Phase 1 Checkpoint 1):
 - **`review`**: per-sentence analysis into structured `Mistake` records; may answer "no mistakes". Extended to whole
   sessions, pattern keys and correct uses in Phase 1 Checkpoint 3.
 - **`prompts/`**: versioned prompt text files, not inline strings.
+- **`tutor`**: builds the live prompt from level, scenario and recast setting (focus patterns arrive with `memory`),
+  runs the partner's opening line and replies, and answers the help commands.
+- **`web`**: the FastAPI app (`127.0.0.1` only, Host and Origin checks), Jinja2 templates and vendored HTMX behind
+  `fehlerheft serve`; sessions, typed turns, turn edits, help and the transcript page. Review routes arrive in
+  Checkpoint 3.
 - **`eval_stt`, `eval_corrections`, `eval_live`**: the Phase 0 spike commands.
 
 Planned (phase in brackets):
 
-- **`tutor`** (P1): builds the live prompt from level, scenario, recast setting and focus patterns; runs a turn;
-  handles help commands.
 - **`memory`** (P1): focus selection; read-only logic over `store` (which keeps counts and mastery).
-- **`web`** (P1, P2): FastAPI app, Jinja2 templates, vendored HTMX; binds to `127.0.0.1` only (NFR1).
+- **`web`** extensions (P1 Checkpoint 3, P2): review routes, then audio and push-to-talk.
 - **`audio`** (P2): session-scoped audio files, deleted at session end unless the learner keeps them.
 - **`services`** (P2): starts, checks and stops the TTS server process, and unloads and loads Ollama models so the
   live and review models never share VRAM (NFR4).

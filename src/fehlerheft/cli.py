@@ -12,7 +12,7 @@ import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from fehlerheft import config, doctor, eval_corrections, eval_live, eval_stt
+from fehlerheft import config, doctor, eval_corrections, eval_live, eval_stt, store, web
 from fehlerheft.models import Think
 
 _THINK_CHOICES = ("off", "on", "low", "medium", "high")
@@ -213,10 +213,25 @@ def _run_config(args: argparse.Namespace) -> int:
     return 0
 
 
+def _add_serve(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    p = sub.add_parser("serve", help="start the local web app and open it in the browser")
+    p.add_argument("--no-browser", action="store_true", help="do not open the browser")
+    p.set_defaults(func=_run_serve)
+
+
+def _run_serve(args: argparse.Namespace) -> int:
+    try:
+        return web.serve(_settings(), open_browser=not args.no_browser)
+    except store.StoreError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+
+
 _COMMANDS: list[Callable[[argparse._SubParsersAction[argparse.ArgumentParser]], None]] = [
     _add_doctor,
     _add_eval_stt,
     _add_eval_live,
     _add_eval_corrections,
     _add_config,
+    _add_serve,
 ]

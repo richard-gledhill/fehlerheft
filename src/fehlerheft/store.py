@@ -473,18 +473,32 @@ class Store:
         stt_ms: int | None = None,
         llm_ms: int | None = None,
         tts_ms: int | None = None,
+        expected_last_role: Literal["learner", "partner", "none"] | None = None,
         now: datetime | None = None,
     ) -> Turn:
         """Append a turn (``idx`` counts from 0, so the opening line is partner turn 0).
 
         A learner turn stores ``text`` as both ``text_heard`` and ``text_final``; a partner turn has no
-        ``text_heard``.
+        ``text_heard``. The session must be ``active``, and when ``expected_last_role`` is given the session's last
+        turn must have that role (``"none"``: no turns yet). Together these stop a double submit or an end during a
+        model call from storing two partner turns in a row or a turn on an ended session.
 
         Raises:
             NotFoundError: If there is no such session.
+            ConflictError: If the session is not active or the last turn is not the expected one.
         """
         with self._tx() as conn:
-            _one(conn, "SELECT id FROM session WHERE id = ?", (session_id,), "session")
+            status = _one(conn, "SELECT status FROM session WHERE id = ?", (session_id,), "session")["status"]
+            if status != "active":
+                msg = f"This session is {status}, so it takes no new turns."
+                raise ConflictError(msg)
+            if expected_last_role is not None:
+                last = conn.execute(
+                    "SELECT role FROM turn WHERE session_id = ? ORDER BY idx DESC LIMIT 1", (session_id,)
+                ).fetchone()
+                if (last["role"] if last else "none") != expected_last_role:
+                    msg = "The conversation has moved on, so this turn was not stored."
+                    raise ConflictError(msg)
             idx = conn.execute("SELECT COALESCE(MAX(idx) + 1, 0) FROM turn WHERE session_id = ?", (session_id,))
             cursor = conn.execute(
                 "INSERT INTO turn (session_id, idx, role, text_heard, text_final, input_mode, audio_path, "

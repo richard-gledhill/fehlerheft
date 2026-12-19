@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,8 @@ class FakeChatModel:
     replies: list[str | Exception] = field(default_factory=list)
     calls: list[ChatCall] = field(default_factory=list)
     unloaded: list[str] = field(default_factory=list)
+    before_reply: Callable[[], object] | None = None
+    """Called once, then cleared, at the start of the next ``chat`` (to simulate something happening mid-call)."""
 
     def queue(self, *replies: str | Exception) -> None:
         """Append replies to return, in order, on later calls."""
@@ -46,6 +49,9 @@ class FakeChatModel:
     ) -> str:
         """Record the call and return or raise the next queued reply."""
         self.calls.append(ChatCall(list(messages), model, schema, keep_alive, think))
+        if self.before_reply is not None:
+            hook, self.before_reply = self.before_reply, None
+            hook()
         if not self.replies:
             msg = "FakeChatModel has no queued reply."
             raise ModelError(msg)
