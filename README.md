@@ -9,9 +9,9 @@ conversations steer you back to the mistakes you make most often, so you can pra
 
 It runs entirely on your own computer: no audio, transcript or mistake data leaves it, and there is no subscription.
 
-> **Status: in planning.** Nothing is built yet. The requirements are agreed and the technical spec for the first
-> release is written; the build starts with Phase 0 (foundations and a speech-to-text spike). The commands under
-> [Usage](#usage) describe what is planned.
+> **Status: early development.** The requirements are agreed and the technical spec for the first release is
+> written. Only the setup checker, `fehlerheft doctor`, exists so far; the tutor itself is built in the later phases.
+> The commands marked "planned" under [Usage](#usage) do not work yet.
 
 - **GitHub repository**: <https://github.com/richard-gledhill/fehlerheft/>
 - **Requirements**: [speaking-tutor PRD](https://github.com/richard-gledhill/fehlerheft/blob/main/docs/development/requirements/speaking-tutor-prd.md)
@@ -82,14 +82,57 @@ ready within 2 minutes of the end of a 15-minute session.
 
 ## Usage
 
-Planned commands (not built yet):
+Install the environment with [uv](https://docs.astral.sh/uv/) from a clone of the repository:
+
+```bash
+uv sync
+```
+
+Check your local setup:
+
+```bash
+uv run fehlerheft doctor [--model NAME] [--ollama-url URL] [--tts-url URL]
+```
+
+`doctor` prints one line per check, with a suggested fix for anything that is not fine, and exits non-zero if a check
+fails. It checks the Python version and platform (Windows 11 or Linux), that Ollama is reachable and that each
+`--model` you name has been pulled, whether a text-to-speech server is reachable (only a warning for now), and free
+disk space for your data.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--model NAME` | none | An Ollama model that must be pulled; repeat the option for several models. |
+| `--ollama-url URL` | `http://127.0.0.1:11434` | Where Ollama is listening. |
+| `--tts-url URL` | `http://127.0.0.1:5000` | Where the text-to-speech server is listening. |
+
+Measure how many deliberate mistakes survive speech-to-text (a folder of `NN.<audio>` and `NN.txt` pairs, with each
+mistake in square brackets in the `.txt`; the format is described in
+[docs/how-to-use.md](https://github.com/richard-gledhill/fehlerheft/blob/main/docs/how-to-use.md)):
+
+```bash
+uv run fehlerheft eval-stt <folder> [--json PATH]
+```
+
+Compare candidate live models: speech-to-text and model time per turn, and GPU memory (see the same guide):
+
+```bash
+uv run fehlerheft eval-live <folder> --model NAME [--model NAME2 ...] [--turns 5] [--think off|on|low|medium|high] [--ollama-url URL] [--json PATH]
+```
+
+Score candidate review models on the German correction evaluation set (run from the repository root, or pass `--data`;
+see the same guide):
+
+```bash
+uv run fehlerheft eval-corrections --model NAME [--model NAME2 ...] [--data PATH] [--threshold 0.7] [--think off|on|low|medium|high] [--out PATH] [--json PATH]
+```
+
+Planned, not built yet:
 
 ```bash
 fehlerheft serve     # start the text-to-speech server and the web app, and open it in your browser
-fehlerheft doctor    # check the GPU, CUDA libraries, Ollama models and voice, and suggest fixes
 ```
 
-The web app is served on your own computer only (`127.0.0.1`) and opened in your browser.
+The web app will be served on your own computer only (`127.0.0.1`) and opened in your browser.
 
 ## Development
 

@@ -1,0 +1,114 @@
+"""Tests for the command-line entry point.
+
+Covers: FR1, FR7, NFR2, NFR7
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import httpx
+import pytest
+
+from fehlerheft import cli, doctor
+from fehlerheft.doctor import CheckResult, Status
+
+# region Test helpers
+
+
+class _Calls:
+    def __init__(self, results: list[CheckResult]) -> None:
+        self.results = results
+        self.args: tuple[object, ...] = ()
+
+    def run(self, client: httpx.Client, *args: object) -> list[CheckResult]:
+        self.args = args
+        return self.results
+
+
+def _patch(monkeypatch: pytest.MonkeyPatch, results: list[CheckResult]) -> _Calls:
+    calls = _Calls(results)
+    monkeypatch.setattr(doctor, "run_checks", calls.run)
+    return calls
+
+
+# endregion
+
+# region main
+
+
+def test_main_doctor_all_ok_exit_zero(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    _patch(monkeypatch, [CheckResult("A", Status.OK, "fine")])
+    assert cli.main(["doctor"]) == 0
+    assert "[OK  ] A: fine" in capsys.readouterr().out
+
+
+def test_main_doctor_warning_exit_zero(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    _patch(monkeypatch, [CheckResult("A", Status.WARN, "meh", "try")])
+    assert cli.main(["doctor"]) == 0
+    out = capsys.readouterr().out
+    assert "[WARN] A: meh" in out
+    assert "fix: try" in out
+
+
+def test_main_doctor_failure_exit_nonzero(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    _patch(monkeypatch, [CheckResult("A", Status.FAIL, "bad", "fix it")])
+    assert cli.main(["doctor"]) != 0
+    assert "fix: fix it" in capsys.readouterr().out
+
+
+def test_main_doctor_defaults_passed_to_checks(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = _patch(monkeypatch, [])
+    cli.main(["doctor"])
+    assert calls.args == (doctor.DEFAULT_OLLAMA_URL, doctor.DEFAULT_TTS_URL, [], None)
+
+
+def test_main_doctor_options_passed_to_checks(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = _patch(monkeypatch, [])
+    cli.main([
+        "doctor",
+        "--ollama-url",
+        "http://o",
+        "--tts-url",
+        "http://t",
+        "--model",
+        "a",
+        "--model",
+        "b",
+        "--voice-file",
+        "v.onnx",
+    ])
+    assert calls.args == ("http://o", "http://t", ["a", "b"], Path("v.onnx"))
+
+
+def test_main_doctor_unreachable_services_exit_nonzero(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    monkeypatch.setattr(doctor, "make_client", lambda: httpx.Client(transport=httpx.MockTransport(refuse)))
+    assert cli.main(["doctor"]) != 0
+    out = capsys.readouterr().out
+    assert "[FAIL] Ollama" in out
+    assert "fix:" in out
+
+
+def test_main_no_command_exits_with_usage_error(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exc:
+        cli.main([])
+    assert exc.value.code == 2
+    assert "usage" in capsys.readouterr().err
+
+
+def test_main_doctor_help_lists_options(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["doctor", "--help"])
+    assert exc.value.code == 0
+    out = capsys.readouterr().out
+    assert "--ollama-url" in out
+    assert "--model" in out
+    assert "--voice-file" in out
+
+
+# endregion

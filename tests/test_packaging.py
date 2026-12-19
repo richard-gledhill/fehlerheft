@@ -1,0 +1,38 @@
+"""Tests for the built wheel.
+
+Covers: no requirement ID; guards that the data files the review needs ship inside the wheel
+"""
+
+from __future__ import annotations
+
+import zipfile
+from pathlib import Path
+
+import pytest
+from hatchling import build
+
+ROOT = Path(__file__).parent.parent
+
+# region Wheel contents
+
+
+@pytest.fixture(scope="module")
+def wheel_names(tmp_path_factory: pytest.TempPathFactory) -> set[str]:
+    """Build the wheel in-process with the project's own build backend and list its files."""
+    out = tmp_path_factory.mktemp("wheel")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.chdir(ROOT)  # hatchling builds the project in the current directory
+        name = build.build_wheel(str(out))
+    with zipfile.ZipFile(out / name) as wheel:
+        return set(wheel.namelist())
+
+
+@pytest.mark.parametrize(
+    "data_file",
+    ["fehlerheft/languages/de/categories.toml", "fehlerheft/prompts/review.md"],
+)
+def test_wheel_contains_package_data(wheel_names: set[str], data_file: str) -> None:
+    assert data_file in wheel_names
+
+
+# endregion

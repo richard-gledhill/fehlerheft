@@ -1,0 +1,1149 @@
+# German correction evaluation set (NFR6, SPEC §7 "Evaluation data").
+#
+# NEEDS YOU: drafted by the builder; the owner spot-checks every expected correction before results are trusted.
+#
+# Each [[sentences]] entry is one learner sentence:
+#   id                   unique, prefixed by what it tests (wo = word_order, ca = case, ag = article_gender,
+#                        vc = verb_conjugation, pa = perfekt_auxiliary, vo = vocabulary, pr = prepositions,
+#                        sp = spelling, ot = other, tw = two mistakes, ok = correct sentence)
+#   level                "A1" or "A2"
+#   sentence             what the learner said
+#   corrected_sentences  accepted full corrections; the first is what applying each mistake's first corrected span
+#                        gives. Correct sentences leave this out.
+#   note                 optional: why the expected answer is what it is
+#   mistakes             one [[sentences.mistakes]] table per mistake, in sentence order; `mistakes = []` for a
+#                        correct sentence (the review must not invent a mistake there)
+#
+# Each [[sentences.mistakes]] table:
+#   original_span    exact substring of the sentence, occurring once: the shortest span that shows the error
+#   corrected_spans  accepted replacements for that span; the first is the preferred one
+#   category_key     a key from src/fehlerheft/languages/de/categories.toml
+
+# region word_order
+
+[[sentences]]
+id = "wo-01"
+level = "A1"
+sentence = "Heute ich gehe ins Kino."
+corrected_sentences = ["Heute gehe ich ins Kino."]
+note = "Verb second after a fronted adverb."
+
+[[sentences.mistakes]]
+original_span = "ich gehe"
+corrected_spans = ["gehe ich"]
+category_key = "word_order"
+
+[[sentences]]
+id = "wo-02"
+level = "A2"
+sentence = "Ich lerne Deutsch, weil ich will in Berlin wohnen."
+corrected_sentences = ["Ich lerne Deutsch, weil ich in Berlin wohnen will."]
+note = "Finite verb last in a weil clause."
+
+[[sentences.mistakes]]
+original_span = "will in Berlin wohnen"
+corrected_spans = ["in Berlin wohnen will"]
+category_key = "word_order"
+
+[[sentences]]
+id = "wo-03"
+level = "A1"
+sentence = "Ich aufstehe um sieben Uhr."
+corrected_sentences = ["Ich stehe um sieben Uhr auf."]
+note = "Separable prefix goes to the end."
+
+[[sentences.mistakes]]
+original_span = "aufstehe um sieben Uhr"
+corrected_spans = ["stehe um sieben Uhr auf"]
+category_key = "word_order"
+
+[[sentences]]
+id = "wo-04"
+level = "A2"
+sentence = "Ich habe gestern gesehen den Film."
+corrected_sentences = ["Ich habe gestern den Film gesehen."]
+note = "Participle goes to the end."
+
+[[sentences.mistakes]]
+original_span = "gesehen den Film"
+corrected_spans = ["den Film gesehen"]
+category_key = "word_order"
+
+[[sentences]]
+id = "wo-05"
+level = "A2"
+sentence = "Ich weiß nicht, wo ist der Bahnhof."
+corrected_sentences = ["Ich weiß nicht, wo der Bahnhof ist."]
+note = "Indirect question: verb last."
+
+[[sentences.mistakes]]
+original_span = "ist der Bahnhof"
+corrected_spans = ["der Bahnhof ist"]
+category_key = "word_order"
+
+[[sentences]]
+id = "wo-06"
+level = "A2"
+sentence = "Am Wochenende wir fahren nach Hamburg."
+corrected_sentences = ["Am Wochenende fahren wir nach Hamburg."]
+note = "Verb second after a fronted time phrase."
+
+[[sentences.mistakes]]
+original_span = "wir fahren"
+corrected_spans = ["fahren wir"]
+category_key = "word_order"
+
+[[sentences]]
+id = "wo-07"
+level = "A1"
+sentence = "Morgen ich muss arbeiten."
+corrected_sentences = ["Morgen muss ich arbeiten."]
+note = "The verb is second: after morgen comes muss, then ich."
+
+[[sentences.mistakes]]
+original_span = "ich muss"
+corrected_spans = ["muss ich"]
+category_key = "word_order"
+
+# endregion
+
+# region case
+
+[[sentences]]
+id = "ca-01"
+level = "A1"
+sentence = "Ich habe ein Bruder."
+corrected_sentences = ["Ich habe einen Bruder."]
+note = "Bruder is masculine (gender right); haben takes the accusative."
+
+[[sentences.mistakes]]
+original_span = "ein Bruder"
+corrected_spans = ["einen Bruder"]
+category_key = "case"
+
+[[sentences]]
+id = "ca-02"
+level = "A1"
+sentence = "Ich fahre mit der Bus zur Arbeit."
+corrected_sentences = ["Ich fahre mit dem Bus zur Arbeit."]
+note = "der Bus is the right gender in the nominative; mit takes the dative."
+
+[[sentences.mistakes]]
+original_span = "der Bus"
+corrected_spans = ["dem Bus"]
+category_key = "case"
+
+[[sentences]]
+id = "ca-03"
+level = "A2"
+sentence = "Ich gebe ihn das Buch."
+corrected_sentences = ["Ich gebe ihm das Buch."]
+note = "Indirect object of geben is dative."
+
+[[sentences.mistakes]]
+original_span = "ihn"
+corrected_spans = ["ihm"]
+category_key = "case"
+
+[[sentences]]
+id = "ca-04"
+level = "A1"
+sentence = "Wir besuchen unser Onkel."
+corrected_sentences = ["Wir besuchen unseren Onkel."]
+
+[[sentences.mistakes]]
+original_span = "unser Onkel"
+corrected_spans = ["unseren Onkel"]
+category_key = "case"
+
+[[sentences]]
+id = "ca-05"
+level = "A2"
+sentence = "Ich helfe meinen Bruder."
+corrected_sentences = ["Ich helfe meinem Bruder."]
+note = "helfen takes the dative."
+
+[[sentences.mistakes]]
+original_span = "meinen Bruder"
+corrected_spans = ["meinem Bruder"]
+category_key = "case"
+
+[[sentences]]
+id = "ca-06"
+level = "A2"
+sentence = "Das Geschenk ist für dir."
+corrected_sentences = ["Das Geschenk ist für dich."]
+note = "für takes the accusative."
+
+[[sentences.mistakes]]
+original_span = "dir"
+corrected_spans = ["dich"]
+category_key = "case"
+
+[[sentences]]
+id = "ca-07"
+level = "A1"
+sentence = "Der Kuchen schmeckt mich."
+corrected_sentences = ["Der Kuchen schmeckt mir."]
+note = "schmecken takes the dative."
+
+[[sentences.mistakes]]
+original_span = "mich"
+corrected_spans = ["mir"]
+category_key = "case"
+
+[[sentences]]
+id = "ca-08"
+level = "A1"
+sentence = "Ich sehe der Hund im Park."
+corrected_sentences = ["Ich sehe den Hund im Park."]
+
+[[sentences.mistakes]]
+original_span = "der Hund"
+corrected_spans = ["den Hund"]
+category_key = "case"
+
+# endregion
+
+# region article_gender
+
+[[sentences]]
+id = "ag-01"
+level = "A1"
+sentence = "Die Tisch ist sehr groß."
+corrected_sentences = ["Der Tisch ist sehr groß."]
+
+[[sentences.mistakes]]
+original_span = "Die Tisch"
+corrected_spans = ["Der Tisch"]
+category_key = "article_gender"
+
+[[sentences]]
+id = "ag-02"
+level = "A1"
+sentence = "Das Katze schläft auf dem Sofa."
+corrected_sentences = ["Die Katze schläft auf dem Sofa."]
+
+[[sentences.mistakes]]
+original_span = "Das Katze"
+corrected_spans = ["Die Katze"]
+category_key = "article_gender"
+
+[[sentences]]
+id = "ag-03"
+level = "A1"
+sentence = "Der Mädchen heißt Anna."
+corrected_sentences = ["Das Mädchen heißt Anna."]
+
+[[sentences.mistakes]]
+original_span = "Der Mädchen"
+corrected_spans = ["Das Mädchen"]
+category_key = "article_gender"
+
+[[sentences]]
+id = "ag-04"
+level = "A1"
+sentence = "Das ist eine Hund."
+corrected_sentences = ["Das ist ein Hund."]
+note = "Nominative, so only the gender is wrong."
+
+[[sentences.mistakes]]
+original_span = "eine Hund"
+corrected_spans = ["ein Hund"]
+category_key = "article_gender"
+
+[[sentences]]
+id = "ag-05"
+level = "A1"
+sentence = "Der Wetter ist heute schön."
+corrected_sentences = ["Das Wetter ist heute schön."]
+
+[[sentences.mistakes]]
+original_span = "Der Wetter"
+corrected_spans = ["Das Wetter"]
+category_key = "article_gender"
+
+[[sentences]]
+id = "ag-06"
+level = "A1"
+sentence = "Wo ist die Bahnhof?"
+corrected_sentences = ["Wo ist der Bahnhof?"]
+
+[[sentences.mistakes]]
+original_span = "die Bahnhof"
+corrected_spans = ["der Bahnhof"]
+category_key = "article_gender"
+
+[[sentences]]
+id = "ag-07"
+level = "A1"
+sentence = "Ich komme aus der Deutschland."
+corrected_sentences = ["Ich komme aus Deutschland."]
+note = "Deutschland takes no article (compare ok-05, die Schweiz)."
+
+[[sentences.mistakes]]
+original_span = "der Deutschland"
+corrected_spans = ["Deutschland"]
+category_key = "article_gender"
+
+[[sentences]]
+id = "ag-08"
+level = "A1"
+sentence = "Ich brauche Regenschirm."
+corrected_sentences = ["Ich brauche einen Regenschirm.", "Ich brauche den Regenschirm."]
+note = "Missing article; indefinite or definite are both fine."
+
+[[sentences.mistakes]]
+original_span = "Regenschirm"
+corrected_spans = ["einen Regenschirm", "den Regenschirm"]
+category_key = "article_gender"
+
+[[sentences]]
+id = "ag-09"
+level = "A2"
+sentence = "Mein Handy ist kaputt, ich brauche eine neue Handy."
+corrected_sentences = ["Mein Handy ist kaputt, ich brauche ein neues Handy."]
+note = "Handy is neuter; the adjective ending follows the gender."
+
+[[sentences.mistakes]]
+original_span = "eine neue Handy"
+corrected_spans = ["ein neues Handy"]
+category_key = "article_gender"
+
+[[sentences]]
+id = "ag-10"
+level = "A2"
+sentence = "Der Problem ist nicht so groß."
+corrected_sentences = ["Das Problem ist nicht so groß."]
+
+[[sentences.mistakes]]
+original_span = "Der Problem"
+corrected_spans = ["Das Problem"]
+category_key = "article_gender"
+
+# endregion
+
+# region verb_conjugation
+
+[[sentences]]
+id = "vc-01"
+level = "A1"
+sentence = "Du sprechst sehr gut Deutsch."
+corrected_sentences = ["Du sprichst sehr gut Deutsch."]
+note = "Stem change e -> i."
+
+[[sentences.mistakes]]
+original_span = "sprechst"
+corrected_spans = ["sprichst"]
+category_key = "verb_conjugation"
+
+[[sentences]]
+id = "vc-02"
+level = "A1"
+sentence = "Er haben zwei Kinder."
+corrected_sentences = ["Er hat zwei Kinder."]
+
+[[sentences.mistakes]]
+original_span = "haben"
+corrected_spans = ["hat"]
+category_key = "verb_conjugation"
+
+[[sentences]]
+id = "vc-03"
+level = "A1"
+sentence = "Wir ist müde."
+corrected_sentences = ["Wir sind müde."]
+
+[[sentences.mistakes]]
+original_span = "ist"
+corrected_spans = ["sind"]
+category_key = "verb_conjugation"
+
+[[sentences]]
+id = "vc-04"
+level = "A1"
+sentence = "Ich fahrt jeden Tag mit dem Rad."
+corrected_sentences = ["Ich fahre jeden Tag mit dem Rad."]
+
+[[sentences.mistakes]]
+original_span = "fahrt"
+corrected_spans = ["fahre"]
+category_key = "verb_conjugation"
+
+[[sentences]]
+id = "vc-05"
+level = "A1"
+sentence = "Er lest jeden Abend die Zeitung."
+corrected_sentences = ["Er liest jeden Abend die Zeitung."]
+note = "Stem change e -> ie."
+
+[[sentences.mistakes]]
+original_span = "lest"
+corrected_spans = ["liest"]
+category_key = "verb_conjugation"
+
+[[sentences]]
+id = "vc-06"
+level = "A2"
+sentence = "Ich bin nach Hause gegeht."
+corrected_sentences = ["Ich bin nach Hause gegangen."]
+note = "Wrong participle; the auxiliary is right."
+
+[[sentences.mistakes]]
+original_span = "gegeht"
+corrected_spans = ["gegangen"]
+category_key = "verb_conjugation"
+
+[[sentences]]
+id = "vc-07"
+level = "A2"
+sentence = "Sie hat das Buch gelest."
+corrected_sentences = ["Sie hat das Buch gelesen."]
+
+[[sentences.mistakes]]
+original_span = "gelest"
+corrected_spans = ["gelesen"]
+category_key = "verb_conjugation"
+
+[[sentences]]
+id = "vc-08"
+level = "A2"
+sentence = "Wir haben viel gesprecht."
+corrected_sentences = ["Wir haben viel gesprochen."]
+
+[[sentences.mistakes]]
+original_span = "gesprecht"
+corrected_spans = ["gesprochen"]
+category_key = "verb_conjugation"
+
+[[sentences]]
+id = "vc-09"
+level = "A2"
+sentence = "Hast du gut geschlaft?"
+corrected_sentences = ["Hast du gut geschlafen?"]
+
+[[sentences.mistakes]]
+original_span = "geschlaft"
+corrected_spans = ["geschlafen"]
+category_key = "verb_conjugation"
+
+# endregion
+
+# region perfekt_auxiliary
+
+[[sentences]]
+id = "pa-01"
+level = "A2"
+sentence = "Ich habe nach Berlin gefahren."
+corrected_sentences = ["Ich bin nach Berlin gefahren."]
+note = "fahren with a destination and no object takes sein (compare ok-12)."
+
+[[sentences.mistakes]]
+original_span = "habe"
+corrected_spans = ["bin"]
+category_key = "perfekt_auxiliary"
+
+[[sentences]]
+id = "pa-02"
+level = "A2"
+sentence = "Wir haben gestern ins Kino gegangen."
+corrected_sentences = ["Wir sind gestern ins Kino gegangen."]
+
+[[sentences.mistakes]]
+original_span = "haben"
+corrected_spans = ["sind"]
+category_key = "perfekt_auxiliary"
+
+[[sentences]]
+id = "pa-03"
+level = "A2"
+sentence = "Er hat um sechs Uhr aufgestanden."
+corrected_sentences = ["Er ist um sechs Uhr aufgestanden."]
+
+[[sentences.mistakes]]
+original_span = "hat"
+corrected_spans = ["ist"]
+category_key = "perfekt_auxiliary"
+
+[[sentences]]
+id = "pa-04"
+level = "A2"
+sentence = "Ich bin heute viel gearbeitet."
+corrected_sentences = ["Ich habe heute viel gearbeitet."]
+
+[[sentences.mistakes]]
+original_span = "bin"
+corrected_spans = ["habe"]
+category_key = "perfekt_auxiliary"
+
+[[sentences]]
+id = "pa-05"
+level = "A2"
+sentence = "Sie ist einen Brief geschrieben."
+corrected_sentences = ["Sie hat einen Brief geschrieben."]
+
+[[sentences.mistakes]]
+original_span = "ist"
+corrected_spans = ["hat"]
+category_key = "perfekt_auxiliary"
+
+[[sentences]]
+id = "pa-06"
+level = "A2"
+sentence = "Was hat passiert?"
+corrected_sentences = ["Was ist passiert?"]
+
+[[sentences.mistakes]]
+original_span = "hat"
+corrected_spans = ["ist"]
+category_key = "perfekt_auxiliary"
+
+[[sentences]]
+id = "pa-07"
+level = "A2"
+sentence = "Mein Bruder hat zu Hause geblieben."
+corrected_sentences = ["Mein Bruder ist zu Hause geblieben."]
+note = "bleiben takes sein (compare ok-02)."
+
+[[sentences.mistakes]]
+original_span = "hat"
+corrected_spans = ["ist"]
+category_key = "perfekt_auxiliary"
+
+[[sentences]]
+id = "pa-08"
+level = "A2"
+sentence = "Ich bin dich gestern angerufen."
+corrected_sentences = ["Ich habe dich gestern angerufen."]
+
+[[sentences.mistakes]]
+original_span = "bin"
+corrected_spans = ["habe"]
+category_key = "perfekt_auxiliary"
+
+[[sentences]]
+id = "pa-09"
+level = "A2"
+sentence = "Wann hast du angekommen?"
+corrected_sentences = ["Wann bist du angekommen?"]
+
+[[sentences.mistakes]]
+original_span = "hast"
+corrected_spans = ["bist"]
+category_key = "perfekt_auxiliary"
+
+# endregion
+
+# region vocabulary
+
+[[sentences]]
+id = "vo-01"
+level = "A2"
+sentence = "Ich will Arzt bekommen."
+corrected_sentences = ["Ich will Arzt werden."]
+note = "False friend: bekommen means get, not become."
+
+[[sentences.mistakes]]
+original_span = "bekommen"
+corrected_spans = ["werden"]
+category_key = "vocabulary"
+
+[[sentences]]
+id = "vo-02"
+level = "A1"
+sentence = "Ich habe keine Zeit, ich bin sehr busy."
+corrected_sentences = ["Ich habe keine Zeit, ich bin sehr beschäftigt."]
+note = "English word."
+
+[[sentences.mistakes]]
+original_span = "busy"
+corrected_spans = ["beschäftigt"]
+category_key = "vocabulary"
+
+[[sentences]]
+id = "vo-03"
+level = "A2"
+sentence = "Kannst du mir bitte das Salz passen?"
+corrected_sentences = ["Kannst du mir bitte das Salz geben?", "Kannst du mir bitte das Salz reichen?"]
+note = "English pass; passen means fit."
+
+[[sentences.mistakes]]
+original_span = "passen"
+corrected_spans = ["geben", "reichen"]
+category_key = "vocabulary"
+
+[[sentences]]
+id = "vo-04"
+level = "A2"
+sentence = "Ich muss heute meine Mutter rufen."
+corrected_sentences = ["Ich muss heute meine Mutter anrufen."]
+note = "rufen means call out; phoning is anrufen."
+
+[[sentences.mistakes]]
+original_span = "rufen"
+corrected_spans = ["anrufen"]
+category_key = "vocabulary"
+
+[[sentences]]
+id = "vo-05"
+level = "A2"
+sentence = "Ich bin sehr spannend auf den Film."
+corrected_sentences = ["Ich bin sehr gespannt auf den Film."]
+note = "spannend means exciting (of the film); the person is gespannt."
+
+[[sentences.mistakes]]
+original_span = "spannend"
+corrected_spans = ["gespannt"]
+category_key = "vocabulary"
+
+[[sentences]]
+id = "vo-06"
+level = "A2"
+sentence = "Wir haben im Restaurant gegessen und dann die Bill bezahlt."
+corrected_sentences = ["Wir haben im Restaurant gegessen und dann die Rechnung bezahlt."]
+note = "English word."
+
+[[sentences.mistakes]]
+original_span = "Bill"
+corrected_spans = ["Rechnung"]
+category_key = "vocabulary"
+
+# endregion
+
+# region prepositions
+
+[[sentences]]
+id = "pr-01"
+level = "A1"
+sentence = "Ich fahre morgen zu Berlin."
+corrected_sentences = ["Ich fahre morgen nach Berlin."]
+note = "nach with towns and countries without an article."
+
+[[sentences.mistakes]]
+original_span = "zu Berlin"
+corrected_spans = ["nach Berlin"]
+category_key = "prepositions"
+
+[[sentences]]
+id = "pr-02"
+level = "A1"
+sentence = "Ich warte für den Bus."
+corrected_sentences = ["Ich warte auf den Bus."]
+note = "warten auf."
+
+[[sentences.mistakes]]
+original_span = "für"
+corrected_spans = ["auf"]
+category_key = "prepositions"
+
+[[sentences]]
+id = "pr-03"
+level = "A2"
+sentence = "Ich wohne hier schon für drei Jahre."
+corrected_sentences = ["Ich wohne hier schon seit drei Jahren.", "Ich wohne hier schon drei Jahre."]
+note = "An ongoing period takes seit (dative), or no preposition with schon."
+
+[[sentences.mistakes]]
+original_span = "für drei Jahre"
+corrected_spans = ["seit drei Jahren", "drei Jahre"]
+category_key = "prepositions"
+
+[[sentences]]
+id = "pr-04"
+level = "A1"
+sentence = "Ich gehe zu Hause."
+corrected_sentences = ["Ich gehe nach Hause."]
+note = "Going home is nach Hause; zu Hause is being at home."
+
+[[sentences.mistakes]]
+original_span = "zu Hause"
+corrected_spans = ["nach Hause"]
+category_key = "prepositions"
+
+[[sentences]]
+id = "pr-05"
+level = "A2"
+sentence = "Ich denke oft über dich."
+corrected_sentences = ["Ich denke oft an dich."]
+note = "denken an (someone)."
+
+[[sentences.mistakes]]
+original_span = "über"
+corrected_spans = ["an"]
+category_key = "prepositions"
+
+[[sentences]]
+id = "pr-06"
+level = "A1"
+sentence = "Ich lache auf den Witz."
+corrected_sentences = ["Ich lache über den Witz."]
+note = "Laughing about something is lachen über."
+
+[[sentences.mistakes]]
+original_span = "auf den"
+corrected_spans = ["über den"]
+category_key = "prepositions"
+
+[[sentences]]
+id = "pr-07"
+level = "A1"
+sentence = "Ich komme von England."
+corrected_sentences = ["Ich komme aus England."]
+note = "Origin is aus."
+
+[[sentences.mistakes]]
+original_span = "von"
+corrected_spans = ["aus"]
+category_key = "prepositions"
+
+[[sentences]]
+id = "pr-08"
+level = "A1"
+sentence = "Wir treffen uns in Montag."
+corrected_sentences = ["Wir treffen uns am Montag."]
+note = "Days take am."
+
+[[sentences.mistakes]]
+original_span = "in Montag"
+corrected_spans = ["am Montag"]
+category_key = "prepositions"
+
+# endregion
+
+# region spelling
+
+[[sentences]]
+id = "sp-01"
+level = "A1"
+sentence = "Ich habe einen hund."
+corrected_sentences = ["Ich habe einen Hund."]
+note = "Nouns are capitalised."
+
+[[sentences.mistakes]]
+original_span = "hund"
+corrected_spans = ["Hund"]
+category_key = "spelling"
+
+[[sentences]]
+id = "sp-02"
+level = "A1"
+sentence = "Ich bin sehr mude."
+corrected_sentences = ["Ich bin sehr müde."]
+note = "Missing umlaut."
+
+[[sentences.mistakes]]
+original_span = "mude"
+corrected_spans = ["müde"]
+category_key = "spelling"
+
+[[sentences]]
+id = "sp-03"
+level = "A1"
+sentence = "Ich heise Tom."
+corrected_sentences = ["Ich heiße Tom."]
+note = "Missing ß."
+
+[[sentences.mistakes]]
+original_span = "heise"
+corrected_spans = ["heiße"]
+category_key = "spelling"
+
+[[sentences]]
+id = "sp-04"
+level = "A1"
+sentence = "Ich trinke gern Kafee."
+corrected_sentences = ["Ich trinke gern Kaffee."]
+
+[[sentences.mistakes]]
+original_span = "Kafee"
+corrected_spans = ["Kaffee"]
+category_key = "spelling"
+
+[[sentences]]
+id = "sp-05"
+level = "A1"
+sentence = "Am wochenende spiele ich Fußball."
+corrected_sentences = ["Am Wochenende spiele ich Fußball."]
+note = "Nouns are capitalised."
+
+[[sentences.mistakes]]
+original_span = "wochenende"
+corrected_spans = ["Wochenende"]
+category_key = "spelling"
+
+[[sentences]]
+id = "sp-06"
+level = "A2"
+sentence = "Mein Freund wohnt in der nähe."
+corrected_sentences = ["Mein Freund wohnt in der Nähe."]
+note = "Nouns are capitalised."
+
+[[sentences.mistakes]]
+original_span = "nähe"
+corrected_spans = ["Nähe"]
+category_key = "spelling"
+
+[[sentences]]
+id = "sp-07"
+level = "A1"
+sentence = "Ich fahre mit dem Fahr Rad."
+corrected_sentences = ["Ich fahre mit dem Fahrrad."]
+note = "Compound written as one word."
+
+[[sentences.mistakes]]
+original_span = "Fahr Rad"
+corrected_spans = ["Fahrrad"]
+category_key = "spelling"
+
+[[sentences]]
+id = "sp-08"
+level = "A2"
+sentence = "Das ist mein Lieblings Buch."
+corrected_sentences = ["Das ist mein Lieblingsbuch."]
+note = "Compound written as one word."
+
+[[sentences.mistakes]]
+original_span = "Lieblings Buch"
+corrected_spans = ["Lieblingsbuch"]
+category_key = "spelling"
+
+# endregion
+
+# region other
+
+[[sentences]]
+id = "ot-01"
+level = "A1"
+sentence = "Ich habe zwei Bruders."
+corrected_sentences = ["Ich habe zwei Brüder."]
+note = "Wrong plural form."
+
+[[sentences.mistakes]]
+original_span = "Bruders"
+corrected_spans = ["Brüder"]
+category_key = "other"
+
+[[sentences]]
+id = "ot-02"
+level = "A2"
+sentence = "Ich habe viele Buchs."
+corrected_sentences = ["Ich habe viele Bücher."]
+note = "Wrong plural form."
+
+[[sentences.mistakes]]
+original_span = "Buchs"
+corrected_spans = ["Bücher"]
+category_key = "other"
+
+[[sentences]]
+id = "ot-03"
+level = "A2"
+sentence = "Mein Bruder ist mehr alt als ich."
+corrected_sentences = ["Mein Bruder ist älter als ich."]
+note = "Wrong comparative (English more ... than)."
+
+[[sentences.mistakes]]
+original_span = "mehr alt"
+corrected_spans = ["älter"]
+category_key = "other"
+
+[[sentences]]
+id = "ot-04"
+level = "A2"
+sentence = "Das ist das guteste Restaurant in der Stadt."
+corrected_sentences = ["Das ist das beste Restaurant in der Stadt."]
+note = "Irregular superlative."
+
+[[sentences.mistakes]]
+original_span = "guteste"
+corrected_spans = ["beste"]
+category_key = "other"
+
+[[sentences]]
+id = "ot-05"
+level = "A1"
+sentence = "Ich habe nicht Zeit."
+corrected_sentences = ["Ich habe keine Zeit."]
+note = "A noun without an article is negated with kein, not nicht."
+
+[[sentences.mistakes]]
+original_span = "nicht"
+corrected_spans = ["keine"]
+category_key = "other"
+
+# endregion
+
+# region two mistakes
+
+[[sentences]]
+id = "tw-01"
+level = "A2"
+sentence = "Gestern ich habe mit meine Mutter telefoniert."
+corrected_sentences = ["Gestern habe ich mit meiner Mutter telefoniert."]
+
+[[sentences.mistakes]]
+original_span = "ich habe"
+corrected_spans = ["habe ich"]
+category_key = "word_order"
+
+[[sentences.mistakes]]
+original_span = "meine Mutter"
+corrected_spans = ["meiner Mutter"]
+category_key = "case"
+
+[[sentences]]
+id = "tw-02"
+level = "A2"
+sentence = "Ich habe mit der Zug nach Wien gefahren."
+corrected_sentences = ["Ich bin mit dem Zug nach Wien gefahren."]
+
+[[sentences.mistakes]]
+original_span = "habe"
+corrected_spans = ["bin"]
+category_key = "perfekt_auxiliary"
+
+[[sentences.mistakes]]
+original_span = "der Zug"
+corrected_spans = ["dem Zug"]
+category_key = "case"
+
+[[sentences]]
+id = "tw-03"
+level = "A1"
+sentence = "Die Hund hat ein Ball."
+corrected_sentences = ["Der Hund hat einen Ball."]
+
+[[sentences.mistakes]]
+original_span = "Die Hund"
+corrected_spans = ["Der Hund"]
+category_key = "article_gender"
+
+[[sentences.mistakes]]
+original_span = "ein Ball"
+corrected_spans = ["einen Ball"]
+category_key = "case"
+
+[[sentences]]
+id = "tw-04"
+level = "A2"
+sentence = "Wir sind im Park gespielt und haben Eis geesst."
+corrected_sentences = [
+    "Wir haben im Park gespielt und haben Eis gegessen.",
+    "Wir haben im Park gespielt und Eis gegessen.",
+]
+
+[[sentences.mistakes]]
+original_span = "sind"
+corrected_spans = ["haben"]
+category_key = "perfekt_auxiliary"
+
+[[sentences.mistakes]]
+original_span = "geesst"
+corrected_spans = ["gegessen"]
+category_key = "verb_conjugation"
+
+[[sentences]]
+id = "tw-05"
+level = "A2"
+sentence = "Mein Schwester arbeitet in ein Krankenhaus."
+corrected_sentences = [
+    "Meine Schwester arbeitet in einem Krankenhaus.",
+    "Meine Schwester arbeitet im Krankenhaus.",
+]
+note = "Schwester is feminine; in (location) takes the dative."
+
+[[sentences.mistakes]]
+original_span = "Mein Schwester"
+corrected_spans = ["Meine Schwester"]
+category_key = "article_gender"
+
+[[sentences.mistakes]]
+original_span = "in ein Krankenhaus"
+corrected_spans = ["in einem Krankenhaus", "im Krankenhaus"]
+category_key = "case"
+
+[[sentences]]
+id = "tw-06"
+level = "A1"
+sentence = "Er kommt aus Spanien und er sprecht Englisch und spanisch."
+corrected_sentences = ["Er kommt aus Spanien und er spricht Englisch und Spanisch."]
+
+[[sentences.mistakes]]
+original_span = "sprecht"
+corrected_spans = ["spricht"]
+category_key = "verb_conjugation"
+
+[[sentences.mistakes]]
+original_span = "spanisch"
+corrected_spans = ["Spanisch"]
+category_key = "spelling"
+
+[[sentences]]
+id = "tw-07"
+level = "A2"
+sentence = "Weil es hat geregnet, wir sind zu Hause geblieben."
+corrected_sentences = ["Weil es geregnet hat, sind wir zu Hause geblieben."]
+note = "Verb last in the weil clause; the main clause after it starts with the verb."
+
+[[sentences.mistakes]]
+original_span = "es hat geregnet"
+corrected_spans = ["es geregnet hat"]
+category_key = "word_order"
+
+[[sentences.mistakes]]
+original_span = "wir sind"
+corrected_spans = ["sind wir"]
+category_key = "word_order"
+
+[[sentences]]
+id = "tw-08"
+level = "A2"
+sentence = "Am Montag ich muss zu der Arzt gehen."
+corrected_sentences = ["Am Montag muss ich zum Arzt gehen.", "Am Montag muss ich zu dem Arzt gehen."]
+note = "der Arzt is the right gender in the nominative; zu takes the dative."
+
+[[sentences.mistakes]]
+original_span = "ich muss"
+corrected_spans = ["muss ich"]
+category_key = "word_order"
+
+[[sentences.mistakes]]
+original_span = "zu der Arzt"
+corrected_spans = ["zum Arzt", "zu dem Arzt"]
+category_key = "case"
+
+# endregion
+
+# region correct sentences
+
+[[sentences]]
+id = "ok-01"
+level = "A1"
+sentence = "Morgen fahre ich nach München."
+note = "Inversion after a fronted adverb."
+mistakes = []
+
+[[sentences]]
+id = "ok-02"
+level = "A2"
+sentence = "Wir sind den ganzen Tag zu Hause geblieben."
+note = "bleiben takes sein; den ganzen Tag is an accusative of time."
+mistakes = []
+
+[[sentences]]
+id = "ok-03"
+level = "A1"
+sentence = "Ich fahre mit meiner Schwester in die Stadt."
+note = "Dative after mit, accusative for the direction after in."
+mistakes = []
+
+[[sentences]]
+id = "ok-04"
+level = "A1"
+sentence = "Ich bin Lehrerin."
+note = "No article with a profession."
+mistakes = []
+
+[[sentences]]
+id = "ok-05"
+level = "A2"
+sentence = "Ich komme aus der Schweiz."
+note = "die Schweiz takes an article."
+mistakes = []
+
+[[sentences]]
+id = "ok-06"
+level = "A2"
+sentence = "Gestern habe ich lange geschlafen."
+mistakes = []
+
+[[sentences]]
+id = "ok-07"
+level = "A1"
+sentence = "Hast du heute Zeit?"
+mistakes = []
+
+[[sentences]]
+id = "ok-08"
+level = "A2"
+sentence = "Ich hab keine Ahnung."
+note = "Spoken hab for habe is fine."
+mistakes = []
+
+[[sentences]]
+id = "ok-09"
+level = "A2"
+sentence = "Ich weiß nicht, ob er heute kommt."
+mistakes = []
+
+[[sentences]]
+id = "ok-10"
+level = "A2"
+sentence = "Am Wochenende besuche ich meine Großeltern in Hamburg."
+mistakes = []
+
+[[sentences]]
+id = "ok-11"
+level = "A2"
+sentence = "Er ist gestern mit dem Auto nach Köln gefahren."
+mistakes = []
+
+[[sentences]]
+id = "ok-12"
+level = "A2"
+sentence = "Ich habe das Auto in die Werkstatt gefahren."
+note = "fahren with a direct object takes haben."
+mistakes = []
+
+[[sentences]]
+id = "ok-13"
+level = "A1"
+sentence = "Wie geht's dir?"
+note = "Informal contraction of geht es."
+mistakes = []
+
+[[sentences]]
+id = "ok-14"
+level = "A2"
+sentence = "Ich freue mich auf das Wochenende."
+mistakes = []
+
+[[sentences]]
+id = "ok-15"
+level = "A1"
+sentence = "Meine Eltern wohnen in einem kleinen Dorf."
+mistakes = []
+
+[[sentences]]
+id = "ok-16"
+level = "A2"
+sentence = "Weil ich müde war, bin ich früh ins Bett gegangen."
+note = "Verb first in the main clause after a fronted weil clause."
+mistakes = []
+
+[[sentences]]
+id = "ok-17"
+level = "A1"
+sentence = "Ich trinke morgens gern Tee."
+mistakes = []
+
+[[sentences]]
+id = "ok-18"
+level = "A2"
+sentence = "Ich wohne seit zwei Jahren in Hamburg."
+mistakes = []
+
+[[sentences]]
+id = "ok-19"
+level = "A2"
+sentence = "Das hat mir gut gefallen."
+mistakes = []
+
+[[sentences]]
+id = "ok-20"
+level = "A2"
+sentence = "Ich hab's vergessen."
+note = "Spoken contraction of habe es."
+mistakes = []
+
+# endregion

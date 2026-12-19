@@ -12,7 +12,7 @@ enforces it. Agents can't edit either file (the guard hook blocks it): change th
   don't add it.
 - Locality: each concern lives in one place, so a fix is made once.
 - Add a seam (a `Protocol` or swappable adapter) only where something actually varies. One implementation is not a seam.
-- Test through the interface and fake at the seams (<the swappable parts, e.g. external services>). If a test needs to reach past the
+- Test through the interface and fake at the seams (the three model seams: ChatModel, Transcriber and Synthesizer). If a test needs to reach past the
   interface, the module is probably the wrong shape.
 
 **Code**
@@ -22,7 +22,7 @@ enforces it. Agents can't edit either file (the guard hook blocks it): change th
   introduce a domain concept.
 - Name a module's logger `_logger = logging.getLogger(__name__)`, among the module's constants below the imports.
   The underscore marks it private: never import another module's logger, so a record is always attributed to the
-  module that emitted it. Only `<entry-point package>` configures logging (handlers and levels); `<library package>`
+  module that emitted it. Only `fehlerheft.cli` configures logging (handlers and levels); the rest of the `fehlerheft` package
   just emits, and its `__init__.py` adds a `NullHandler` to the package logger and nothing else.
 - Lint, type-check and platform rules (`ruff` and mypy config, supported platforms) are enforced by tools, so they
   live in [constraints.md](constraints.md).
@@ -32,7 +32,7 @@ enforces it. Agents can't edit either file (the guard hook blocks it): change th
   1. Module docstring.
   2. Imports: `from __future__`, then standard library, third-party, local (`ruff` sorts them).
   3. Module dunders (`__all__`, `__version__`). These go after the imports, unlike PEP 8, which puts them
-     before; it matches `<example_module>.py` and `<example_package>/__init__.py`.
+     before; it matches `fehlerheft/doctor.py` and `fehlerheft/__init__.py`.
   4. Constants and types: constants, type aliases, `TypeVar`s, `Protocol`s and plain data models (dataclasses,
      Pydantic). Code further down uses them in signatures.
   5. Errors: custom exceptions.
@@ -50,12 +50,11 @@ enforces it. Agents can't edit either file (the guard hook blocks it): change th
   behaviour. Keep a decorator (`@pytest.mark.parametrize`) with its test, never a region marker between them.
 
 **Tests**
-- Use `tmp_path`; copy `tests/<fixture dir>` for integration tests. Use fakes for external
-  services: no network or <external tools> in the suite.
+- Use `tmp_path`; copy `tests/data` for integration tests. Use fakes for external
+  services: no network or GPU, Ollama, TTS server or microphone (hardware tests are marked gpu, ollama or tts and excluded by default) in the suite.
 - Lay test files out as described under Module layout.
 - Name tests `test_<subject>_<scenario>_<result>`, in the present tense:
-  - `<subject>` is the function, class, command or behaviour under test (`<function>`, `<class>`,
-    `<command>`), so `pytest -k` and a failure's node id say what broke.
+  - `<subject>` is the function, class, command or behaviour under test (`review_sentence`, `OllamaChatModel`, `doctor`), so `pytest -k` and a failure's node id say what broke.
   - Leave out articles and filler (a, an, the, is, are, can, be, that, should) and keep it to about 50 characters
     after `test_`.
   - Leave out `<result>` when the scenario already implies it (`test_<subject>_<scenario>`).
@@ -64,32 +63,28 @@ enforces it. Agents can't edit either file (the guard hook blocks it): change th
   - Don't reuse a name within a file; pytest runs only the last one.
 
 **Docs**
-- User docs track the <CLI / public interface>: any change to a <command, option or public API>, or its status in
-  `docs/development/<roadmap>.md`, must also update [docs/<user guide>.md](../<user guide>.md) and the Usage
+- User docs track the CLI and web UI: any change to a command, option, web route or setting, or its status in
+  `docs/development/plan/todo.md`, must also update `docs/how-to-use.md` and the Usage
   section of [README.md](../../README.md#usage).
-- <Generated docs, e.g. a CLI reference or schema> are generated from <source>: run `make <target>` after changing
-  <the source>. A test fails if the committed file is stale.
-- `README.md` and `docs/<user guide>.md` are published; `docs/development/` is not, so link to it
+- `README.md` and `docs/how-to-use.md` are published; `docs/development/` is not, so link to it
   by GitHub URL.
 - Core Repository Files: Use ALL-CAPS for major root-level files (e.g., `README.md`, `LICENSE`, `AGENTS.md`).
 - Secondary Documentation: Use lowercase for specific topical docs (e.g., `conventions.md`, `constraints.md`).
 - Record a deferred or future item once, and link to it. A gap or small postponed item goes in
-  `docs/development/<roadmap>.md`; a feature outside the current scope, or code removed from it, goes in
-  `docs/development/<backlog>.md`.
+  `docs/development/plan/todo.md`; a feature outside the current scope, or code removed from it, goes in
+  `docs/development/backlog.md`, or the SPEC.md Phase 3 list.
 - After a rename or behaviour change, grep the docs for the old name or number.
-  `architecture/`, `<roadmap>.md` and any generated diagram go stale first. <Regenerate diagrams with
-  `make <target>` when imports change.>
+  `architecture/`, `plan/todo.md` and any generated diagram go stale first.
 
 **Git**
 - Branch and commit names are based on [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/).
   Both use the same types: `feat`, `fix`, `chore`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`,
   `revert`.
 - Branches follow `<type>/<short-description>`, in lowercase — e.g. `feat/config-command`,
-  `chore/refactor-configs`. Checked, advisory-only, by `<.github/workflows/branch-naming.yml, if present>`.
-  One concern per branch, from an up-to-date `main`.
+  `chore/refactor-configs`. Checked, advisory-only, by `.github/workflows/branch-naming.yml`. One concern per branch, from an up-to-date `main`.
 - Commit subjects follow the spec's `<type>[optional scope]: <description>` — e.g. `feat: add config command`,
   `fix(parser): handle empty input`. Mark a breaking change with `!` after the type or scope, or a
-  `BREAKING CHANGE:` footer. <The changelog is generated from them.>
+  `BREAKING CHANGE:` footer. The changelog is generated from them.
 - Stage by explicit path, never `git add <dir>` or `-A`; untracked local files get swept in.
 - `make check` only sees tracked files: `git add -N` new files first, or they go unchecked.
-- Local scratch files go in `<.temp/>` (gitignored).
+- Local scratch files go in `.temp/` (gitignored).

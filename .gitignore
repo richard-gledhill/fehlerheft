@@ -213,6 +213,10 @@ CLAUDE.local.md
 .claude/settings.local.json
 .claude/worktrees/
 .claude-trace/
+
 # Locally installed skills (drop if committing project skills)
 /skills-lock.json
 .claude/skills/
+
+# Local scratch folder
+.temp
