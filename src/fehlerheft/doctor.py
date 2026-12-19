@@ -208,7 +208,9 @@ def check_cuda_dlls(
 
     Registers and preloads the ``nvidia-cublas-cu12`` wheel's DLLs first, as the transcriber does before it loads the
     model, then resolves each DLL by bare name with a plain ``LoadLibrary`` that searches no registered folders. That
-    is how CTranslate2 loads cuBLAS at its first encode, so passing here means transcription can load it too.
+    is how CTranslate2 loads cuBLAS at its first encode, so passing here means transcription can load it too. The
+    bare-name probe adds value mainly when the wheel is absent: once the wheel's DLLs are preloaded, the modules
+    resolve from the process.
 
     Args:
         load: Probe that loads a DLL by bare name and raises ``OSError`` when it cannot; defaults to a plain

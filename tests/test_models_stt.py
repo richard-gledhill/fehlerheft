@@ -125,6 +125,16 @@ def _cublas_folder(tmp_path: Path, *, skip: str | None = None) -> Path:
     return tmp_path
 
 
+class _Handle:
+    """Stands in for the handle ``os.add_dll_directory`` returns."""
+
+    def __init__(self) -> None:
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
+
+
 def _fresh_registry(monkeypatch: pytest.MonkeyPatch) -> dict[Path, object]:
     handles: dict[Path, object] = {}
     monkeypatch.setattr(stt, "_dll_dir_handles", handles)
@@ -186,25 +196,67 @@ def test_register_cublas_dll_dir_second_call_does_not_register_again(
 def test_register_cublas_dll_dir_missing_dll_raises_readable_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _fresh_registry(monkeypatch)
+    handles = _fresh_registry(monkeypatch)
     folder = _cublas_folder(tmp_path, skip="cublas64_12.dll")
+    handle = _Handle()
     with pytest.raises(ModelError, match=r"cublas64_12\.dll is missing.*uv sync"):
-        register_cublas_dll_dir(system="win32", locate=lambda: folder, add_dir=lambda p: p, preload=str)
+        register_cublas_dll_dir(system="win32", locate=lambda: folder, add_dir=lambda p: handle, preload=str)
+    assert handles == {}
+    assert handle.closed
 
 
-def test_register_cublas_dll_dir_load_failure_raises_model_error_and_retries(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_register_cublas_dll_dir_load_failure_retries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     handles = _fresh_registry(monkeypatch)
     folder = _cublas_folder(tmp_path)
+    handle = _Handle()
 
     def broken(path: Path) -> object:
         msg = "bad image"
         raise OSError(msg)
 
     with pytest.raises(ModelError, match="bad image"):
-        register_cublas_dll_dir(system="win32", locate=lambda: folder, add_dir=lambda p: p, preload=broken)
+        register_cublas_dll_dir(system="win32", locate=lambda: folder, add_dir=lambda p: handle, preload=broken)
     assert handles == {}
+    assert stt._preloaded_dlls == {}
+    assert handle.closed
+
+
+def test_register_cublas_dll_dir_handle_without_close_still_retries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    handles = _fresh_registry(monkeypatch)
+    folder = _cublas_folder(tmp_path, skip="cublas64_12.dll")
+    with pytest.raises(ModelError, match="is missing"):
+        register_cublas_dll_dir(system="win32", locate=lambda: folder, add_dir=lambda p: "plain", preload=str)
+    assert handles == {}
+
+
+def test_register_cublas_dll_dir_second_dll_failure_retries_only_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    handles = _fresh_registry(monkeypatch)
+    folder = _cublas_folder(tmp_path)
+    handle = _Handle()
+    attempts: list[str] = []
+    failures_left = [1]
+
+    def flaky(path: Path) -> object:
+        attempts.append(path.name)
+        if path.name == "cublas64_12.dll" and failures_left[0]:
+            failures_left[0] -= 1
+            msg = "bad image"
+            raise OSError(msg)
+        return path.name
+
+    with pytest.raises(ModelError, match="bad image"):
+        register_cublas_dll_dir(system="win32", locate=lambda: folder, add_dir=lambda p: handle, preload=flaky)
+    assert stt._preloaded_dlls == {folder / "cublasLt64_12.dll": "cublasLt64_12.dll"}
+    assert handles == {}
+    assert handle.closed
+    attempts.clear()
+    assert register_cublas_dll_dir(system="win32", locate=lambda: folder, add_dir=lambda p: _Handle(), preload=flaky)
+    assert attempts == ["cublas64_12.dll"]
+    assert set(stt._preloaded_dlls) == {folder / name for name in stt._CUBLAS_DLLS}
 
 
 def test_register_cublas_dll_dir_wheel_not_installed_returns_none() -> None:

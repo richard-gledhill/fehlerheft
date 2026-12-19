@@ -108,7 +108,7 @@ def register_cublas_dll_dir(
         return None
     if folder in _dll_dir_handles:
         return folder
-    # Keep the handle: closing it (or letting it be collected) would unregister the folder.
+    # Keep the handle: the folder stays registered until the handle is closed, which only _forget_dll_dir does.
     _dll_dir_handles[folder] = (add_dir or _add_dll_directory)(folder)
     load = preload or _preload_dll
     for dll in _CUBLAS_DLLS:
@@ -116,13 +116,13 @@ def register_cublas_dll_dir(
         if path in _preloaded_dlls:
             continue
         if not path.is_file():
-            del _dll_dir_handles[folder]  # not fully set up: let the next call try again
+            _forget_dll_dir(folder)  # not fully set up: let the next call try again
             msg = f"{dll} is missing from {folder}. Run `uv sync` to reinstall nvidia-cublas-cu12."
             raise ModelError(msg)
         try:
             _preloaded_dlls[path] = load(path)
         except OSError as exc:
-            del _dll_dir_handles[folder]
+            _forget_dll_dir(folder)
             msg = f"Cannot load {path}: {exc}"
             raise ModelError(msg) from exc
     return folder
@@ -201,6 +201,14 @@ def _locate_cublas_dir() -> Path | None:
         if candidate.is_dir():
             return candidate
     return None
+
+
+def _forget_dll_dir(folder: Path) -> None:
+    """Unregister a folder: close its ``os.add_dll_directory`` handle (injected stand-ins may have no ``close``)."""
+    handle = _dll_dir_handles.pop(folder)
+    close = getattr(handle, "close", None)
+    if callable(close):
+        close()
 
 
 def _add_dll_directory(folder: Path) -> object:
