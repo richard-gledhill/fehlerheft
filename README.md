@@ -116,14 +116,14 @@ uv run fehlerheft eval-stt <folder> [--json PATH]
 Compare candidate live models: speech-to-text and model time per turn, and GPU memory (see the same guide):
 
 ```bash
-uv run fehlerheft eval-live <folder> --model NAME [--model NAME2 ...] [--turns 5] [--ollama-url URL] [--json PATH]
+uv run fehlerheft eval-live <folder> --model NAME [--model NAME2 ...] [--turns 5] [--think off|on|low|medium|high] [--ollama-url URL] [--json PATH]
 ```
 
 Score candidate review models on the German correction evaluation set (run from the repository root, or pass `--data`;
 see the same guide):
 
 ```bash
-uv run fehlerheft eval-corrections --model NAME [--model NAME2 ...] [--data PATH] [--threshold 0.7] [--out PATH] [--json PATH]
+uv run fehlerheft eval-corrections --model NAME [--model NAME2 ...] [--data PATH] [--threshold 0.7] [--think off|on|low|medium|high] [--out PATH] [--json PATH]
 ```
 
 Planned, not built yet:

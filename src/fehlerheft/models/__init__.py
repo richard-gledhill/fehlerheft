@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fehlerheft.models.chat import DEFAULT_OLLAMA_URL, ChatMessage, ChatModel, ModelError, OllamaChatModel
+from fehlerheft.models.chat import DEFAULT_OLLAMA_URL, ChatMessage, ChatModel, ModelError, OllamaChatModel, Think
 from fehlerheft.models.stt import FasterWhisperTranscriber, Transcriber, Transcription
 
 __all__ = [
@@ -12,6 +12,7 @@ __all__ = [
     "FasterWhisperTranscriber",
     "ModelError",
     "OllamaChatModel",
+    "Think",
     "Transcriber",
     "Transcription",
 ]

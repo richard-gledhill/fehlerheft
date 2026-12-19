@@ -9,6 +9,19 @@ return a response in. Can be ``json`` or a JSON schema", and its OpenAPI type is
 object. So a full JSON schema goes in ``format`` as an object. The same page describes ``keep_alive`` as "``5m`` or
 ``0`` to unload immediately"; :meth:`OllamaChatModel.unload` relies on that (NFR4). It documents no error body, so
 non-200 replies are reported by status code and raw text.
+
+Evidence for thinking mode (checked 2026-12-19 against https://docs.ollama.com/api/chat and
+https://docs.ollama.com/capabilities/thinking, and against the local Ollama server): the ``think`` field of
+``/api/chat`` is a boolean, a string or null. "``true`` requests thinking, ``false`` requests no thinking output, and
+``null`` uses the model default"; a string names a model-defined level (gpt-oss: ``low``, ``medium``, ``high``). The
+trace comes back in ``message.thinking``, separate from ``message.content``; this adapter returns only the content.
+"Models that cannot disable thinking use their lowest supported level instead." Local checks: ``think: false``
+gives HTTP 200 and no ``thinking`` for gemma4:12b, qwen3.5:9b and mistral-small3.2; ``think: true`` on
+mistral-small3.2 gives HTTP 400 ``"mistral-small3.2:latest" does not support thinking``; gpt-oss:20b with
+``think: false`` still returns a short ``thinking`` trace (lowest level) and accepts ``"low"``. The docs do not say
+what a model without thinking does with ``think``, so :meth:`OllamaChatModel.chat` retries once without the field
+when Ollama answers 400 "does not support thinking". Without a ``think`` field qwen3.5:9b reasoned at length: its
+live turns took about 18 s, against well under a second with ``think: false``.
 """
 
 from __future__ import annotations
@@ -26,6 +39,11 @@ _logger = logging.getLogger(__name__)
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 DEFAULT_TIMEOUT_S = 120.0
 _ERROR_BODY_CHARS = 200
+_NO_THINKING_TEXT = "does not support thinking"
+_HTTP_BAD_REQUEST = 400
+
+Think = bool | str
+"""Thinking mode: ``False`` (off), ``True`` (on) or a model-defined level such as ``"low"`` (gpt-oss)."""
 
 
 class ChatMessage(TypedDict):
@@ -45,6 +63,7 @@ class ChatModel(Protocol):
         model: str,
         schema: dict[str, Any] | None = None,
         keep_alive: str | int | None = None,
+        think: Think = False,
     ) -> str:
         """Send messages and return the reply text.
 
@@ -53,6 +72,7 @@ class ChatModel(Protocol):
             model: Model name, as the backend knows it.
             schema: JSON schema the reply must follow (structured output); ``None`` for free text.
             keep_alive: How long the backend keeps the model loaded afterwards (``"5m"``, or ``0`` to unload).
+            think: Thinking mode; off by default. Any reasoning trace is not part of the reply.
 
         Returns:
             The reply text; JSON text when ``schema`` is given.
@@ -75,6 +95,10 @@ class ChatModel(Protocol):
 
 class ModelError(Exception):
     """A model backend could not give a usable answer; the message says why in plain words."""
+
+
+class _ThinkingUnsupportedError(ModelError):
+    """Ollama refused the ``think`` field because the model has no thinking mode."""
 
 
 # endregion
@@ -109,6 +133,7 @@ class OllamaChatModel:
         model: str,
         schema: dict[str, Any] | None = None,
         keep_alive: str | int | None = None,
+        think: Think = False,
     ) -> str:
         """Send messages to Ollama and return the reply text.
 
@@ -117,9 +142,11 @@ class OllamaChatModel:
             model: Ollama model name.
             schema: JSON schema placed in ``format`` for structured output; ``None`` for free text.
             keep_alive: Passed through as Ollama's ``keep_alive``; omitted when ``None``.
+            think: Sent as Ollama's ``think`` (``False`` by default). If Ollama says the model does not support
+                thinking, the request is repeated once without the field.
 
         Returns:
-            The assistant message content.
+            The assistant message content, without any ``message.thinking`` trace.
 
         Raises:
             ModelError: Ollama is unreachable, times out, answers non-200, or sends an unusable body.
@@ -129,7 +156,13 @@ class OllamaChatModel:
             body["format"] = schema
         if keep_alive is not None:
             body["keep_alive"] = keep_alive
-        data = self._post(body)
+        body["think"] = think
+        try:
+            data = self._post(body)
+        except _ThinkingUnsupportedError:
+            _logger.warning("%s does not support thinking; retrying without the think field.", model)
+            del body["think"]
+            data = self._post(body)
         message = data.get("message")
         content = message.get("content") if isinstance(message, dict) else None
         if not isinstance(content, str):
@@ -161,6 +194,8 @@ class OllamaChatModel:
         if response.status_code != 200:
             text = response.text[:_ERROR_BODY_CHARS]
             msg = f"Ollama answered HTTP {response.status_code}: {text}"
+            if response.status_code == _HTTP_BAD_REQUEST and _NO_THINKING_TEXT in response.text:
+                raise _ThinkingUnsupportedError(msg)
             raise ModelError(msg)
         try:
             data = response.json()

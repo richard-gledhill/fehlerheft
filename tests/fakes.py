@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from fehlerheft.models import ChatMessage, ModelError, Transcription
+from fehlerheft.models import ChatMessage, ModelError, Think, Transcription
 
 
 @dataclass
@@ -17,6 +17,7 @@ class ChatCall:
     model: str
     schema: dict[str, Any] | None
     keep_alive: str | int | None
+    think: Think = False
 
 
 @dataclass
@@ -41,9 +42,10 @@ class FakeChatModel:
         model: str,
         schema: dict[str, Any] | None = None,
         keep_alive: str | int | None = None,
+        think: Think = False,
     ) -> str:
         """Record the call and return or raise the next queued reply."""
-        self.calls.append(ChatCall(list(messages), model, schema, keep_alive))
+        self.calls.append(ChatCall(list(messages), model, schema, keep_alive, think))
         if not self.replies:
             msg = "FakeChatModel has no queued reply."
             raise ModelError(msg)

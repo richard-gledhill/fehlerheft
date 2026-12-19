@@ -13,6 +13,9 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from fehlerheft import doctor, eval_corrections, eval_live, eval_stt
+from fehlerheft.models import Think
+
+_THINK_CHOICES = ("off", "on", "low", "medium", "high")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -28,6 +31,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     return int(args.func(args))
+
+
+def _think_value(text: str) -> Think:
+    """Turn a ``--think`` choice into the ``think`` value: ``off`` is ``False``, ``on`` is ``True``, a level stays."""
+    return {"off": False, "on": True}.get(text, text)
+
+
+def _add_think(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--think",
+        choices=_THINK_CHOICES,
+        default="off",
+        help="thinking mode: off, on, or a level (low, medium, high: gpt-oss) (default: %(default)s)",
+    )
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -77,12 +94,15 @@ def _add_eval_live(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
     p.add_argument("--model", action="append", required=True, help="Ollama model to test (repeatable)")
     p.add_argument("--turns", type=int, default=eval_live.DEFAULT_TURNS, help="turns per model (default: %(default)s)")
     p.add_argument("--ollama-url", default=doctor.DEFAULT_OLLAMA_URL, help="Ollama base URL (default: %(default)s)")
+    _add_think(p)
     p.add_argument("--json", type=Path, default=None, metavar="PATH", help="also write the results as JSON")
     p.set_defaults(func=_run_eval_live)
 
 
 def _run_eval_live(args: argparse.Namespace) -> int:
-    report = eval_live.evaluate(args.folder, args.model, turns=args.turns, ollama_url=args.ollama_url)
+    report = eval_live.evaluate(
+        args.folder, args.model, turns=args.turns, ollama_url=args.ollama_url, think=_think_value(args.think)
+    )
     print(eval_live.format_report(report, args.turns))
     if args.json is not None:
         args.json.write_text(eval_live.to_json(report), encoding="utf-8")
@@ -105,6 +125,7 @@ def _add_eval_corrections(sub: argparse._SubParsersAction[argparse.ArgumentParse
         default=eval_corrections.DEFAULT_CONFIDENCE_THRESHOLD,
         help="minimum confidence to keep a suggestion (default: %(default)s)",
     )
+    _add_think(p)
     p.add_argument("--out", type=Path, default=None, metavar="PATH", help="also write a Markdown report")
     p.add_argument("--json", type=Path, default=None, metavar="PATH", help="also write the results as JSON")
     p.set_defaults(func=_run_eval_corrections)
@@ -116,7 +137,9 @@ def _run_eval_corrections(args: argparse.Namespace) -> int:
     except eval_corrections.EvalDataError as exc:
         print(f"{exc} Run from the repository root or pass --data PATH.", file=sys.stderr)
         return 2
-    report = eval_corrections.evaluate(data, args.model, threshold=args.threshold, ollama_url=args.ollama_url)
+    report = eval_corrections.evaluate(
+        data, args.model, threshold=args.threshold, ollama_url=args.ollama_url, think=_think_value(args.think)
+    )
     print(eval_corrections.format_report(report))
     if args.out is not None:
         args.out.write_text(eval_corrections.format_markdown(report, data), encoding="utf-8")
