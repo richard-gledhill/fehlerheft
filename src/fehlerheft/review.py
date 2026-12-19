@@ -13,10 +13,10 @@ correction that changes nothing, or a confidence below the threshold (NFR6: when
 **Pattern identity (SPEC.md §4).** The model picks a known ``pattern_key`` or proposes a new one. The key is
 slugified, then compared with every known pattern of the mistake's category, zero-count ones and those proposed
 earlier in the same review included: key against key, and the proposed description against known descriptions. A
-token rule on either reuses the known key: both strings must have the same words, in any order, where a word may
-differ from its partner by a typo (see :func:`_same_words`). A string ratio is not used, because opposite rules
-(``perfekt-sein-movement`` and ``perfekt-haben-movement``) score high on it. A key that is empty after slugifying
-makes the suggestion invalid: it is dropped and logged. A key that names a stored pattern of another category keeps
+token rule on either reuses the known key: both strings must have exactly the same words, in any order (see
+:func:`_same_words`). There is no typo tolerance and no string ratio, because opposite rules differ by one letter or
+a prefix (``einen`` and ``einem``, ``separable`` and ``inseparable``) or by one word (``perfekt-sein-movement`` and
+``perfekt-haben-movement``). A key that is empty after slugifying makes the suggestion invalid: it is dropped and logged. A key that names a stored pattern of another category keeps
 that stored pattern's category. The prompt lists only patterns with at least one accepted mistake.
 """
 
@@ -27,6 +27,7 @@ import json
 import logging
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from importlib import resources
@@ -59,10 +60,6 @@ _logger = logging.getLogger(__name__)
 
 DEFAULT_CONFIDENCE_THRESHOLD = 0.7
 _WORD = re.compile(r"[^\W\d_]+")
-_SHORT_WORD = 3
-"""Words of at most this many characters must match exactly."""
-_MEDIUM_WORD = 4
-"""Words of this length may differ by one character; longer ones by two."""
 _PROMPT_FILE = "review.md"
 _HEADER_COMMENT = re.compile(r"\A\s*<!--.*?-->\s*", re.DOTALL)
 _MAX_REPORTED_ERRORS = 3
@@ -430,44 +427,16 @@ def _slugify(text: str) -> str:
 
 
 def _words(text: str, *, split_key: bool) -> list[str]:
-    """Lower-cased words of a pattern key (split on ``-``) or of a description (split on non-letters)."""
+    """Words of a pattern key (split on ``-``) or of a description (split on non-letters), NFC-normalised and folded."""
+    folded = unicodedata.normalize("NFC", text).casefold()
     if split_key:
-        return [word for word in text.lower().split("-") if word]
-    return _WORD.findall(text.lower())
-
-
-def _distance(a: str, b: str) -> int:
-    """Levenshtein distance between two words."""
-    previous = list(range(len(b) + 1))
-    for i, char_a in enumerate(a, start=1):
-        current = [i]
-        for j, char_b in enumerate(b, start=1):
-            current.append(min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (char_a != char_b)))
-        previous = current
-    return previous[-1]
-
-
-def _typo_apart(a: str, b: str) -> bool:
-    """Whether two different words are a typo apart: one character for a four-letter word, two for a longer one."""
-    shortest = min(len(a), len(b))
-    if shortest <= _SHORT_WORD:
-        return False
-    return _distance(a, b) <= (1 if shortest == _MEDIUM_WORD else 2)
+        return [word for word in folded.split("-") if word]
+    return _WORD.findall(folded)
 
 
 def _same_words(a: Sequence[str], b: Sequence[str]) -> bool:
-    """Whether both word lists hold the same words in any order, each word allowed one typo (see :func:`_typo_apart`)."""
-    if not a or len(a) != len(b):
-        return False
-    rest = list(b)
-    for word in sorted(a, key=lambda w: w in rest, reverse=True):  # exact partners first
-        partner = next((i for i, other in enumerate(rest) if other == word), None)
-        if partner is None:
-            partner = next((i for i, other in enumerate(rest) if _typo_apart(word, other)), None)
-        if partner is None:
-            return False
-        del rest[partner]
-    return True
+    """Whether both word lists hold exactly the same words, in any order (no typo tolerance)."""
+    return bool(a) and Counter(a) == Counter(b)
 
 
 def _resolve_pattern(

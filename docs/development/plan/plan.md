@@ -134,8 +134,9 @@ Phase 1 requirements; **NEEDS YOU**: two real typed sessions, then review the ph
   `pattern_key` or propose a new one with a description. A proposed key is slugified, then compared with the
   category's existing keys (key against key) and, separately, the proposed description against existing
   descriptions. Two strings match only when they have the same words in any order (keys split on `-`, descriptions on
-  non-letters, lower-cased), where a word may differ from its partner by a typo: Levenshtein distance up to 1 for a
-  four-letter word and up to 2 for a longer one; words of three letters or fewer must be equal. A match on either
+  non-letters, NFC-normalised and case-folded) and each word is equal: exact word multiset, no typo tolerance,
+  because one-letter case endings and negating prefixes are opposite rules (`einen`/`einem`, `dieser`/`diesen`,
+  separable/inseparable, regular/irregular, definite/indefinite, formal/informal). A match on either
   reuses the existing key. A `difflib` ratio of 0.85 was tried first and rejected: opposite rules scored above it
   (`perfekt-sein-movement` and `perfekt-haben-movement` 0.88, `two-way-preposition-dative` and `-accusative` 0.89,
   "the preposition mit always takes the dative." and the same with von 0.93), so mistakes would have merged into the

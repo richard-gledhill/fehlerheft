@@ -347,11 +347,11 @@ def test_review_turn_existing_key_reused() -> None:
     assert result.new_patterns == []
 
 
-def test_review_turn_near_duplicate_key_merged_with_zero_count() -> None:
+def test_review_turn_reordered_key_merged_with_zero_count() -> None:
     # Zero-count patterns are not in the prompt but still take part in the identity check.
     known = {"perfekt_auxiliary": [_stored("perfekt-sein-bewegung", "Movement verbs take sein.", times_wrong=0)]}
     fake = FakeChatModel()
-    fake.queue(_reply(_item(pattern_key="Perfekt sein Bewegungen", pattern_description="")))
+    fake.queue(_reply(_item(pattern_key="Bewegung sein Perfekt", pattern_description="")))
 
     result = _review_turn(fake, known)
 
@@ -381,11 +381,11 @@ def test_review_turn_dissimilar_pattern_not_merged() -> None:
     assert [p.pattern_key for p in result.new_patterns] == ["perfekt-sein-movement"]
 
 
-def test_review_turn_near_duplicates_within_turn_merged() -> None:
+def test_review_turn_reordered_keys_within_turn_merged() -> None:
     first = _item(original_span="Gestern ich habe", corrected_span="Gestern habe ich", category_key="word_order")
     first |= {"pattern_key": "verb-second", "pattern_description": "The verb comes second."}
     second = _item(original_span="ich habe", corrected_span="habe ich", category_key="word_order")
-    second |= {"pattern_key": "verb-seconds", "pattern_description": "Conjugated verb in position two."}
+    second |= {"pattern_key": "second-verb", "pattern_description": "Conjugated verb in position two."}
     fake = FakeChatModel()
     fake.queue(_reply(first, second))
 
@@ -473,6 +473,12 @@ def test_review_turn_unusable_key_counted_as_dropped() -> None:
         ("perfekt-sein-movement", "perfekt-haben-movement"),
         ("two-way-preposition-dative", "two-way-preposition-accusative"),
         ("adjective-ending-dative", "adjective-ending-accusative"),
+        ("separable-verbs", "inseparable-verbs"),
+        ("regular-verb-perfekt", "irregular-verb-perfekt"),
+        ("definite-article-gender", "indefinite-article-gender"),
+        ("formal-address", "informal-address"),
+        ("einen-after-durch", "einem-after-durch"),
+        ("dieser-ending", "diesen-ending"),
     ],
 )
 def test_review_turn_opposite_rule_keys_not_merged(key_a: str, key_b: str) -> None:
@@ -495,6 +501,34 @@ def test_review_turn_opposite_rule_descriptions_not_merged() -> None:
     result = _review_turn(fake, known)
 
     assert [p.pattern_key for p in result.new_patterns] == ["von-dative"]
+
+
+def test_review_turn_opposite_rule_einen_einem_descriptions_not_merged() -> None:
+    known = {"perfekt_auxiliary": [_stored("durch-einen", "Durch takes einen with masculine nouns.")]}
+    fake = FakeChatModel()
+    fake.queue(_reply(_item(pattern_key="durch-einem", pattern_description="Durch takes einem with masculine nouns.")))
+
+    result = _review_turn(fake, known)
+
+    assert [p.pattern_key for p in result.new_patterns] == ["durch-einem"]
+
+
+def test_review_turn_nfd_description_merged() -> None:
+    known = {"perfekt_auxiliary": [_stored("known-key", "Der Plural von Mutter nimmt einen Umlaut: M\u00fctter.")]}
+    fake = FakeChatModel()
+    fake.queue(
+        _reply(
+            _item(
+                pattern_key="other-key",
+                pattern_description="Der Plural von Mutter nimmt einen Umlaut: Mu\u0308tter.",
+            )
+        )
+    )
+
+    result = _review_turn(fake, known)
+
+    assert [m.pattern_key for m in result.mistakes] == ["known-key"]
+    assert result.new_patterns == []
 
 
 def test_review_turn_word_order_key_merged() -> None:
@@ -524,22 +558,12 @@ def test_review_turn_word_order_description_merged() -> None:
     ("known_key", "proposed"),
     [("preposition-dative", "preposition-datve"), ("verb-second", "verb-secnd"), ("noun-gender", "noun-gendr")],
 )
-def test_review_turn_typo_key_merged(known_key: str, proposed: str) -> None:
+def test_review_turn_typo_key_not_merged(known_key: str, proposed: str) -> None:
     known = {"perfekt_auxiliary": [_stored(known_key, "Some rule.")]}
     fake = FakeChatModel()
     fake.queue(_reply(_item(pattern_key=proposed, pattern_description="")))
 
-    result = _review_turn(fake, known)
-
-    assert [m.pattern_key for m in result.mistakes] == [known_key]
-
-
-def test_review_turn_typo_beyond_limit_key_not_merged() -> None:
-    known = {"perfekt_auxiliary": [_stored("verb-second", "Some rule.")]}
-    fake = FakeChatModel()
-    fake.queue(_reply(_item(pattern_key="verb-scnd", pattern_description="")))
-
-    assert [p.pattern_key for p in _review_turn(fake, known).new_patterns] == ["verb-scnd"]
+    assert [p.pattern_key for p in _review_turn(fake, known).new_patterns] == [proposed]
 
 
 def test_review_turn_different_word_count_key_not_merged() -> None:
