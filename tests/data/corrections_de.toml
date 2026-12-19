@@ -1079,8 +1079,7 @@ mistakes = []
 [[sentences]]
 id = "ok-10"
 level = "A2"
-sentence = "Das Mädchen spielt mit seinem Hund."
-note = "das Mädchen is neuter, so seinem is right."
+sentence = "Am Wochenende besuche ich meine Großeltern in Hamburg."
 mistakes = []
 
 [[sentences]]

@@ -129,6 +129,16 @@ def test_review_sentence_sends_schema_model_and_sentence() -> None:
     assert call.messages[-1] == {"role": "user", "content": _SENTENCE}
 
 
+def test_review_sentence_think_off_by_default_and_passed_through() -> None:
+    fake = FakeChatModel()
+    fake.queue(_reply(), _reply())
+
+    review_sentence(fake, _SENTENCE, "A2", _CATEGORIES, model="m")
+    review_sentence(fake, _SENTENCE, "A2", _CATEGORIES, model="m", think="low")
+
+    assert [call.think for call in fake.calls] == [False, "low"]
+
+
 def test_review_sentence_filters_below_threshold() -> None:
     fake = FakeChatModel()
     fake.queue(_reply(_item(confidence=0.69), _item(confidence=0.7)))

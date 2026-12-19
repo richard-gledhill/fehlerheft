@@ -46,9 +46,9 @@ class _LogChat(FakeChatModel):
 
     log: list[str] = field(default_factory=list)
 
-    def chat(self, messages: Any, *, model: str, schema: Any = None, keep_alive: Any = None) -> str:
+    def chat(self, messages: Any, *, model: str, schema: Any = None, keep_alive: Any = None, think: Any = False) -> str:
         self.log.append(f"chat:{model}")
-        return super().chat(messages, model=model, schema=schema, keep_alive=keep_alive)
+        return super().chat(messages, model=model, schema=schema, keep_alive=keep_alive, think=think)
 
     def unload(self, model: str) -> None:
         self.log.append(f"unload:{model}")
@@ -61,8 +61,10 @@ def _folder(tmp_path: Path, names: tuple[str, ...] = ("01.wav", "02.wav")) -> Pa
     return tmp_path
 
 
-def _ps_client(models: list[dict[str, Any]] | int = 200) -> httpx.Client:
+def _ps_client(models: list[dict[str, Any]] | int = 200, tags: list[dict[str, Any]] | None = None) -> httpx.Client:
     def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": tags or []})
         assert request.url.path == "/api/ps"
         if isinstance(models, int):
             return httpx.Response(models, text="boom")
@@ -77,7 +79,9 @@ def _run(
     *,
     turns: int = 3,
     ps: list[dict[str, Any]] | int | None = None,
+    tags: list[dict[str, Any]] | None = None,
     gpu: GpuMemory | None = None,
+    think: bool | str = False,
     spans_s: list[float] | None = None,
     chat: FakeChatModel | None = None,
     stt: FakeTranscriber | None = None,
@@ -91,11 +95,11 @@ def _run(
     seams = Seams(
         transcriber=stt,
         chat=chat,
-        client=_ps_client(ps),
+        client=_ps_client(ps, tags),
         gpu_probe=lambda: gpu,
         clock=_Clock(spans_s or [1.0] * (turns * len(models))),
     )
-    return evaluate(folder, models, turns=turns, seams=seams)
+    return evaluate(folder, models, turns=turns, think=think, seams=seams)
 
 
 # endregion
@@ -202,6 +206,71 @@ def test_evaluate_ollama_vram_converted_to_gb(tmp_path: Path) -> None:
     assert report.models[0].ollama_vram_gb == pytest.approx(2.5)
 
 
+def test_evaluate_ollama_total_and_gpu_part_both_read(tmp_path: Path) -> None:
+    ps = [{"name": "m:latest", "size": 20 * _GB, "size_vram": 12 * _GB}]
+    report = _run(_folder(tmp_path), ["m"], turns=1, ps=ps, tags=[{"name": "m:latest", "size": 17 * _GB}])
+    result = report.models[0]
+    assert (result.ollama_size_gb, result.ollama_vram_gb, result.disk_gb) == (20.0, 12.0, 17.0)
+    text = format_report(report, 1)
+    assert "total 20.0 GB, on GPU (size_vram) 12.0 GB; size on disk 17.0 GB" in text
+    assert "partly on the CPU: 60% of the model is on the GPU" in text
+    assert "probably too low" not in text
+
+
+def test_format_report_disk_size_unavailable_shows_not_available(tmp_path: Path) -> None:
+    ps = [{"name": "m:latest", "size": 20 * _GB, "size_vram": 20 * _GB}]
+    report = _run(_folder(tmp_path), ["m"], turns=1, ps=ps, tags=[])
+
+    text = format_report(report, 1)
+
+    assert report.models[0].disk_gb is None
+    assert "size on disk not available" in text
+    assert "probably too low" not in text
+
+
+def test_evaluate_ollama_size_below_disk_size_flagged(tmp_path: Path) -> None:
+    # What the real server reported for gemma4:12b: 1.4 GB for an 8 GB model, while nvidia-smi showed 11 GB.
+    ps = [{"name": "gemma4:12b", "model": "gemma4:12b", "size": 1_455_591_259, "size_vram": 1_455_591_259}]
+    report = _run(_folder(tmp_path), ["gemma4:12b"], turns=1, ps=ps, tags=[{"name": "gemma4:12b", "size": 8 * _GB}])
+    text = format_report(report, 1)
+    assert "total 1.4 GB, on GPU (size_vram) 1.4 GB; size on disk 8.0 GB" in text
+    assert "probably too low" in text
+    assert "partly on the CPU" not in text
+
+
+@pytest.mark.parametrize(
+    ("asked", "listed"), [("m", "m:latest"), ("m:latest", "m"), ("m:7b", "m:7b"), ("lib/m", "lib/m:latest")]
+)
+def test_evaluate_ps_name_matching_ignores_implicit_latest_tag(tmp_path: Path, asked: str, listed: str) -> None:
+    ps = [{"name": "m:other", "size_vram": _GB}, {"name": listed, "size": 3 * _GB, "size_vram": 3 * _GB}]
+    report = _run(_folder(tmp_path), [asked], turns=1, ps=ps)
+    assert report.models[0].ollama_vram_gb == pytest.approx(3.0)
+
+
+def test_evaluate_ps_with_several_loaded_models_picks_the_candidate(tmp_path: Path) -> None:
+    ps = [{"name": "old", "size": 9 * _GB, "size_vram": 9 * _GB}, {"name": "new", "size": 2 * _GB, "size_vram": _GB}]
+    report = _run(_folder(tmp_path), ["new"], turns=1, ps=ps)
+    assert (report.models[0].ollama_size_gb, report.models[0].ollama_vram_gb) == (2.0, 1.0)
+
+
+def test_evaluate_ps_non_numeric_size_is_not_available(tmp_path: Path) -> None:
+    report = _run(_folder(tmp_path), ["m"], turns=1, ps=[{"name": "m", "size": "big", "size_vram": True}])
+    assert report.models[0].ollama_size_gb is None
+    assert report.models[0].ollama_vram_gb is None
+
+
+def test_evaluate_think_passed_to_every_turn(tmp_path: Path) -> None:
+    chat = FakeChatModel()
+    _run(_folder(tmp_path), ["m"], turns=2, chat=chat, think="high")
+    assert [call.think for call in chat.calls] == ["high", "high"]
+
+
+def test_evaluate_think_off_by_default(tmp_path: Path) -> None:
+    chat = FakeChatModel()
+    _run(_folder(tmp_path), ["m"], turns=1, chat=chat)
+    assert chat.calls[0].think is False
+
+
 def test_evaluate_ps_missing_model_reported(tmp_path: Path) -> None:
     report = _run(_folder(tmp_path), ["m"], turns=1, ps=[])
     assert report.models[0].ollama_vram_gb is None
@@ -226,7 +295,7 @@ def test_format_report_gpu_missing_says_not_available(tmp_path: Path) -> None:
     assert "nvidia-smi): not available" in text
     assert "cannot tell" in text
     assert "lower bound" in text
-    assert "VRAM Ollama reports for the model: 4.0 GB" in text
+    assert "Ollama memory for the model: total not available, on GPU (size_vram) 4.0 GB" in text
 
 
 def test_format_report_gpu_present_states_fit(tmp_path: Path) -> None:
@@ -326,7 +395,13 @@ def test_main_eval_live_options_passed_and_json_written(
     out = tmp_path / "r.json"
     argv = ["eval-live", "rec", "--model", "a", "--model", "b", "--turns", "7", "--ollama-url", "http://o", "--json"]
     assert cli.main([*argv, str(out)]) == 0
-    assert seen == {"folder": Path("rec"), "models": ["a", "b"], "turns": 7, "ollama_url": "http://o"}
+    assert seen == {
+        "folder": Path("rec"),
+        "models": ["a", "b"],
+        "turns": 7,
+        "ollama_url": "http://o",
+        "think": False,
+    }
     assert "Model m" in capsys.readouterr().out
     assert json.loads(out.read_text(encoding="utf-8"))["models"][0]["model"] == "m"
 
@@ -336,6 +411,13 @@ def test_main_eval_live_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     cli.main(["eval-live", "rec", "--model", "a"])
     assert seen["turns"] == eval_live.DEFAULT_TURNS
     assert seen["ollama_url"] == "http://127.0.0.1:11434"
+
+
+@pytest.mark.parametrize(("option", "expected"), [("off", False), ("on", True), ("low", "low"), ("medium", "medium")])
+def test_main_eval_live_think_option_passed(monkeypatch: pytest.MonkeyPatch, option: str, expected: bool | str) -> None:
+    seen = _capture(monkeypatch, _good_report())
+    cli.main(["eval-live", "rec", "--model", "a", "--think", option])
+    assert seen["think"] == expected
 
 
 def test_main_eval_live_no_models_run_exit_nonzero(monkeypatch: pytest.MonkeyPatch) -> None:

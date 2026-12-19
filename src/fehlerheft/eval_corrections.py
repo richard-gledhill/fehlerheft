@@ -7,10 +7,16 @@ compared).
 The command runs :func:`~fehlerheft.review.review_sentence` over the German evaluation set
 (``tests/data/corrections_de.toml``) once per candidate model and compares each suggestion with the known mistakes.
 A suggestion is *matched* when its ``corrected_span`` equals an accepted corrected span of an expected mistake in
-that sentence (case, extra whitespace and trailing punctuation are ignored), or when its ``corrected_sentence`` equals
-an accepted corrected sentence and its ``original_span`` overlaps the expected one. Each expected mistake is matched
-at most once. An unmatched suggestion may still be right (the data lists only the corrections its author thought of),
-so *matched precision* is a lower bound and the unmatched suggestions are listed for the owner to judge.
+that sentence, or when its ``corrected_sentence`` equals an accepted corrected sentence and its ``original_span``
+overlaps the expected one, or (a wider or narrower span for the same fix) when the two ``original_span`` s overlap
+and applying the suggestion to the sentence gives, within the union of the two spans, the same text as applying one
+accepted corrected span of the expected mistake. Comparison is case-sensitive (a case-only spelling mistake such as
+``hund`` for ``Hund`` is a real mistake), and only extra whitespace and trailing punctuation are ignored; the one
+exception is the first letter of a region that starts the sentence, whose case may differ. A suggestion that changes
+nothing never matches. Spans are compared by character position; a span that occurs more than once in the sentence
+is tried at every occurrence. Each expected mistake is matched at most once. An unmatched suggestion may still be
+right (the data lists only the corrections its author thought of), so *matched precision* is a lower bound and the
+unmatched suggestions are listed for the owner to judge.
 
 The first sentence of a model includes loading it, so it is reported as *cold* and left out of the median and
 maximum. Each model is unloaded (``keep_alive: 0``) before the next one starts (NFR4).
@@ -31,7 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from fehlerheft.languages import Category, load_categories
-from fehlerheft.models import DEFAULT_OLLAMA_URL, ChatModel, ModelError, OllamaChatModel
+from fehlerheft.models import DEFAULT_OLLAMA_URL, ChatModel, ModelError, OllamaChatModel, Think
 from fehlerheft.review import DEFAULT_CONFIDENCE_THRESHOLD, LEVELS, Mistake, review_sentence
 
 _logger = logging.getLogger(__name__)
@@ -254,7 +260,7 @@ def load_eval_sentences(path: Path) -> list[EvalSentence]:
 
 
 def normalise(text: str) -> str:
-    """Normalise a span for comparison: lower case, single spaces, no trailing punctuation.
+    """Normalise a span for comparison: single spaces, no trailing punctuation; case is kept.
 
     Args:
         text: A span or sentence.
@@ -262,7 +268,7 @@ def normalise(text: str) -> str:
     Returns:
         The normalised text.
     """
-    return _WHITESPACE.sub(" ", text).strip().casefold().rstrip(_TRAILING_PUNCTUATION + " ")
+    return _WHITESPACE.sub(" ", text).strip().rstrip(_TRAILING_PUNCTUATION + " ")
 
 
 def match_suggestions(item: EvalSentence, suggestions: Sequence[Mistake]) -> SentenceResult:
@@ -302,6 +308,7 @@ def evaluate(
     *,
     threshold: float = DEFAULT_CONFIDENCE_THRESHOLD,
     ollama_url: str = DEFAULT_OLLAMA_URL,
+    think: Think = False,
     seams: Seams | None = None,
 ) -> Report:
     """Review every sentence with each model and score the suggestions.
@@ -311,6 +318,7 @@ def evaluate(
         models: Ollama model names to compare, in order.
         threshold: Minimum confidence to keep a suggestion, from 0 to 1.
         ollama_url: Ollama base URL, used by the default chat model.
+        think: Thinking mode for the review model: off, on, or a level such as ``"low"``.
         seams: Replacements for the chat model and the clock.
 
     Returns:
@@ -334,7 +342,7 @@ def evaluate(
         found_by_category: Counter[str] = Counter()
         try:
             for item in sentences:
-                result.sentences.append(_review_one(chat, item, categories, threshold, model, seams.clock))
+                result.sentences.append(_review_one(chat, item, categories, threshold, model, seams.clock, think))
                 found_by_category.update(
                     x.matched_category for x in result.sentences[-1].suggestions if x.matched_category
                 )
@@ -482,29 +490,77 @@ def _parse_mistake(raw: object, path: Path, label: str) -> ExpectedMistake:
     )
 
 
+def _same(a: str, b: str, *, at_start: bool) -> bool:
+    """Whether two texts are equal after :func:`normalise`; the first letter's case may differ at the sentence start."""
+    a, b = normalise(a), normalise(b)
+    if a == b:
+        return True
+    return at_start and bool(a) and a[1:] == b[1:] and a[:1].casefold() == b[:1].casefold()
+
+
 def _find_match(item: EvalSentence, suggestion: Mistake, free: list[int]) -> int | None:
-    span = normalise(suggestion.corrected_span)
+    if normalise(suggestion.corrected_span) == normalise(suggestion.original_span):
+        return None
     for index in free:
         expected = item.mistakes[index]
-        if span in {normalise(s) for s in expected.corrected_spans} and _overlap(
-            item.sentence, expected.original_span, suggestion.original_span
-        ):
+        if _exact_span_match(item.sentence, expected, suggestion):
             return index
-    if normalise(suggestion.corrected_sentence) in {normalise(s) for s in item.corrected_sentences}:
+    if any(_same(suggestion.corrected_sentence, s, at_start=True) for s in item.corrected_sentences):
         for index in free:
-            if _overlap(item.sentence, item.mistakes[index].original_span, suggestion.original_span):
+            if _overlaps(item.sentence, item.mistakes[index].original_span, suggestion.original_span):
                 return index
+    for index in free:
+        if _same_fix(item.sentence, item.mistakes[index], suggestion):
+            return index
     return None
 
 
-def _overlap(sentence: str, expected: str, suggested: str) -> bool:
-    """Whether the two spans share characters of the sentence (compared by position, case-insensitively)."""
-    text = sentence.casefold()
-    a_start = text.find(expected.casefold())
-    b_start = text.find(suggested.casefold())
-    if a_start < 0 or b_start < 0:
-        return False
-    return a_start < b_start + len(suggested) and b_start < a_start + len(expected)
+def _exact_span_match(sentence: str, expected: ExpectedMistake, suggestion: Mistake) -> bool:
+    """Whether the corrected span is an accepted one and the original spans overlap, at some pair of occurrences."""
+    for a_start, a_end in _occurrences(sentence, expected.original_span):
+        for b_start, b_end in _occurrences(sentence, suggestion.original_span):
+            if a_start < b_end and b_start < a_end:
+                at_start = a_start == 0 and b_start == 0
+                if any(_same(suggestion.corrected_span, c, at_start=at_start) for c in expected.corrected_spans):
+                    return True
+    return False
+
+
+def _occurrences(sentence: str, span: str) -> list[tuple[int, int]]:
+    """Character ranges ``(start, end)`` where ``span`` occurs in ``sentence``, case-sensitively."""
+    if not span:
+        return []
+    starts = (i for i in range(len(sentence) - len(span) + 1) if sentence.startswith(span, i))
+    return [(i, i + len(span)) for i in starts]
+
+
+def _overlaps(sentence: str, expected: str, suggested: str) -> bool:
+    """Whether some occurrences of the two spans share characters of the sentence."""
+    return any(
+        a_start < b_end and b_start < a_end
+        for a_start, a_end in _occurrences(sentence, expected)
+        for b_start, b_end in _occurrences(sentence, suggested)
+    )
+
+
+def _same_fix(sentence: str, expected: ExpectedMistake, suggestion: Mistake) -> bool:
+    """Whether the suggestion makes the expected change, with a wider or narrower span.
+
+    For each pair of overlapping occurrences, both fixes rewrite the sentence; the text of the union of the two
+    spans must be equal after normalisation.
+    """
+    for a_start, a_end in _occurrences(sentence, expected.original_span):
+        for b_start, b_end in _occurrences(sentence, suggestion.original_span):
+            if not (a_start < b_end and b_start < a_end):
+                continue
+            low, high = min(a_start, b_start), max(a_end, b_end)
+            suggested = sentence[low:b_start] + suggestion.corrected_span + sentence[b_end:high]
+            if any(
+                _same(sentence[low:a_start] + accepted + sentence[a_end:high], suggested, at_start=low == 0)
+                for accepted in expected.corrected_spans
+            ):
+                return True
+    return False
 
 
 def _review_one(
@@ -514,10 +570,11 @@ def _review_one(
     threshold: float,
     model: str,
     clock: Callable[[], float],
+    think: Think,
 ) -> SentenceResult:
     start = clock()
     try:
-        suggestions = review_sentence(chat, item.sentence, item.level, categories, threshold, model=model)
+        suggestions = review_sentence(chat, item.sentence, item.level, categories, threshold, model=model, think=think)
     except ModelError as exc:
         elapsed = (clock() - start) * _MS_PER_S
         _logger.warning("Review of %s failed: %s", item.id, exc)

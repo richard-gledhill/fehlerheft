@@ -167,8 +167,9 @@ def test_load_eval_sentences_shipped_data_loads() -> None:
 # region normalise
 
 
-def test_normalise_case_whitespace_punctuation_ignored() -> None:
-    assert normalise("  Gehe   ICH. ") == normalise("gehe ich")
+def test_normalise_whitespace_punctuation_ignored_case_kept() -> None:
+    assert normalise("  Gehe   ich. ") == normalise("Gehe ich")
+    assert normalise("Gehe ich") != normalise("gehe ich")
 
 
 # endregion
@@ -179,10 +180,70 @@ def test_normalise_case_whitespace_punctuation_ignored() -> None:
 def test_match_suggestions_span_equal_after_normalising_matches() -> None:
     item = _item("Heute ich gehe ins Kino.", {"ich gehe": ["gehe ich"]})
 
-    result = match_suggestions(item, [_mistake("ich gehe", " Gehe  ich!")])
+    result = match_suggestions(item, [_mistake("ich gehe", " gehe  ich!")])
 
     assert result.suggestions[0].matched
     assert result.expected_found == 1
+
+
+_SP01 = "Ich sehe einen hund im Park."
+
+
+def test_match_suggestions_case_only_fix_matches() -> None:
+    item = _item(_SP01, {"hund": ["Hund"]})
+
+    assert match_suggestions(item, [_mistake("hund", "Hund")]).expected_found == 1
+
+
+def test_match_suggestions_wrong_case_change_unmatched() -> None:
+    item = _item(_SP01, {"hund": ["Hund"]})
+
+    result = match_suggestions(item, [_mistake("einen hund", "Einen hund")])
+
+    assert not result.suggestions[0].matched
+
+
+def test_match_suggestions_punctuation_only_change_unmatched() -> None:
+    item = _item(_SP01, {"hund": ["Hund"]})
+
+    assert match_suggestions(item, [_mistake("hund", "hund.")]).expected_found == 0
+
+
+def test_match_suggestions_sentence_start_capital_tolerated() -> None:
+    item = _item("heute gehe ich ins Kino.", {"heute": ["Heute"]})
+
+    assert match_suggestions(item, [_mistake("heute", "Heute")]).expected_found == 1
+    # Only the first letter of a region at the start may differ.
+    assert match_suggestions(item, [_mistake("heute", "HEUTE")]).expected_found == 0
+
+
+def test_match_suggestions_capital_difference_inside_sentence_not_tolerated() -> None:
+    item = _item("Ich sehe einen Hund im park.", {"park": ["Park"]})
+
+    assert match_suggestions(item, [_mistake("park", "park")]).expected_found == 0
+    assert match_suggestions(item, [_mistake("park", "Park")]).expected_found == 1
+
+
+def test_match_suggestions_corrected_sentence_case_sensitive() -> None:
+    item = _item(_SP01, {"hund": ["Hund"]}, ["Ich sehe einen Hund im Park."])
+
+    # The span is wrong, so only the corrected sentence can match; it must agree in case.
+    assert match_suggestions(item, [_mistake("hund", "Hunde", "Ich sehe einen hund im Park.")]).expected_found == 0
+    assert match_suggestions(item, [_mistake("hund", "Hunde", "ich sehe einen Hund im Park.")]).expected_found == 1
+
+
+def test_match_suggestions_no_op_overlapping_expected_span_unmatched() -> None:
+    item = _item("Heute ich gehe ins Kino.", {"ich gehe": ["gehe ich"]}, ["Heute gehe ich ins Kino."])
+
+    result = match_suggestions(item, [_mistake("ich gehe", "ich gehe", "Heute gehe ich ins Kino.")])
+
+    assert not result.suggestions[0].matched
+
+
+def test_match_suggestions_original_span_not_in_sentence_unmatched() -> None:
+    item = _item("Heute ich gehe ins Kino.", {"ich gehe": ["gehe ich"]})
+
+    assert match_suggestions(item, [_mistake("du gehst", "gehe ich")]).expected_found == 0
 
 
 def test_match_suggestions_any_accepted_span_matches() -> None:
@@ -247,6 +308,86 @@ def test_match_suggestions_corrected_span_aimed_at_other_mistake_unmatched() -> 
 
     assert not result.suggestions[0].matched
     assert result.expected_found == 0
+
+
+_TW01 = "Gestern ich habe mit meine Mutter telefoniert."
+_TW02 = "Ich habe mit der Zug nach Wien gefahren."
+
+
+def test_match_suggestions_wider_span_same_fix_matches() -> None:
+    item = _item(_TW01, {"ich habe": ["habe ich"], "meine Mutter": ["meiner Mutter"]})
+
+    result = match_suggestions(item, [_mistake("Gestern ich habe", "Gestern habe ich")])
+
+    assert result.suggestions[0].matched
+    assert result.expected_found == 1
+
+
+def test_match_suggestions_narrower_span_same_fix_matches() -> None:
+    item = _item(_TW02, {"habe": ["bin"], "der Zug": ["dem Zug"]})
+
+    result = match_suggestions(item, [_mistake("der", "dem")])
+
+    assert result.suggestions[0].matched
+    assert result.suggestions[0].matched_category == "word_order"
+
+
+def test_match_suggestions_wider_span_wrong_fix_unmatched() -> None:
+    item = _item(_TW01, {"ich habe": ["habe ich"]})
+
+    assert match_suggestions(item, [_mistake("Gestern ich habe", "Gestern ich hatte")]).expected_found == 0
+
+
+def test_match_suggestions_narrower_span_wrong_fix_unmatched() -> None:
+    item = _item(_TW02, {"der Zug": ["dem Zug"]})
+
+    assert match_suggestions(item, [_mistake("der", "den")]).expected_found == 0
+
+
+def test_match_suggestions_wider_span_changing_more_unmatched() -> None:
+    # The suggestion also rewrites a word the expected fix leaves alone, so the union text differs.
+    item = _item(_TW01, {"ich habe": ["habe ich"]})
+
+    assert match_suggestions(item, [_mistake("Gestern ich habe", "Heute habe ich")]).expected_found == 0
+
+
+def test_match_suggestions_repeated_word_uses_occurrence_at_expected_span() -> None:
+    # "der" occurs first in "Der Hund" (not the mistake) and again in "der Mann", the expected span.
+    item = _item("Der Hund sieht der Mann.", {"der Mann": ["den Mann"]})
+
+    result = match_suggestions(item, [_mistake("der", "den")])
+
+    assert result.suggestions[0].matched
+
+
+def test_match_suggestions_repeated_span_overlaps_at_later_occurrence() -> None:
+    # "ich" first occurs as "Ich" at the start (far from the mistake); the exact-span rule must look further on.
+    item = _item("Ich sehe, dass ich gehen muss.", {"ich gehen": ["ich gehe"]})
+
+    assert match_suggestions(item, [_mistake("ich", "ich gehe")]).expected_found == 1
+    assert match_suggestions(item, [_mistake("sehe", "ich gehe")]).expected_found == 0
+
+
+def test_match_suggestions_repeated_expected_span_matched_at_second_occurrence() -> None:
+    # The expected span "er hat" occurs twice; the suggestion overlaps only the second one.
+    item = _item("Er hat Hunger und er hat Durst gehabt.", {"er hat": ["er hatte"]})
+
+    assert match_suggestions(item, [_mistake("hat Durst", "hatte Durst")]).expected_found == 1
+    assert match_suggestions(item, [_mistake("Durst", "Durst gehabt")]).expected_found == 0
+
+
+def test_match_suggestions_empty_expected_span_unmatched() -> None:
+    item = _item(_TW01, {"": ["habe ich"]})
+
+    assert match_suggestions(item, [_mistake("ich habe", "habe ich")]).expected_found == 0
+
+
+def test_match_suggestions_wider_fix_matches_one_expected_only_once() -> None:
+    item = _item(_TW01, {"ich habe": ["habe ich"]})
+
+    result = match_suggestions(item, [_mistake("Gestern ich habe", "Gestern habe ich"), _mistake("ich", "habe")])
+
+    assert [s.matched for s in result.suggestions] == [True, False]
 
 
 def test_match_suggestions_two_mistakes_each_matched_at_own_place() -> None:
@@ -337,6 +478,22 @@ def test_evaluate_threshold_passed_to_review(tmp_path: Path) -> None:
     report, _, _ = _run(tmp_path, [_reply(low), _reply(), _reply()], threshold=0.9)
 
     assert report.models[0].suggestions == []
+
+
+def test_evaluate_think_off_by_default(tmp_path: Path) -> None:
+    report, chat, _ = _run(tmp_path, [_reply(), _reply(), _reply()])
+
+    assert {call.think for call in chat.calls} == {False}
+    assert report.has_results
+
+
+def test_evaluate_think_level_passed_to_review(tmp_path: Path) -> None:
+    chat = FakeChatModel()
+    chat.queue(_reply(), _reply(), _reply())
+
+    evaluate(load_eval_sentences(_write(tmp_path)), ["m"], think="medium", seams=Seams(chat=chat))
+
+    assert {call.think for call in chat.calls} == {"medium"}
 
 
 def test_evaluate_invalid_threshold_reports_problem(tmp_path: Path) -> None:
@@ -461,6 +618,25 @@ def test_main_eval_corrections_writes_reports(
     assert "recall: 2/2" in capsys.readouterr().out
     assert "## Unmatched suggestions" in out.read_text(encoding="utf-8")
     assert json.loads(js.read_text(encoding="utf-8"))["models"][0]["model"] == "m"
+
+
+@pytest.mark.parametrize(("option", "expected"), [(None, False), ("off", False), ("on", True), ("high", "high")])
+def test_main_eval_corrections_think_option_passed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, option: str | None, expected: bool | str
+) -> None:
+    chat = _patch_chat(monkeypatch, [_reply(), _reply(), _reply()])
+    argv = ["eval-corrections", "--data", str(_write(tmp_path)), "--model", "m"]
+
+    cli.main([*argv, *([] if option is None else ["--think", option])])
+
+    assert {call.think for call in chat.calls} == {expected}
+
+
+def test_main_eval_corrections_think_invalid_choice_usage_error(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["eval-corrections", "--model", "m", "--think", "maybe"])
+    assert exc.value.code == 2
+    assert "--think" in capsys.readouterr().err
 
 
 def test_main_eval_corrections_no_results_exit_nonzero(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

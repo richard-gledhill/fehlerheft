@@ -103,7 +103,7 @@ it needs the GPU setup that `doctor` checks.
 ### Compare live models with `eval-live`
 
 ```bash
-uv run fehlerheft eval-live <folder> --model NAME [--model NAME2 ...] [--turns 5] [--ollama-url URL] [--json PATH]
+uv run fehlerheft eval-live <folder> --model NAME [--model NAME2 ...] [--turns 5] [--think off|on|low|medium|high] [--ollama-url URL] [--json PATH]
 ```
 
 Gives the numbers for choosing the live conversation model. Point it at a folder of recordings (any audio files; no
@@ -111,16 +111,25 @@ Gives the numbers for choosing the live conversation model. Point it at a folder
 (cycling through the folder), send the transcript with a short placeholder German A2 partner prompt to the model, and
 time speech-to-text and the model separately. The first turn includes loading the model, so it is shown as the cold
 turn and left out of the median and maximum. Per model the command prints the median and maximum of STT, LLM and
-STT+LLM in milliseconds, the GPU memory Ollama reports for the model (`/api/ps`), and, if `nvidia-smi` is on your
+STT+LLM in milliseconds, the memory Ollama reports for the model (`/api/ps`: `size`, the total, and `size_vram`, the part on
+the GPU, so a partial offload of a large model shows as "partly on the CPU") next to the model's size on disk, and, if `nvidia-smi` is on your
 `PATH`, the memory in use on the whole GPU and whether Whisper plus the model fit in 16 GB. Without `nvidia-smi` that
-part says "not available"; the rest still runs. Each model is unloaded before the next one starts. STT+LLM is a lower
+part says "not available"; the rest still runs. Ollama's own figure can be far too low (it reported 1.4 GB for an 8 GB model while `nvidia-smi` showed 11 GB in use);
+the report says so when the figure is below the size on disk, and the `nvidia-smi` line is the one to trust. Each model
+is unloaded before the next one starts. STT+LLM is a lower
 bound for the response time: text-to-speech is added in Phase 2. Use `--turns 2` or more to get a median. The exit
 code is non-zero when a model could not be run at all or any problem is listed.
+
+`--think` sets the model's thinking (reasoning) mode: `off` (the default, sends `think: false`), `on`, or a level
+(`low`, `medium`, `high`, which gpt-oss uses; it cannot be fully switched off and then uses its lowest level). A
+reasoning model such as qwen3.5:9b takes many seconds per turn with thinking on. Run a model once with `--think off`
+and once with `--think on` to compare. If a model has no thinking mode, Ollama refuses `on` and the command repeats
+the request without it (a warning is logged).
 
 ### Score review models with `eval-corrections`
 
 ```bash
-uv run fehlerheft eval-corrections --model NAME [--model NAME2 ...] [--data PATH] [--threshold 0.7] [--ollama-url URL] [--out PATH] [--json PATH]
+uv run fehlerheft eval-corrections --model NAME [--model NAME2 ...] [--data PATH] [--threshold 0.7] [--think off|on|low|medium|high] [--ollama-url URL] [--out PATH] [--json PATH]
 ```
 
 Runs the review over the German evaluation set and reports how good the corrections are and how long they take. The
@@ -130,8 +139,10 @@ says so and exits with code 2.
 
 A suggestion counts as *matched* when its corrected span equals an accepted corrected span of an expected mistake in
 that sentence (case, extra spaces and trailing punctuation are ignored), or when its corrected sentence equals an
-accepted corrected sentence and its original span overlaps the expected one. Each expected mistake is matched at most
-once. Per model the command prints: suggestions and matched, matched precision (a **lower bound**, because a suggestion
+accepted corrected sentence and its original span overlaps the expected one, or when its original span is wider or
+narrower than the expected one but applying it gives the same text as the expected fix over the combined region (for
+example `Gestern ich habe` to `Gestern habe ich` for the expected `ich habe` to `habe ich`). Each expected mistake is
+matched at most once. Per model the command prints: suggestions and matched, matched precision (a **lower bound**, because a suggestion
 the data did not list may still be right), recall (expected mistakes found, overall and per category), false positives
 (correct sentences for which the model suggested anything, as a count and a rate), how many reviews failed (counted,
 not fatal), and time: total, the cold first sentence (includes loading the model, left out of the rest), the median and
@@ -141,7 +152,7 @@ measurement). Each model is unloaded before the next one starts.
 `--out PATH` writes a Markdown report that ends with an "Unmatched suggestions" table (model, id, sentence, original
 to corrected, category, explanation) and a blank "Right? (y/n)" column for you to fill in; the right ones raise the real
 precision. `--json PATH` writes the same numbers as JSON. The exit code is non-zero only when no model reviewed a
-single sentence.
+single sentence. `--think` is as for `eval-live`.
 
 ### Preview the documentation
 

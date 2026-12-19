@@ -7,7 +7,11 @@ FR7.1 (the model is swappable, so several candidates are compared).
 For each candidate model the command runs a few turns: transcribe one recording from a folder (cycling through
 the files), send the transcript with a placeholder partner prompt to the model, and time both steps. The first
 turn of a model includes loading it, so it is reported as *cold* and left out of the median and maximum. After the
-turns, Ollama's ``GET /api/ps`` says how much GPU memory it holds for the model, ``nvidia-smi`` (if installed) says
+turns, Ollama's ``GET /api/ps`` says how much memory it holds for the model (``size``, all of it, and
+``size_vram``, the part on the GPU, so a partial offload shows) and ``GET /api/tags`` gives the model's size on
+disk. Ollama's figures were seen far below reality (gemma4:12b: ``size`` and ``size_vram`` both 1.4 GB while
+``nvidia-smi`` showed 11 GB in use and the file is 8 GB),
+so a figure below the size on disk is flagged. ``nvidia-smi`` (if installed) says
 how much the whole GPU uses, and the model is unloaded (``keep_alive: 0``) before the next one starts.
 """
 
@@ -35,6 +39,7 @@ from fehlerheft.models import (
     FasterWhisperTranscriber,
     ModelError,
     OllamaChatModel,
+    Think,
     Transcriber,
 )
 
@@ -57,6 +62,8 @@ _NVIDIA_SMI_TIMEOUT_S = 10.0
 _PS_TIMEOUT_S = 10.0
 """Seconds to wait for ``/api/ps``; the chat calls use the adapter's own, longer timeout."""
 _NOT_AVAILABLE = "not available"
+_FULL_GPU_SHARE = 0.99
+_LOW_SHARE_OF_DISK = 0.8
 
 
 @dataclass(frozen=True)
@@ -93,7 +100,12 @@ class ModelResult:
     model: str
     cold: Turn | None = None
     warm: list[Turn] = field(default_factory=list)
+    ollama_size_gb: float | None = None
+    """``size`` from ``/api/ps``: the memory Ollama says the loaded model takes in total (GPU and CPU)."""
     ollama_vram_gb: float | None = None
+    """``size_vram`` from ``/api/ps``: the part Ollama says is on the GPU."""
+    disk_gb: float | None = None
+    """The model's size on disk, from ``/api/tags``."""
     gpu: GpuMemory | None = None
     problems: list[str] = field(default_factory=list)
 
@@ -138,6 +150,7 @@ def evaluate(
     *,
     turns: int = DEFAULT_TURNS,
     ollama_url: str = DEFAULT_OLLAMA_URL,
+    think: Think = False,
     seams: Seams | None = None,
 ) -> Report:
     """Time the turns of each model and measure its memory.
@@ -147,6 +160,7 @@ def evaluate(
         models: Ollama model names to compare, in order.
         turns: Turns per model; the first is the cold one.
         ollama_url: Ollama base URL, used for ``/api/ps`` and by the default chat model.
+        think: Thinking mode for the model: off, on, or a level such as ``"low"``.
         seams: Replacements for the speech-to-text model, chat model, HTTP client, GPU probe and clock.
 
     Returns:
@@ -170,9 +184,9 @@ def evaluate(
             result = ModelResult(model)
             report.models.append(result)
             try:
-                _run_turns(result, audio, turns, transcriber, chat, seams.clock)
+                _run_turns(result, audio, turns, transcriber, chat, seams.clock, think)
                 result.gpu = probe()
-                result.ollama_vram_gb = _ollama_vram_gb(http, ollama_url, model, result.problems)
+                _read_ollama_memory(http, ollama_url, model, result)
             except ModelError as exc:
                 result.problems.append(str(exc))
             finally:
@@ -279,6 +293,7 @@ def _run_turns(
     transcriber: Transcriber,
     chat: ChatModel,
     clock: Callable[[], float],
+    think: Think,
 ) -> None:
     for i in range(turns):
         path = audio[i % len(audio)]
@@ -288,7 +303,7 @@ def _run_turns(
             {"role": "user", "content": transcription.text},
         ]
         start = clock()
-        reply = chat.chat(messages, model=result.model)
+        reply = chat.chat(messages, model=result.model, think=think)
         llm_ms = (clock() - start) * 1000
         turn = Turn(path.name, transcription.text, reply, transcription.elapsed_ms, llm_ms)
         if i == 0:
@@ -297,20 +312,44 @@ def _run_turns(
             result.warm.append(turn)
 
 
-def _ollama_vram_gb(client: httpx.Client, base_url: str, model: str, problems: list[str]) -> float | None:
+def _read_ollama_memory(client: httpx.Client, base_url: str, model: str, result: ModelResult) -> None:
+    root = base_url.rstrip("/")
+    loaded = _find_entry(_get_models(client, f"{root}/api/ps", result.problems), model)
+    if loaded is None:
+        result.problems.append(f"GET /api/ps does not list {model}")
+    else:
+        result.ollama_size_gb = _gb(loaded.get("size"))
+        result.ollama_vram_gb = _gb(loaded.get("size_vram"))
+    pulled = _find_entry(_get_models(client, f"{root}/api/tags", result.problems), model)
+    result.disk_gb = None if pulled is None else _gb(pulled.get("size"))
+
+
+def _get_models(client: httpx.Client, url: str, problems: list[str]) -> list[dict[str, Any]]:
     try:
-        response = client.get(f"{base_url.rstrip('/')}/api/ps")
+        response = client.get(url)
         response.raise_for_status()
         entries = response.json().get("models", [])
     except (httpx.HTTPError, ValueError, AttributeError) as exc:
-        problems.append(f"GET /api/ps failed: {exc}")
-        return None
+        problems.append(f"GET {httpx.URL(url).path} failed: {exc}")
+        return []
+    return [entry for entry in entries if isinstance(entry, dict)]
+
+
+def _find_entry(entries: list[dict[str, Any]], model: str) -> dict[str, Any] | None:
+    wanted = _with_tag(model)
     for entry in entries:
-        if isinstance(entry, dict) and {entry.get("name"), entry.get("model")} & {model, f"{model}:latest"}:
-            size = entry.get("size_vram")
-            return size / _BYTES_PER_GB if isinstance(size, int | float) else None
-    problems.append(f"GET /api/ps does not list {model}")
+        names = {entry.get("name"), entry.get("model")}
+        if wanted in {_with_tag(n) for n in names if isinstance(n, str)}:
+            return entry
     return None
+
+
+def _with_tag(name: str) -> str:
+    return name if ":" in name else f"{name}:latest"
+
+
+def _gb(size: object) -> float | None:
+    return size / _BYTES_PER_GB if isinstance(size, int | float) and not isinstance(size, bool) else None
 
 
 def _unload(chat: ChatModel, model: str, result: ModelResult) -> None:
@@ -322,6 +361,24 @@ def _unload(chat: ChatModel, model: str, result: ModelResult) -> None:
 
 def _stats(values: list[float]) -> dict[str, float] | None:
     return {"median": statistics.median(values), "max": max(values)} if values else None
+
+
+def _format_ollama_memory(r: ModelResult) -> list[str]:
+    def gb(value: float | None) -> str:
+        return f"{value:.1f} GB" if value is not None else _NOT_AVAILABLE
+
+    lines = [
+        f"  Ollama memory for the model: total {gb(r.ollama_size_gb)}, on GPU (size_vram) {gb(r.ollama_vram_gb)}; "
+        f"size on disk {gb(r.disk_gb)}"
+    ]
+    size, vram = r.ollama_size_gb, r.ollama_vram_gb
+    if size is not None and vram is not None and vram < size * _FULL_GPU_SHARE:
+        lines.append(f"  partly on the CPU: {vram / size * 100:.0f}% of the model is on the GPU")
+    if size is not None and r.disk_gb is not None and size < r.disk_gb * _LOW_SHARE_OF_DISK:
+        lines.append(
+            "  Ollama's figure is below the model's size on disk and probably too low: trust the nvidia-smi line"
+        )
+    return lines
 
 
 def _format_model(r: ModelResult) -> list[str]:
@@ -341,14 +398,14 @@ def _format_model(r: ModelResult) -> list[str]:
             lines.append(f"  {label:<8} {statistics.median(values):>10.0f} {max(values):>10.0f}")
     else:
         lines.append("  no warm turns: use --turns 2 or more for median and max")
-    vram = f"{r.ollama_vram_gb:.1f} GB" if r.ollama_vram_gb is not None else _NOT_AVAILABLE
-    lines.append(f"  VRAM Ollama reports for the model: {vram}")
+    lines.extend(_format_ollama_memory(r))
     if r.gpu is None:
         lines.append(f"  GPU memory in use (nvidia-smi): {_NOT_AVAILABLE}")
         lines.append("  Whisper + model fit in 16 GB (NFR4): cannot tell without nvidia-smi")
     else:
         lines.append(
-            f"  GPU memory in use (nvidia-smi): {r.gpu.used_mb / _MB_PER_GB:.1f} GB of {r.gpu.total_mb / _MB_PER_GB:.1f} GB"
+            f"  GPU memory in use (nvidia-smi): {r.gpu.used_mb / _MB_PER_GB:.1f} GB "
+            f"of {r.gpu.total_mb / _MB_PER_GB:.1f} GB"
         )
         verdict = "yes" if r.fits_budget else "NO"
         lines.append(f"  Whisper + model fit in 16 GB (NFR4): {verdict}")

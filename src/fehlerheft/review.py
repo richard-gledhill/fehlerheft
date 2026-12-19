@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pydantic.json_schema import SkipJsonSchema
 
 from fehlerheft.languages import Category
-from fehlerheft.models import ChatMessage, ChatModel, ModelError
+from fehlerheft.models import ChatMessage, ChatModel, ModelError, Think
 
 __all__ = [
     "DEFAULT_CONFIDENCE_THRESHOLD",
@@ -106,6 +106,7 @@ def review_sentence(
     *,
     model: str,
     keep_alive: str | int | None = None,
+    think: Think = False,
 ) -> list[Mistake]:
     """Ask the review model for the mistakes in one sentence.
 
@@ -117,6 +118,7 @@ def review_sentence(
         threshold: Minimum confidence to keep a suggestion, from 0 to 1.
         model: Model name passed to ``chat_model``.
         keep_alive: Passed through to ``chat_model``.
+        think: Thinking mode passed through to ``chat_model``; off by default.
 
     Returns:
         The usable mistakes in the order the model gave them; empty when the sentence is correct.
@@ -132,7 +134,7 @@ def review_sentence(
     if not sentence.strip():
         return []
     messages = build_review_messages(sentence, level, categories)
-    text = chat_model.chat(messages, model=model, schema=REVIEW_SCHEMA, keep_alive=keep_alive)
+    text = chat_model.chat(messages, model=model, schema=REVIEW_SCHEMA, keep_alive=keep_alive, think=think)
     reply = _parse_reply(text)
     known = {category.key for category in categories}
     return [mistake for mistake in reply.mistakes if _keep(mistake, sentence, known, threshold)]
