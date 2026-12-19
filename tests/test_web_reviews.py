@@ -203,7 +203,9 @@ def test_review_full_session_accept_counts_and_next_prompt_has_focus(rig: Rig) -
     rig.model.queue(OPENING)
     rig.client.post("/sessions", data={"level": "A2", "scenario": "cafe"}, headers=ORIGIN)
 
-    new_id = rig.store.active_session().id  # type: ignore[union-attr]
+    active = rig.store.active_session()
+    assert active is not None
+    new_id = active.id
     assert rig.store.session_focus(new_id) == [PATTERN_KEY]
     assert DESCRIPTION in rig.model.calls[-1].messages[0]["content"]
     rig.model.queue(ANSWER)

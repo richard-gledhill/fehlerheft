@@ -181,7 +181,7 @@ Exist now (Phase 0, Phase 1 Checkpoints 1 to 3):
 - **`memory`**: `top_focus_patterns`, the focus selection by count and recency; read-only logic over `store` (which
   keeps counts and mastery).
 - **`prompts/`**: versioned prompt text files, not inline strings.
-- **`tutor`**: builds the live prompt from level, scenario and recast setting (focus patterns arrive with `memory`),
+- **`tutor`**: builds the live prompt from level, scenario and recast setting and the focus patterns `memory` picks,
   runs the partner's opening line and replies, and answers the help commands.
 - **`web`**: the FastAPI app (`127.0.0.1` only, Host and Origin checks), Jinja2 templates and vendored HTMX behind
   `fehlerheft serve`; sessions, typed turns, turn edits, help and the transcript page, plus the review routes
