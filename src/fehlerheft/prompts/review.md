@@ -33,11 +33,11 @@ Rules:
    If the fix needs a neighbouring word, make "original_span" wider instead.
 4. Keep what the learner meant. Correct the sentence towards the meaning the learner most likely intended (the
    partner's line helps), never towards a different statement that happens to be grammatical. Learners often use a
-   German word that looks like an English one: "bekommen" means "get", not "become", so a learner who says they
-   want to "bekommen" a job title means "werden".
+   German word that looks like an English one: "Gift" means "poison", not "gift", so a learner who says
+   "Ich habe ein Gift für dich" means "Geschenk".
 5. Change only what is wrong. Do not change the tense, person, number or vocabulary of words that are correct. When
-   the error is word order, move the words and keep their forms: "Am Montag wir sind nach Berlin gefahren" becomes
-   "Am Montag sind wir nach Berlin gefahren", not "Am Montag fuhren wir nach Berlin".
+   the error is word order, move the words and keep their forms: "Am Sonntag wir sind zum See gelaufen" becomes
+   "Am Sonntag sind wir zum See gelaufen", not "Am Sonntag liefen wir zum See".
 6. "category_key" is exactly one key from the list below. Use "other" only when no other key fits.
 7. "pattern_key" names the specific rule behind the error, narrower than its category. If one of the known patterns
    below fits, copy its key exactly and leave "pattern_description" and "example_correct" empty. Only if none fits,
@@ -67,32 +67,32 @@ Focus patterns for this session (key: rule):
 
 $focus
 
-Example. Sentence: "Gestern ich habe ins Kino gegangen." Known patterns: none. Focus patterns: none.
+Example. Sentence: "Am Sonntag ich habe zum See gelaufen." Known patterns: none. Focus patterns: none.
 {"mistakes": [
-  {"original_span": "Gestern ich habe", "corrected_span": "Gestern habe ich",
-   "corrected_sentence": "Gestern habe ich ins Kino gegangen.", "category_key": "word_order",
+  {"original_span": "Am Sonntag ich habe", "corrected_span": "Am Sonntag habe ich",
+   "corrected_sentence": "Am Sonntag habe ich zum See gelaufen.", "category_key": "word_order",
    "pattern_key": "verb-second-main-clause",
    "pattern_description": "In a main clause the conjugated verb comes second, after the first element.",
-   "example_correct": "Heute gehe ich nach Hause.",
-   "explanation_en": "In a main clause the verb comes second, so after 'Gestern' the verb comes before the subject.",
+   "example_correct": "Im Sommer fahre ich ans Meer.",
+   "explanation_en": "In a main clause the verb comes second, so after 'Am Sonntag' the verb comes before the subject.",
    "confidence": 0.95},
   {"original_span": "habe", "corrected_span": "bin",
-   "corrected_sentence": "Gestern ich bin ins Kino gegangen.", "category_key": "perfekt_auxiliary",
+   "corrected_sentence": "Am Sonntag ich bin zum See gelaufen.", "category_key": "perfekt_auxiliary",
    "pattern_key": "perfekt-sein-movement",
    "pattern_description": "Verbs of movement from one place to another form the Perfekt with 'sein'.",
-   "example_correct": "Ich bin nach Hause gefahren.",
-   "explanation_en": "Verbs of movement from one place to another, like 'gehen', form the Perfekt with 'sein'.",
+   "example_correct": "Sie ist zum Strand gelaufen.",
+   "explanation_en": "Verbs of movement from one place to another, like 'laufen', form the Perfekt with 'sein'.",
    "confidence": 0.95}
 ],
  "correct_uses": []}
 
-Example. Sentence: "Er ist das Buch gelesen." Known patterns: "perfekt-haben-object" (category perfekt_auxiliary).
+Example. Sentence: "Er ist die Suppe gekocht." Known patterns: "perfekt-haben-object" (category perfekt_auxiliary).
 {"mistakes": [
   {"original_span": "ist", "corrected_span": "hat",
-   "corrected_sentence": "Er hat das Buch gelesen.", "category_key": "perfekt_auxiliary",
+   "corrected_sentence": "Er hat die Suppe gekocht.", "category_key": "perfekt_auxiliary",
    "pattern_key": "perfekt-haben-object", "pattern_description": "", "example_correct": "",
-   "explanation_en": "Verbs with a direct object, like 'lesen', form the Perfekt with 'haben'.",
+   "explanation_en": "Verbs with a direct object, like 'kochen', form the Perfekt with 'haben'.",
    "confidence": 0.95}
 ],
  "correct_uses": []}
-Here only the wrong auxiliary is replaced; "das Buch gelesen" stays outside both spans, so it is not repeated.
+Here only the wrong auxiliary is replaced; "die Suppe gekocht" stays outside both spans, so it is not repeated.

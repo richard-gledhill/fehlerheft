@@ -24,7 +24,6 @@ from fehlerheft.review import (
     ReviewError,
     TurnReview,
     build_review_messages,
-    review_sentence,
     review_session,
     review_turn,
 )
@@ -65,7 +64,7 @@ def _reply(*items: dict[str, Any]) -> str:
 
 
 def _review(fake: FakeChatModel, sentence: str = _SENTENCE, threshold: float = 0.7) -> list[Mistake]:
-    return review_sentence(fake, sentence, "A2", _CATEGORIES, threshold, model="review-model")
+    return review_turn(fake, sentence, None, "A2", _CATEGORIES, {}, [], threshold, model="review-model").mistakes
 
 
 def _review_turn(
@@ -249,6 +248,28 @@ def test_review_session_uses_stored_focus_for_correct_uses(tmp_path: Path) -> No
     focus_section = prompt.split("Focus patterns for this session")[1].split("Example.")[0]
     assert "- perfekt-sein-movement: Movement verbs take sein." in focus_section
     assert "dative-after-mit" not in focus_section
+    assert result.correct_uses == ["perfekt-sein-movement"]
+
+
+def test_review_session_counts_focus_pattern_once_per_session(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _seed_pattern(store, "perfekt-sein-movement", "Movement verbs take sein.")
+    session_id = _session(
+        store,
+        "Hallo!",
+        "Ich bin gefahren.",
+        "Und?",
+        "Ich bin gegangen.",
+        "Und dann?",
+        "Ich bin gelaufen.",
+        focus=("perfekt-sein-movement",),
+    )
+    fake = FakeChatModel()
+    reply = json.dumps({"mistakes": [], "correct_uses": ["perfekt-sein-movement"]})
+    fake.queue(reply, reply, reply)
+
+    result = review_session(fake, store, _settings(tmp_path), session_id)
+
     assert result.correct_uses == ["perfekt-sein-movement"]
 
 
@@ -559,40 +580,51 @@ def test_review_turn_malformed_reply_raises() -> None:
 
 # endregion
 
-# region review_sentence
+# region review_turn without context
 
 
-def test_review_sentence_valid_reply_returns_mistakes() -> None:
+def test_review_turn_bare_valid_reply_returns_mistakes() -> None:
     word_order = _item(
         original_span="Gestern ich habe",
         corrected_span="Gestern habe ich",
         corrected_sentence="Gestern habe ich ins Kino gegangen.",
         category_key="word_order",
+        pattern_key="verb-second-main-clause",
         explanation_en="In a main clause the verb comes second.",
         confidence=0.95,
     )
     fake = FakeChatModel()
-    fake.queue(_reply(word_order, _phase0_item()))
+    fake.queue(_reply(word_order, _item()))
 
     mistakes = _review(fake)
 
-    assert mistakes == [Mistake(**word_order), Mistake(**_phase0_item())]
-    # A Phase 0 style reply without the pattern fields still parses; review_sentence resolves no pattern.
-    assert mistakes[1].pattern_key == ""
+    assert mistakes == [Mistake(**word_order), Mistake(**_item())]
 
 
-def test_review_sentence_no_mistakes_returns_empty_list() -> None:
+def test_review_turn_bare_phase0_reply_without_pattern_fields_parses_but_is_dropped(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    fake = FakeChatModel()
+    fake.queue(_reply(_phase0_item()))
+
+    with caplog.at_level(logging.WARNING, logger="fehlerheft.review"):
+        assert _review(fake) == []
+
+    assert "without a usable pattern key" in caplog.text
+
+
+def test_review_turn_bare_no_mistakes_returns_empty_list() -> None:
     fake = FakeChatModel()
     fake.queue(_reply())
 
     assert _review(fake, "Gestern bin ich ins Kino gegangen.") == []
 
 
-def test_review_sentence_sends_schema_model_and_sentence() -> None:
+def test_review_turn_bare_sends_schema_model_and_sentence() -> None:
     fake = FakeChatModel()
     fake.queue(_reply())
 
-    review_sentence(fake, _SENTENCE, "A2", _CATEGORIES, model="review-model", keep_alive="5m")
+    review_turn(fake, _SENTENCE, None, "A2", _CATEGORIES, {}, [], model="review-model", keep_alive="5m")
 
     call = fake.calls[0]
     assert call.schema == REVIEW_SCHEMA
@@ -601,17 +633,17 @@ def test_review_sentence_sends_schema_model_and_sentence() -> None:
     assert call.messages[-1] == {"role": "user", "content": _SENTENCE}
 
 
-def test_review_sentence_think_off_by_default_and_passed_through() -> None:
+def test_review_turn_bare_think_off_by_default_and_passed_through() -> None:
     fake = FakeChatModel()
     fake.queue(_reply(), _reply())
 
-    review_sentence(fake, _SENTENCE, "A2", _CATEGORIES, model="m")
-    review_sentence(fake, _SENTENCE, "A2", _CATEGORIES, model="m", think="low")
+    review_turn(fake, _SENTENCE, None, "A2", _CATEGORIES, {}, [], model="m")
+    review_turn(fake, _SENTENCE, None, "A2", _CATEGORIES, {}, [], model="m", think="low")
 
     assert [call.think for call in fake.calls] == [False, "low"]
 
 
-def test_review_sentence_filters_below_threshold() -> None:
+def test_review_turn_bare_filters_below_threshold() -> None:
     fake = FakeChatModel()
     fake.queue(_reply(_item(confidence=0.69), _item(confidence=0.7)))
 
@@ -620,7 +652,7 @@ def test_review_sentence_filters_below_threshold() -> None:
     assert [m.confidence for m in mistakes] == [0.7]
 
 
-def test_review_sentence_unknown_category_dropped_and_logged(caplog: pytest.LogCaptureFixture) -> None:
+def test_review_turn_bare_unknown_category_dropped_and_logged(caplog: pytest.LogCaptureFixture) -> None:
     fake = FakeChatModel()
     fake.queue(_reply(_item(category_key="tense"), _item()))
 
@@ -631,7 +663,7 @@ def test_review_sentence_unknown_category_dropped_and_logged(caplog: pytest.LogC
     assert "unknown category 'tense'" in caplog.text
 
 
-def test_review_sentence_span_not_in_sentence_dropped(caplog: pytest.LogCaptureFixture) -> None:
+def test_review_turn_bare_span_not_in_sentence_dropped(caplog: pytest.LogCaptureFixture) -> None:
     fake = FakeChatModel()
     fake.queue(_reply(_item(original_span="hab"), _item(original_span="Kinos"), _item()))
 
@@ -643,7 +675,7 @@ def test_review_sentence_span_not_in_sentence_dropped(caplog: pytest.LogCaptureF
     assert "span 'Kinos' is not in the sentence" in caplog.text
 
 
-def test_review_sentence_unchanged_correction_dropped(caplog: pytest.LogCaptureFixture) -> None:
+def test_review_turn_bare_unchanged_correction_dropped(caplog: pytest.LogCaptureFixture) -> None:
     fake = FakeChatModel()
     fake.queue(_reply(_item(corrected_span="habe")))
 
@@ -653,7 +685,7 @@ def test_review_sentence_unchanged_correction_dropped(caplog: pytest.LogCaptureF
     assert "changes nothing" in caplog.text
 
 
-def test_review_sentence_malformed_json_raises() -> None:
+def test_review_turn_bare_malformed_json_raises() -> None:
     fake = FakeChatModel()
     fake.queue('{"mistakes": [')
 
@@ -671,7 +703,7 @@ def test_review_sentence_malformed_json_raises() -> None:
         (_reply(_item(note="x")), r"mistakes\.0\.note: Extra inputs are not permitted"),
     ],
 )
-def test_review_sentence_schema_violation_raises(reply: str, message: str) -> None:
+def test_review_turn_bare_schema_violation_raises(reply: str, message: str) -> None:
     fake = FakeChatModel()
     fake.queue(reply)
 
@@ -679,7 +711,7 @@ def test_review_sentence_schema_violation_raises(reply: str, message: str) -> No
         _review(fake)
 
 
-def test_review_sentence_many_violations_summarised() -> None:
+def test_review_turn_bare_many_violations_summarised() -> None:
     fake = FakeChatModel()
     fake.queue(json.dumps({"mistakes": [{}]}))
 
@@ -687,7 +719,7 @@ def test_review_sentence_many_violations_summarised() -> None:
         _review(fake)
 
 
-def test_review_sentence_backend_error_propagates() -> None:
+def test_review_turn_bare_backend_error_propagates() -> None:
     fake = FakeChatModel()
     fake.queue(ModelError("Cannot reach Ollama"))
 
@@ -695,7 +727,7 @@ def test_review_sentence_backend_error_propagates() -> None:
         _review(fake)
 
 
-def test_review_sentence_blank_sentence_skips_model() -> None:
+def test_review_turn_bare_blank_sentence_skips_model() -> None:
     fake = FakeChatModel()
 
     assert _review(fake, "   ") == []
@@ -703,7 +735,7 @@ def test_review_sentence_blank_sentence_skips_model() -> None:
 
 
 @pytest.mark.parametrize("threshold", [-0.1, 1.1])
-def test_review_sentence_bad_threshold_raises(threshold: float) -> None:
+def test_review_turn_bare_bad_threshold_raises(threshold: float) -> None:
     with pytest.raises(ValueError, match="between 0 and 1"):
         _review(FakeChatModel(), threshold=threshold)
 

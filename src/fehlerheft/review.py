@@ -2,8 +2,7 @@
 
 :func:`review_session` reviews every learner turn of a session, each turn's final text with the partner turn before
 it as context, and returns a :class:`~fehlerheft.store.ReviewResult` for :meth:`~fehlerheft.store.Store.record_review`.
-:func:`review_turn` reviews one turn; :func:`review_sentence` is the Phase 0 single-sentence review the correction
-evaluation still calls.
+:func:`review_turn` reviews one turn; the correction evaluation calls it with no context, patterns or focus.
 
 The model is asked for structured output (:data:`REVIEW_SCHEMA`) and its reply is then checked here, because a local
 model can still return something unusable. A reply that is not JSON or breaks the schema raises
@@ -50,7 +49,6 @@ __all__ = [
     "ReviewReply",
     "TurnReview",
     "build_review_messages",
-    "review_sentence",
     "review_session",
     "review_turn",
 ]
@@ -176,7 +174,8 @@ def review_session(
         keep_alive: Passed through to ``chat_model``.
 
     Returns:
-        The proposed mistakes, new patterns and correct uses, with ``review_model`` set.
+        The proposed mistakes, new patterns and correct uses (each focus pattern at most once, however many turns
+        used it), with ``review_model`` set.
 
     Raises:
         NotFoundError: The session does not exist.
@@ -209,7 +208,9 @@ def review_session(
         for proposed in found.new_patterns:
             known.setdefault(proposed.category_key, []).append(proposed)
         new_patterns.extend(found.new_patterns)
-        correct_uses.extend(found.correct_uses)
+        for key in found.correct_uses:
+            if key not in correct_uses:  # a focus pattern counts once per session (FR4.2)
+                correct_uses.append(key)
     return ReviewResult(mistakes, new_patterns, correct_uses, settings.review_model)
 
 
@@ -280,49 +281,6 @@ def review_turn(
             result.new_patterns.append(new_pattern)
     result.correct_uses.extend(_correct_uses(reply.correct_uses, focus_patterns, result.mistakes))
     return result
-
-
-def review_sentence(
-    chat_model: ChatModel,
-    sentence: str,
-    level: str,
-    categories: Sequence[Category],
-    threshold: float = DEFAULT_CONFIDENCE_THRESHOLD,
-    *,
-    model: str,
-    keep_alive: str | int | None = None,
-    think: Think = False,
-) -> list[Mistake]:
-    """Ask the review model for the mistakes in one sentence, without context or patterns.
-
-    The Phase 0 review the correction evaluation calls: patterns are not resolved, so each mistake keeps the
-    ``pattern_key`` the model gave.
-
-    Args:
-        chat_model: The review model's backend.
-        sentence: The learner's sentence (a turn's final text).
-        level: The learner's level, one of :data:`LEVELS`.
-        categories: The categories the model may use; suggestions with any other key are dropped.
-        threshold: Minimum confidence to keep a suggestion, from 0 to 1.
-        model: Model name passed to ``chat_model``.
-        keep_alive: Passed through to ``chat_model``.
-        think: Thinking mode passed through to ``chat_model``; off by default.
-
-    Returns:
-        The usable mistakes in the order the model gave them; empty when the sentence is correct.
-
-    Raises:
-        ValueError: ``level``, ``categories`` or ``threshold`` is invalid.
-        ReviewError: The reply is not JSON or does not match :data:`REVIEW_SCHEMA`.
-        ModelError: The backend failed.
-    """
-    _check_threshold(threshold)
-    if not sentence.strip():
-        return []
-    messages = build_review_messages(sentence, level, categories)
-    reply = _ask(chat_model, messages, model, keep_alive, think)
-    known = {category.key for category in categories}
-    return [mistake for mistake in reply.mistakes if _keep(mistake, sentence, known, threshold)]
 
 
 def build_review_messages(

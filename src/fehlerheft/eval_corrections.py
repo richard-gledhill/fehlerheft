@@ -4,7 +4,7 @@ Serves NFR6 (corrections are right or omitted: precision, recall and false posit
 NFR5 (review time, a proxy: one sentence at a time here) and FR7.1 (the model is swappable, so several candidates are
 compared).
 
-The command runs :func:`~fehlerheft.review.review_sentence` over the German evaluation set
+The command runs :func:`~fehlerheft.review.review_turn` (no context, patterns or focus) over the German evaluation set
 (``tests/data/corrections_de.toml``) once per candidate model and compares each suggestion with the known mistakes.
 A suggestion is *matched* when its ``corrected_span`` equals an accepted corrected span of an expected mistake in
 that sentence, or when its ``corrected_sentence`` equals an accepted corrected sentence and its ``original_span``
@@ -39,7 +39,7 @@ from typing import Any
 
 from fehlerheft.languages import LEVELS, Category, load_categories
 from fehlerheft.models import DEFAULT_OLLAMA_URL, ChatModel, ModelError, OllamaChatModel, Think
-from fehlerheft.review import DEFAULT_CONFIDENCE_THRESHOLD, Mistake, review_sentence
+from fehlerheft.review import DEFAULT_CONFIDENCE_THRESHOLD, Mistake, review_turn
 
 _logger = logging.getLogger(__name__)
 
@@ -529,11 +529,18 @@ def _exact_span_match(sentence: str, expected: ExpectedMistake, suggestion: Mist
 
 
 def _occurrences(sentence: str, span: str) -> list[tuple[int, int]]:
-    """Character ranges ``(start, end)`` where ``span`` occurs in ``sentence``, case-sensitively."""
+    """Character ranges ``(start, end)`` where ``span`` occurs in ``sentence``.
+
+    Case-sensitive; only when the span does not occur that way does it fall back to a case-insensitive search, so a
+    model that changed the case of a span still gets located. Comparisons of the spans' text stay case-sensitive.
+    """
     if not span:
         return []
-    starts = (i for i in range(len(sentence) - len(span) + 1) if sentence.startswith(span, i))
-    return [(i, i + len(span)) for i in starts]
+    for text, wanted in ((sentence, span), (sentence.lower(), span.lower())):
+        starts = [i for i in range(len(text) - len(wanted) + 1) if text.startswith(wanted, i)]
+        if starts:
+            return [(i, i + len(span)) for i in starts]
+    return []
 
 
 def _overlaps(sentence: str, expected: str, suggested: str) -> bool:
@@ -576,7 +583,9 @@ def _review_one(
 ) -> SentenceResult:
     start = clock()
     try:
-        suggestions = review_sentence(chat, item.sentence, item.level, categories, threshold, model=model, think=think)
+        suggestions = review_turn(
+            chat, item.sentence, None, item.level, categories, {}, [], threshold, model=model, think=think
+        ).mistakes
     except ModelError as exc:
         elapsed = (clock() - start) * _MS_PER_S
         _logger.warning("Review of %s failed: %s", item.id, exc)
