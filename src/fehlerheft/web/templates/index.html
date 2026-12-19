@@ -40,9 +40,18 @@
 <h2>Sessions to finish</h2>
 <ul>
   {% for s in waiting %}
-  <li><a href="{{ url_for('show_session', session_id=s.id) }}">Session {{ s.id }}</a>, {{ s.started_at[:10] }},
-    level {{ s.level }}:
-    {% if s.status == 'review_failed' %}the review failed ({{ s.review_error }}){% else %}ended, not yet reviewed{% endif %}</li>
+  <li>Session {{ s.id }}, {{ s.started_at[:10] }}, level {{ s.level }}:
+    {% if s.status == 'review_failed' %}<a href="{{ url_for('show_review', session_id=s.id) }}">the review failed ({{ s.review_error }})</a>
+    {% elif s.status == 'reviewing' %}<a href="{{ url_for('show_review', session_id=s.id) }}">the review is running</a>
+    {% else %}<a href="{{ url_for('show_session', session_id=s.id) }}">ended, not yet reviewed</a>{% endif %}</li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% if reviewed %}
+<h2>Reviewed sessions</h2>
+<ul>
+  {% for s in reviewed %}
+  <li><a href="{{ url_for('show_review', session_id=s.id) }}">Session {{ s.id }}</a>, {{ s.started_at[:10] }}, level {{ s.level }}</li>
   {% endfor %}
 </ul>
 {% endif %}
