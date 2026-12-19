@@ -11,6 +11,7 @@ import threading
 from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -43,16 +44,34 @@ class Rig:
     model: FakeChatModel
     held: list[Callable[[], None]] = field(default_factory=list)
     hold: bool = False
+    runner_error: Exception | None = None
 
     def run_held(self) -> None:
         while self.held:
             self.held.pop(0)()
 
 
+@dataclass
 class _UnloadFails(FakeChatModel):
+    error: Exception = field(default_factory=lambda: ModelError("cannot unload"))
+
     def unload(self, model: str) -> None:
-        msg = "cannot unload"
-        raise ModelError(msg)
+        raise self.error
+
+
+@dataclass
+class _Ordered(FakeChatModel):
+    """Records every chat and unload call, in order, as ``chat:<model>`` and ``unload:<model>``."""
+
+    events: list[str] = field(default_factory=list)
+
+    def chat(self, messages: Any, **kwargs: Any) -> str:
+        self.events.append(f"chat:{kwargs['model']}")
+        return super().chat(messages, **kwargs)
+
+    def unload(self, model: str) -> None:
+        self.events.append(f"unload:{model}")
+        super().unload(model)
 
 
 def _rig(tmp_path: Path, model: FakeChatModel | None = None, **overrides: Any) -> Rig:
@@ -62,6 +81,8 @@ def _rig(tmp_path: Path, model: FakeChatModel | None = None, **overrides: Any) -
     rig: Rig | None = None
 
     def runner(job: Callable[[], None]) -> None:
+        if rig is not None and rig.runner_error is not None:
+            raise rig.runner_error
         if rig is not None and rig.hold:
             held.append(job)
         else:
@@ -166,6 +187,10 @@ def test_review_full_session_accept_counts_and_next_prompt_has_focus(rig: Rig) -
     assert "Perfekt auxiliary" in page
     assert "Movement verbs take sein." in page
     assert "The review took" in page
+    session = rig.store.get_session(session_id)
+    assert session.review_started_at is not None
+    assert session.review_ended_at is not None
+    assert datetime.fromisoformat(session.review_ended_at) >= datetime.fromisoformat(session.review_started_at)
     (mistake,) = rig.store.list_mistakes(session_id)
 
     decided = rig.client.patch(f"/mistakes/{mistake.id}", data={"status": "accepted"}, headers=HTMX)
@@ -174,10 +199,6 @@ def test_review_full_session_accept_counts_and_next_prompt_has_focus(rig: Rig) -
     assert "Accepted" in decided.text
     assert _pattern(rig.store, PATTERN_KEY).times_wrong == 1
     assert rig.store.category_counts() == {"perfekt_auxiliary": 1}
-    # Changing the decision moves the counts back.
-    rig.client.patch(f"/mistakes/{mistake.id}", data={"status": "rejected"}, headers=HTMX)
-    assert rig.store.category_counts() == {}
-    rig.client.patch(f"/mistakes/{mistake.id}", data={"status": "accepted"}, headers=HTMX)
 
     rig.model.queue(OPENING)
     rig.client.post("/sessions", data={"level": "A2", "scenario": "cafe"}, headers=ORIGIN)
@@ -188,6 +209,23 @@ def test_review_full_session_accept_counts_and_next_prompt_has_focus(rig: Rig) -
     rig.model.queue(ANSWER)
     rig.client.post(f"/sessions/{new_id}/turns", data={"text": "Hallo"}, headers=ORIGIN)
     assert DESCRIPTION in rig.model.calls[-1].messages[0]["content"]  # each turn's prompt uses the stored focus
+
+
+def test_review_decision_toggle_moves_pattern_and_category_counts(rig: Rig) -> None:
+    session_id = _ended(rig)
+    _review(rig, session_id, _reply(_item()))
+    (mistake,) = rig.store.list_mistakes(session_id)
+
+    rig.client.patch(f"/mistakes/{mistake.id}", data={"status": "accepted"}, headers=HTMX)
+    accepted = (_pattern(rig.store, PATTERN_KEY).times_wrong, rig.store.category_counts())
+    rig.client.patch(f"/mistakes/{mistake.id}", data={"status": "rejected"}, headers=HTMX)
+    rejected = (_pattern(rig.store, PATTERN_KEY).times_wrong, rig.store.category_counts())
+    rig.client.patch(f"/mistakes/{mistake.id}", data={"status": "accepted"}, headers=HTMX)
+    accepted_again = (_pattern(rig.store, PATTERN_KEY).times_wrong, rig.store.category_counts())
+
+    assert accepted == (1, {"perfekt_auxiliary": 1})
+    assert rejected == (0, {})
+    assert accepted_again == accepted
 
 
 def test_review_htmx_start_redirects_with_header(rig: Rig) -> None:
@@ -335,13 +373,38 @@ def test_review_unloads_models_only_when_they_differ(tmp_path: Path, review_mode
     assert rig.model.calls[-1].model == review_model
 
 
-def test_review_unload_failure_does_not_stop_review(tmp_path: Path) -> None:
-    rig = _rig(tmp_path, _UnloadFails(), live_model="a", review_model="b")
+def test_review_live_model_unloaded_before_first_review_call(tmp_path: Path) -> None:
+    model = _Ordered()
+    rig = _rig(tmp_path, model, live_model="live-m", review_model="review-m")
+    session_id = _ended(rig)
+    model.events.clear()  # the session's own chat calls came before the review
+
+    _review(rig, session_id, _reply())
+
+    assert model.events == ["unload:live-m", "chat:review-m", "unload:review-m"]
+
+
+@pytest.mark.parametrize("error", [ModelError("cannot unload"), RuntimeError("socket closed")])
+def test_review_unload_failure_does_not_stop_review(tmp_path: Path, error: Exception) -> None:
+    rig = _rig(tmp_path, _UnloadFails(error=error), live_model="a", review_model="b")
     session_id = _ended(rig)
 
     _review(rig, session_id, _reply())
 
     assert rig.store.get_session(session_id).status == "reviewed"
+
+
+def test_review_runner_failure_marks_review_failed(rig: Rig) -> None:
+    session_id = _ended(rig)
+    rig.runner_error = RuntimeError("can't start new thread")
+
+    response = _review(rig, session_id)
+
+    session = rig.store.get_session(session_id)
+    assert response.status_code == 303
+    assert session.status == "review_failed"
+    assert "could not be started" in (session.review_error or "")
+    assert "can't start new thread" not in (session.review_error or "")
 
 
 # endregion

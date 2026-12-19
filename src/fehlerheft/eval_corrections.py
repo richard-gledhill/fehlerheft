@@ -107,6 +107,8 @@ class SentenceResult:
     suggestions: list[Suggestion] = field(default_factory=list)
     elapsed_ms: float = 0.0
     error: str | None = None
+    dropped_pattern: int = 0
+    """Suggestions dropped for an empty pattern key; they count neither as suggestions nor as recall."""
 
 
 @dataclass
@@ -133,6 +135,11 @@ class ModelResult:
     def suggestions(self) -> list[Suggestion]:
         """All suggestions, in sentence order."""
         return [x for s in self.sentences for x in s.suggestions]
+
+    @property
+    def dropped_pattern(self) -> int:
+        """Suggestions dropped for an empty pattern key, which lowers recall without being a wrong answer."""
+        return sum(s.dropped_pattern for s in self.sentences)
 
     @property
     def matched(self) -> int:
@@ -217,6 +224,11 @@ class Report:
     def has_results(self) -> bool:
         """Whether any model reviewed at least one sentence without error."""
         return any(m.reviewed for m in self.models)
+
+    @property
+    def dropped_pattern(self) -> int:
+        """Suggestions dropped for an empty pattern key, over all models."""
+        return sum(m.dropped_pattern for m in self.models)
 
 
 # endregion
@@ -374,6 +386,7 @@ def format_report(report: Report) -> str:
     for r in report.models:
         lines += ["", f"Model {r.model}"]
         lines.extend(f"  {text}" for text in _summary_lines(r))
+    lines += ["", f"Suggestions dropped for an empty pattern key, all models: {report.dropped_pattern}"]
     if report.problems:
         lines += ["", "Problems:", *(f"  {p}" for p in report.problems)]
     return "\n".join(lines)
@@ -398,6 +411,7 @@ def format_markdown(report: Report, data: Sequence[EvalSentence]) -> str:
     ]
     for r in report.models:
         lines += ["", f"## {_cell(r.model)}", "", *(f"- {text}" for text in _summary_lines(r))]
+    lines += ["", f"Suggestions dropped for an empty pattern key, all models: {report.dropped_pattern}"]
     if report.problems:
         lines += ["", "## Problems", "", *(f"- {_cell(p)}" for p in report.problems)]
     lines += [
@@ -435,6 +449,7 @@ def to_json(report: Report) -> str:
             "expected": r.expected,
             "expected_found": r.expected_found,
             "recall": r.recall,
+            "dropped_pattern": r.dropped_pattern,
             "false_positives": r.false_positives,
             "correct_sentences": r.correct_reviewed,
             "false_positive_rate": r.false_positive_rate,
@@ -583,16 +598,17 @@ def _review_one(
 ) -> SentenceResult:
     start = clock()
     try:
-        suggestions = review_turn(
+        reviewed = review_turn(
             chat, item.sentence, None, item.level, categories, {}, [], threshold, model=model, think=think
-        ).mistakes
+        )
     except ModelError as exc:
         elapsed = (clock() - start) * _MS_PER_S
         _logger.warning("Review of %s failed: %s", item.id, exc)
         return SentenceResult(item.id, len(item.mistakes), elapsed_ms=elapsed, error=str(exc))
     elapsed = (clock() - start) * _MS_PER_S
-    result = match_suggestions(item, suggestions)
+    result = match_suggestions(item, reviewed.mistakes)
     result.elapsed_ms = elapsed
+    result.dropped_pattern = reviewed.dropped_pattern
     return result
 
 
@@ -613,6 +629,7 @@ def _summary_lines(r: ModelResult) -> list[str]:
         f"suggestions: {len(r.suggestions)}, matched: {r.matched}, matched precision (lower bound): "
         f"{_percent(r.precision)}",
         f"recall: {r.expected_found}/{r.expected} expected mistakes found ({_percent(r.recall)})",
+        f"suggestions dropped for an empty pattern key (lower recall): {r.dropped_pattern}",
         f"false positives on correct sentences: {r.false_positives}/{r.correct_reviewed} "
         f"({_percent(r.false_positive_rate)})",
     ]

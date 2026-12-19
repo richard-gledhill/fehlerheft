@@ -444,16 +444,110 @@ def test_review_turn_unusable_key_dropped(key: str, caplog: pytest.LogCaptureFix
     assert "without a usable pattern key" in caplog.text
 
 
-def test_review_turn_key_of_other_category_dropped(caplog: pytest.LogCaptureFixture) -> None:
+def test_review_turn_key_of_other_category_uses_stored_category(caplog: pytest.LogCaptureFixture) -> None:
     known = {"word_order": [_stored("perfekt-sein-movement", "Something else.", category="word_order")]}
     fake = FakeChatModel()
-    fake.queue(_reply(_item()))
+    fake.queue(_reply(_item(pattern_description="")))
 
     with caplog.at_level(logging.WARNING, logger="fehlerheft.review"):
         result = _review_turn(fake, known)
 
-    assert result == TurnReview()
+    assert [(m.pattern_key, m.category_key) for m in result.mistakes] == [("perfekt-sein-movement", "word_order")]
+    assert result.new_patterns == []
     assert "belongs to category 'word_order', not 'perfekt_auxiliary'" in caplog.text
+
+
+def test_review_turn_unusable_key_counted_as_dropped() -> None:
+    fake = FakeChatModel()
+    fake.queue(_reply(_item(pattern_key=""), _item(pattern_key="!!!"), _item(pattern_key="perfekt-sein")))
+
+    result = _review_turn(fake, {})
+
+    assert len(result.mistakes) == 1
+    assert result.dropped_pattern == 2
+
+
+@pytest.mark.parametrize(
+    ("key_a", "key_b"),
+    [
+        ("perfekt-sein-movement", "perfekt-haben-movement"),
+        ("two-way-preposition-dative", "two-way-preposition-accusative"),
+        ("adjective-ending-dative", "adjective-ending-accusative"),
+    ],
+)
+def test_review_turn_opposite_rule_keys_not_merged(key_a: str, key_b: str) -> None:
+    known = {"perfekt_auxiliary": [_stored(key_a, "Some rule.")]}
+    fake = FakeChatModel()
+    fake.queue(_reply(_item(pattern_key=key_b, pattern_description="")))
+
+    result = _review_turn(fake, known)
+
+    assert [p.pattern_key for p in result.new_patterns] == [key_b]
+
+
+def test_review_turn_opposite_rule_descriptions_not_merged() -> None:
+    known = {"perfekt_auxiliary": [_stored("mit-dative", "The preposition mit always takes the dative.")]}
+    fake = FakeChatModel()
+    fake.queue(
+        _reply(_item(pattern_key="von-dative", pattern_description="The preposition von always takes the dative."))
+    )
+
+    result = _review_turn(fake, known)
+
+    assert [p.pattern_key for p in result.new_patterns] == ["von-dative"]
+
+
+def test_review_turn_word_order_key_merged() -> None:
+    known = {"perfekt_auxiliary": [_stored("dative-preposition-mit", "Some rule.")]}
+    fake = FakeChatModel()
+    fake.queue(_reply(_item(pattern_key="preposition-dative-mit", pattern_description="")))
+
+    result = _review_turn(fake, known)
+
+    assert [m.pattern_key for m in result.mistakes] == ["dative-preposition-mit"]
+    assert result.new_patterns == []
+
+
+def test_review_turn_word_order_description_merged() -> None:
+    known = {"perfekt_auxiliary": [_stored("known-key", "Mit always takes the dative, as a preposition.")]}
+    fake = FakeChatModel()
+    fake.queue(
+        _reply(_item(pattern_key="other-key", pattern_description="as a preposition, mit always takes the dative"))
+    )
+
+    result = _review_turn(fake, known)
+
+    assert [m.pattern_key for m in result.mistakes] == ["known-key"]
+
+
+@pytest.mark.parametrize(
+    ("known_key", "proposed"),
+    [("preposition-dative", "preposition-datve"), ("verb-second", "verb-secnd"), ("noun-gender", "noun-gendr")],
+)
+def test_review_turn_typo_key_merged(known_key: str, proposed: str) -> None:
+    known = {"perfekt_auxiliary": [_stored(known_key, "Some rule.")]}
+    fake = FakeChatModel()
+    fake.queue(_reply(_item(pattern_key=proposed, pattern_description="")))
+
+    result = _review_turn(fake, known)
+
+    assert [m.pattern_key for m in result.mistakes] == [known_key]
+
+
+def test_review_turn_typo_beyond_limit_key_not_merged() -> None:
+    known = {"perfekt_auxiliary": [_stored("verb-second", "Some rule.")]}
+    fake = FakeChatModel()
+    fake.queue(_reply(_item(pattern_key="verb-scnd", pattern_description="")))
+
+    assert [p.pattern_key for p in _review_turn(fake, known).new_patterns] == ["verb-scnd"]
+
+
+def test_review_turn_different_word_count_key_not_merged() -> None:
+    known = {"perfekt_auxiliary": [_stored("verb-second", "Some rule.")]}
+    fake = FakeChatModel()
+    fake.queue(_reply(_item(pattern_key="verb-second-position", pattern_description="")))
+
+    assert [p.pattern_key for p in _review_turn(fake, known).new_patterns] == ["verb-second-position"]
 
 
 def test_review_turn_unknown_category_dropped_before_pattern() -> None:

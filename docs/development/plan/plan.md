@@ -94,7 +94,7 @@ Phase 1 requirements; **NEEDS YOU**: two real typed sessions, then review the ph
 ### Decisions for this phase
 
 - **Models.** Defaults come from ADR-005: `gemma4:12b` for both roles, thinking off. Because the two roles may share
-  one model, the live model is unloaded at session end only when the review model differs (NFR4 forbids them
+  one model, the live model is unloaded when the review starts (not at session end) only when the review model differs (NFR4 forbids them
   sharing VRAM, not the same model staying loaded).
 - **Config file.** `config.toml` in `platformdirs.user_config_dir("fehlerheft")`, read with `pydantic-settings`
   (its TOML source), environment variables `FEHLERHEFT_<FIELD>` override the file, and both override the defaults.
@@ -133,10 +133,16 @@ Phase 1 requirements; **NEEDS YOU**: two real typed sessions, then review the ph
 - **Pattern identity (SPEC.md §4).** The review prompt receives the existing patterns per category and must pick a
   `pattern_key` or propose a new one with a description. A proposed key is slugified, then compared with the
   category's existing keys (key against key) and, separately, the proposed description against existing
-  descriptions (`difflib.SequenceMatcher`, ratio ≥ 0.85 on either reuses the existing key). The check covers every stored
-  pattern of the category, zero-count ones included, and the keys proposed earlier in the same review. A key that is empty
-  after slugifying, or a pattern in a category that does not exist, makes the suggestion invalid: it is dropped and
-  logged. Pattern rows are created when a mistake is proposed, with zero counts; only accepting a mistake changes
+  descriptions. Two strings match only when they have the same words in any order (keys split on `-`, descriptions on
+  non-letters, lower-cased), where a word may differ from its partner by a typo: Levenshtein distance up to 1 for a
+  four-letter word and up to 2 for a longer one; words of three letters or fewer must be equal. A match on either
+  reuses the existing key. A `difflib` ratio of 0.85 was tried first and rejected: opposite rules scored above it
+  (`perfekt-sein-movement` and `perfekt-haben-movement` 0.88, `two-way-preposition-dative` and `-accusative` 0.89,
+  "the preposition mit always takes the dative." and the same with von 0.93), so mistakes would have merged into the
+  wrong pattern. The check covers every stored pattern of the category, zero-count ones included, and the keys proposed
+  earlier in the same review. A key that is empty after slugifying makes the suggestion invalid: it is dropped and
+  logged (the corrections evaluation reports how many). A key that names a stored pattern of another category keeps
+  that pattern's category and is logged, so the mistake is not lost. Pattern rows are created when a mistake is proposed, with zero counts; only accepting a mistake changes
   counts. The prompt lists only patterns with at least one accepted mistake.
 - **Accept and reject (FR3.2).** The learner can change a decision; the store applies the count change (and its
   `pattern_use` row) in one transaction, so counts always equal the accepted mistakes.

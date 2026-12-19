@@ -428,12 +428,18 @@ def test_evaluate_reviews_with_shipped_prompt_without_context(tmp_path: Path) ->
     assert chat.calls[0].messages[-1] == {"role": "user", "content": sentences[0].sentence}
 
 
-def test_evaluate_suggestion_without_pattern_key_dropped(tmp_path: Path) -> None:
+def test_evaluate_suggestion_without_pattern_key_dropped_and_counted(tmp_path: Path) -> None:
     keyless = _mistake("ich gehe", "gehe ich", "Heute gehe ich ins Kino.").model_copy(update={"pattern_key": ""})
 
-    report, _, _ = _run(tmp_path, [_reply(keyless), _reply(), _reply()])
+    report, _, sentences = _run(tmp_path, [_reply(keyless), _reply(), _reply()])
 
     assert report.models[0].suggestions == []
+    assert report.models[0].dropped_pattern == 1
+    assert report.dropped_pattern == 1
+    assert "dropped for an empty pattern key (lower recall): 1" in format_report(report)
+    assert "all models: 1" in format_report(report)
+    assert "all models: 1" in format_markdown(report, sentences)
+    assert json.loads(to_json(report))["models"][0]["summary"]["dropped_pattern"] == 1
 
 
 def test_evaluate_scores_precision_recall_false_positives(tmp_path: Path) -> None:

@@ -13,21 +13,22 @@ correction that changes nothing, or a confidence below the threshold (NFR6: when
 **Pattern identity (SPEC.md §4).** The model picks a known ``pattern_key`` or proposes a new one. The key is
 slugified, then compared with every known pattern of the mistake's category, zero-count ones and those proposed
 earlier in the same review included: key against key, and the proposed description against known descriptions. A
-``difflib`` ratio of at least :data:`SIMILARITY_THRESHOLD` on either reuses the known key, so near-duplicates merge.
-A key that is empty after slugifying, or that names a pattern of another category, makes the suggestion invalid:
-it is dropped and logged. The prompt lists only patterns with at least one accepted mistake.
+token rule on either reuses the known key: both strings must have the same words, in any order, where a word may
+differ from its partner by a typo (see :func:`_same_words`). A string ratio is not used, because opposite rules
+(``perfekt-sein-movement`` and ``perfekt-haben-movement``) score high on it. A key that is empty after slugifying
+makes the suggestion invalid: it is dropped and logged. A key that names a stored pattern of another category keeps
+that stored pattern's category. The prompt lists only patterns with at least one accepted mistake.
 """
 
 from __future__ import annotations
 
-import difflib
 import functools
 import json
 import logging
 import re
 import unicodedata
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from importlib import resources
 from string import Template
 from typing import Any
@@ -42,7 +43,6 @@ from fehlerheft.store import NewPattern, Pattern, ProposedMistake, ReviewResult,
 __all__ = [
     "DEFAULT_CONFIDENCE_THRESHOLD",
     "REVIEW_SCHEMA",
-    "SIMILARITY_THRESHOLD",
     "KnownPattern",
     "Mistake",
     "ReviewError",
@@ -58,8 +58,11 @@ _logger = logging.getLogger(__name__)
 # region Constants and types
 
 DEFAULT_CONFIDENCE_THRESHOLD = 0.7
-SIMILARITY_THRESHOLD = 0.85
-"""``difflib.SequenceMatcher`` ratio at or above which a proposed pattern reuses a known one."""
+_WORD = re.compile(r"[^\W\d_]+")
+_SHORT_WORD = 3
+"""Words of at most this many characters must match exactly."""
+_MEDIUM_WORD = 4
+"""Words of this length may differ by one character; longer ones by two."""
 _PROMPT_FILE = "review.md"
 _HEADER_COMMENT = re.compile(r"\A\s*<!--.*?-->\s*", re.DOTALL)
 _MAX_REPORTED_ERRORS = 3
@@ -129,11 +132,13 @@ class TurnReview:
         mistakes: The usable mistakes, each with its resolved ``pattern_key``.
         new_patterns: Patterns this turn introduced, to be created with zero counts.
         correct_uses: Focus pattern keys the turn used correctly, each at most once.
+        dropped_pattern: How many otherwise usable suggestions were dropped for an empty pattern key.
     """
 
     mistakes: list[Mistake] = field(default_factory=list)
     new_patterns: list[NewPattern] = field(default_factory=list)
     correct_uses: list[str] = field(default_factory=list)
+    dropped_pattern: int = 0
 
 
 # endregion
@@ -268,19 +273,21 @@ def review_turn(
     known_categories = {category.key for category in categories}
     working = {key: list(patterns) for key, patterns in patterns_by_category.items()}
     result = TurnReview()
+    dropped = 0
     for mistake in reply.mistakes:
         if not _keep(mistake, turn_text, known_categories, threshold):
             continue
         resolved = _resolve_pattern(mistake, working)
         if resolved is None:
+            dropped += 1
             continue
-        key, new_pattern = resolved
-        result.mistakes.append(mistake.model_copy(update={"pattern_key": key}))
+        resolved_mistake, new_pattern = resolved
+        result.mistakes.append(resolved_mistake)
         if new_pattern is not None:
             working.setdefault(new_pattern.category_key, []).append(new_pattern)
             result.new_patterns.append(new_pattern)
     result.correct_uses.extend(_correct_uses(reply.correct_uses, focus_patterns, result.mistakes))
-    return result
+    return replace(result, dropped_pattern=dropped)
 
 
 def build_review_messages(
@@ -422,18 +429,55 @@ def _slugify(text: str) -> str:
     return _NOT_SLUG.sub("-", ascii_only).strip("-")[:_MAX_KEY_LENGTH].rstrip("-")
 
 
-def _normalise(text: str) -> str:
-    return " ".join(text.lower().split())
+def _words(text: str, *, split_key: bool) -> list[str]:
+    """Lower-cased words of a pattern key (split on ``-``) or of a description (split on non-letters)."""
+    if split_key:
+        return [word for word in text.lower().split("-") if word]
+    return _WORD.findall(text.lower())
 
 
-def _ratio(a: str, b: str) -> float:
-    return difflib.SequenceMatcher(None, a, b).ratio()
+def _distance(a: str, b: str) -> int:
+    """Levenshtein distance between two words."""
+    previous = list(range(len(b) + 1))
+    for i, char_a in enumerate(a, start=1):
+        current = [i]
+        for j, char_b in enumerate(b, start=1):
+            current.append(min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (char_a != char_b)))
+        previous = current
+    return previous[-1]
+
+
+def _typo_apart(a: str, b: str) -> bool:
+    """Whether two different words are a typo apart: one character for a four-letter word, two for a longer one."""
+    shortest = min(len(a), len(b))
+    if shortest <= _SHORT_WORD:
+        return False
+    return _distance(a, b) <= (1 if shortest == _MEDIUM_WORD else 2)
+
+
+def _same_words(a: Sequence[str], b: Sequence[str]) -> bool:
+    """Whether both word lists hold the same words in any order, each word allowed one typo (see :func:`_typo_apart`)."""
+    if not a or len(a) != len(b):
+        return False
+    rest = list(b)
+    for word in sorted(a, key=lambda w: w in rest, reverse=True):  # exact partners first
+        partner = next((i for i, other in enumerate(rest) if other == word), None)
+        if partner is None:
+            partner = next((i for i, other in enumerate(rest) if _typo_apart(word, other)), None)
+        if partner is None:
+            return False
+        del rest[partner]
+    return True
 
 
 def _resolve_pattern(
     mistake: Mistake, known: Mapping[str, Sequence[KnownPattern]]
-) -> tuple[str, NewPattern | None] | None:
-    """Return the pattern key for a mistake and, for a new pattern, the pattern to create; ``None`` if invalid."""
+) -> tuple[Mistake, NewPattern | None] | None:
+    """Return the mistake with its resolved pattern key and, for a new pattern, the pattern to create.
+
+    ``None`` if the pattern key is empty. A key of a known pattern in another category moves the mistake to that
+    pattern's category.
+    """
     key = _slugify(mistake.pattern_key)
     if not key:
         _logger.warning("Dropped a suggestion without a usable pattern key %r: %r", mistake.pattern_key, mistake)
@@ -442,35 +486,36 @@ def _resolve_pattern(
     for other, patterns in known.items():
         if other != category and any(p.pattern_key == key for p in patterns):
             _logger.warning(
-                "Dropped a suggestion whose pattern %r belongs to category %r, not %r", key, other, category
+                "The pattern %r belongs to category %r, not %r: using %r for the mistake", key, other, category, other
             )
-            return None
-    candidates = known.get(category, ())
-    match = _closest(key, _normalise(mistake.pattern_description), candidates)
+            category = other
+            break
+    match = _closest(key, mistake.pattern_description, known.get(category, ()))
     if match is not None:
         if match != key:
             _logger.info("Merged proposed pattern %r into the known pattern %r", key, match)
-        return match, None
+        return mistake.model_copy(update={"pattern_key": match, "category_key": category}), None
     new_pattern = NewPattern(
         pattern_key=key,
         category_key=category,
         description_en=mistake.pattern_description.strip() or mistake.explanation_en,
         example_correct=mistake.example_correct.strip() or mistake.corrected_sentence,
     )
-    return key, new_pattern
+    return mistake.model_copy(update={"pattern_key": key, "category_key": category}), new_pattern
 
 
 def _closest(key: str, description: str, candidates: Sequence[KnownPattern]) -> str | None:
-    best: tuple[float, str] | None = None
+    """The key of the first candidate with the same words as ``key`` or as ``description``; an exact key wins."""
+    if any(pattern.pattern_key == key for pattern in candidates):
+        return key
+    key_words = _words(key, split_key=True)
+    description_words = _words(description, split_key=False)
     for pattern in candidates:
-        if pattern.pattern_key == key:
-            return key
-        score = _ratio(key, pattern.pattern_key)
-        if description:
-            score = max(score, _ratio(description, _normalise(pattern.description_en)))
-        if score >= SIMILARITY_THRESHOLD and (best is None or score > best[0]):
-            best = (score, pattern.pattern_key)
-    return None if best is None else best[1]
+        if _same_words(key_words, _words(pattern.pattern_key, split_key=True)) or _same_words(
+            description_words, _words(pattern.description_en, split_key=False)
+        ):
+            return pattern.pattern_key
+    return None
 
 
 def _correct_uses(reported: Sequence[str], focus: Sequence[Pattern], mistakes: Sequence[Mistake]) -> list[str]:

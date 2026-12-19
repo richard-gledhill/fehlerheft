@@ -188,7 +188,9 @@ correctly, and whether it is mastered.
   correct use of it, once per pattern per session.
 - **Mastery.** A pattern is mastered after `mastery_threshold` correct uses (default 3) since your last accepted
   mistake in it. A new accepted mistake in it clears mastery, and the pattern comes back into focus. Rejecting a
-  mistake, or changing a decision, updates the counts and mastery accordingly.
+  mistake, or changing a decision, updates the counts and mastery accordingly. Correct uses are counted at review
+  time, after the session's mistakes, so a pattern you got wrong early and right later in the same session counts
+  as wrong first, then right.
 
 ### Check your local setup with `doctor`
 

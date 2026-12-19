@@ -2,8 +2,8 @@
 
 ``POST /sessions/{id}/review`` marks the session ``reviewing`` and hands the review to a runner (a background thread
 in the app, a synchronous call in tests). The review page polls with HTMX until the session is ``reviewed`` or
-``review_failed``. The review model never shares VRAM with the live model (NFR4): the live model is unloaded before
-a review of a different model starts, and the review model after it.
+``review_failed``. The review model never shares VRAM with the live model (NFR4): the live model is unloaded when
+the review starts (not when the session ends), if the review model differs, and the review model after the review.
 """
 
 from __future__ import annotations
@@ -86,7 +86,11 @@ def start_review(request: Request, session_id: int) -> Response:
     if settings.review_model != settings.live_model:
         _unload(chat_model, settings.live_model)
     runner: ReviewRunner = request.app.state.review_runner
-    runner(lambda: _run_review(settings, store, chat_model, session_id))
+    try:
+        runner(lambda: _run_review(settings, store, chat_model, session_id))
+    except Exception:
+        _logger.exception("The review of session %s could not be started", session_id)
+        _fail(store, session_id, "the review could not be started; see the log")
     return _go_to_review(request, session_id)
 
 
@@ -179,7 +183,7 @@ def _fail(store: Store, session_id: int, reason: str) -> None:
 def _unload(chat_model: ChatModel, model: str) -> None:
     try:
         chat_model.unload(model)
-    except ModelError as error:
+    except Exception as error:  # unloading is housekeeping: it must never stop a review
         _logger.warning("Could not unload %s: %s", model, error)
 
 

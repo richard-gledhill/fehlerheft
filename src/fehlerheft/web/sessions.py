@@ -87,17 +87,18 @@ def start_session(
     offers to try the opening line again.
     """
     store = store_of(request)
-    if (active := store.active_session()) is not None:
-        return _see_session(active.id)
-    if store.active_review() is not None:
-        msg = "A review is still running. Start a new session when it has finished."
-        raise Refusal(409, msg)
-    if level not in LEVELS:
-        msg = f"Choose a level: {', '.join(LEVELS)}."
-        raise Refusal(422, msg)
-    chosen = _scenario(request, scenario)
-    store.update_profile(level=level, recasts_enabled=recasts)
-    session = store.start_session(level=level, scenario_key=chosen.key, live_model=settings_of(request).live_model)
+    with request.app.state.review_lock:  # a review cannot start between the check and the new session
+        if (active := store.active_session()) is not None:
+            return _see_session(active.id)
+        if store.active_review() is not None:
+            msg = "A review is still running. Start a new session when it has finished."
+            raise Refusal(409, msg)
+        if level not in LEVELS:
+            msg = f"Choose a level: {', '.join(LEVELS)}."
+            raise Refusal(422, msg)
+        chosen = _scenario(request, scenario)
+        store.update_profile(level=level, recasts_enabled=recasts)
+        session = store.start_session(level=level, scenario_key=chosen.key, live_model=settings_of(request).live_model)
     focus = memory.top_focus_patterns(store, settings_of(request), datetime.now(UTC))
     store.set_session_focus(session.id, [p.pattern_key for p in focus])
     _answer(request, session)

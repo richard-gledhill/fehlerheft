@@ -119,7 +119,8 @@ runs in the background; its page then lists each proposed mistake for you to acc
 mind), shows how long the review took, and offers a retry if it failed. "Patterns" shows your accepted mistakes per
 category and each pattern's times wrong, times right and whether it is mastered. Your top patterns (`focus_count`,
 ranked by count and recency; `recency_half_life_days`) are woven into your next session without being named, and a
-pattern is mastered after `mastery_threshold` correct uses since your last accepted mistake; `review_threshold` is the
+pattern is mastered after `mastery_threshold` correct uses since your last accepted mistake (correct uses are counted after the session's mistakes, so wrong early and right
+later in one session counts as wrong, then right); `review_threshold` is the
 confidence a proposed mistake needs to be shown. Speaking is Phase 2.
 See [docs/how-to-use.md](https://github.com/richard-gledhill/fehlerheft/blob/main/docs/how-to-use.md) for a walkthrough.
 
