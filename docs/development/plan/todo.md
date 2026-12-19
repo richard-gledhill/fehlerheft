@@ -3,9 +3,12 @@
 Task list for [`plan.md`](plan.md). Tick a task when its check passes and its checkpoint PR is merged into the
 phase branch. **NEEDS YOU** marks a step only the owner can do.
 
-Standing answers (SPEC.md §11 defaults, until the owner says otherwise):
-- QU-7: the orchestrator merges checkpoint PRs into the phase branch.
-- QU-9: `fable` is **not** allowed. A task Opus cannot fix is marked NEEDS YOU.
+Owner answers (Task 9; SPEC.md §11 open questions):
+- QU-6: keep MIT. Nothing GPL is imported and Piper runs as a separate process (ADR-003); the owner would change the
+  licence if ever needed.
+- QU-7: yes, the orchestrator merges checkpoint PRs into the phase branch.
+- QU-8: gemma4:12b for both the live and review model, thinking off (ADR-005).
+- QU-9: no `fable` model; Opus is the top of the escalation ladder. A task Opus cannot fix is marked NEEDS YOU.
 
 ## Phase 0: Foundations and spike
 
@@ -27,7 +30,7 @@ Standing answers (SPEC.md §11 defaults, until the owner says otherwise):
 - [x] Task 6: `tests/data/corrections_de.toml`, ≥50 mistakes + ≥15 correct (NFR6, FR3.1). Check: schema test.
 - [x] Task 7: `eval-corrections` (NFR5, NFR6, FR7.1). Check: fake-model tests; report file.
 - [x] Task 8: `eval-live`: STT + live-model latency and VRAM per candidate (NFR3, NFR4, FR7.1). Check: fake tests.
-- [ ] Task 9: **NEEDS YOU** — environment, recordings, evaluations, model choice. Steps:
+- [x] Task 9: **NEEDS YOU** — environment, recordings, evaluations, model choice. Steps:
   1. Install Ollama for Windows from <https://ollama.com/download> if it is not installed, and start it.
   2. Check the current tags of the QU-8 candidates on <https://ollama.com/library>, then pull them, for example
      `ollama pull gemma4:12b`, `ollama pull qwen3.5:9b`, `ollama pull mistral-small`, `ollama pull gpt-oss:20b`.
@@ -49,7 +52,7 @@ Standing answers (SPEC.md §11 defaults, until the owner says otherwise):
   9. Spot-check about 15 entries of `tests/data/corrections_de.toml` and note any wrong expected correction.
   10. Tell the orchestrator: the `eval-stt` totals, the `eval-live` medians and VRAM per model, the `eval-corrections` summary per model (with your judgement of
      the unmatched rows), your chosen live and review models (QU-8), and your answers to QU-6, QU-7 and QU-9.
-- [ ] Task 10: Record the spike results and write ADR-005 (NFR3, NFR5, NFR6, FR7.1). Waits on Task 9. Then the
+- [x] Task 10: Record the spike results and write ADR-005 (NFR3, NFR5, NFR6, FR7.1). Waits on Task 9. Then the
   acceptance-verifier and the phase PR to `main`.
 
 ### Outcomes
@@ -58,3 +61,31 @@ Standing answers (SPEC.md §11 defaults, until the owner says otherwise):
 |---|---|---|---|
 | Phase 0 Checkpoint 1, Tasks 1–3 | Done: package `fehlerheft`, docs, CLI with `doctor`; 127 tests, 100% coverage | #3 | Template docs-layout test rewritten (plan files now expected). Task 4 (conventions.md) waits on the owner. |
 | Phase 0 Checkpoint 2, Tasks 1–8 | Done: ADR-001–004 (Proposed), ChatModel/Transcriber seams, `eval-stt`, `eval-live`, `eval-corrections`, review slice, 78 + 20 sentence evaluation set; 590 tests, 99.7% coverage | #4 | For Phase 1: `OllamaChatModel` needs `close()`; `_overlap` in eval_corrections uses the first occurrence only; pin hatchling the same in build-system and dev group. `av` wheels bundle LGPL FFmpeg (dynamic, acceptable under ADR-003). |
+| Phase 0 Checkpoint 2, Tasks 9–10 | Done: spike results recorded, ADR-005 (Accepted): gemma4:12b for live and review, thinking off | #7, #8 | See "Phase 0 spike results" below. |
+
+### Phase 0 spike results
+
+Owner's PC, Windows 11, 16 GB VRAM GPU, 64 GB RAM. Raw outputs: run 1 before the fixes (thinking on), run 2 after PR #7
+(thinking off, case-sensitive region matching). Figures are run 2 unless stated.
+
+- **STT (`eval-stt`, 23 deliberate mistakes):** 14/23 survived transcription (61%), below the PRD's 70% target.
+  Mistakes in word endings are lost most often (Whisper writes the expected form), but survival is mixed across
+  categories: two conjugation mistakes survived and one word-order mistake was lost. Word error rate 11.8%; warm transcription median 131 ms, cold 2.3 s.
+- **Live (`eval-live`):** gemma4:12b STT+LLM median 316 ms, 12.8 / 15.9 GB (nvidia-smi); qwen3.5:9b 330 ms (about
+  18 s in run 1 with thinking on); gemma4:26b about 2.2 s, 21% on CPU, 15.6 / 15.9 GB, slowed STT to 841 ms: it fits only
+  by putting 21% on the CPU, with 0.3 GB spare, so it is unsuitable as a live model. Ollama under-reports size and size_vram: trust nvidia-smi.
+- **Review (`eval-corrections`, 86 expected mistakes, 20 correct sentences):** gemma4:12b recall 94%, 0/20 false
+  positives, 16 s per 20 turns; gemma4:26b 99%, 0/20, 22 s; gpt-oss:20b 80%, 2/20, 19 s. Run 1 (thinking on):
+  gemma4:12b recall 98% but 69 s; mistral-small3.2 failed NFR6 (about 88% precision) and NFR5 (about 138 s). Estimated precision after the orchestrator's judgement
+  of the unmatched rows (not hand-labelled): 26b about 99%, 12b about 96%, gpt-oss about 94%.
+- **Decision (ADR-005):** gemma4:12b for both roles, thinking off. gemma4:26b reviews better but the owner finds the
+  speed cost not worth it for now; it is the measured upgrade path for review (the live model is unloaded first, so it
+  can run partly offloaded).
+
+Carry-over for Phase 1 and 2:
+- The STT survival rate is below target. Transcript editing (FR2) is the main mitigation. Follow-ups to try: low-confidence
+  word highlighting; non-turbo `large-v3` or an `initial_prompt` via `eval-stt`; a case-insensitive fallback in
+  `eval_corrections._occurrences`.
+- Review prompt: gemma4:12b duplicated "geschrieben" (pa-05), misread vo-01 and changed tense in tw-07; look at these when tuning the prompt.
+- Spot-check of `corrections_de.toml` (Task 9 step 9): not reported by the owner yet. Reviewing the runs found one ambiguous item (ok-10), replaced in PR #7; the owner's spot-check is still open.
+- The SPEC.md open-questions list (QU-6, QU-7, QU-8, QU-9) and any model default in SPEC.md need the owner to update them.
