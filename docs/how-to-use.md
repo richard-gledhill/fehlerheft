@@ -121,6 +121,16 @@ updates to the packaged file.
 A file that is not valid TOML, or has a missing field, an unknown level or a repeated key, is reported with its path
 and the problem.
 
+### Start the web app with `serve`
+
+```bash
+uv run fehlerheft serve [--no-browser]
+```
+
+`serve` starts the app on `127.0.0.1` at the configured `port` (default 8765) and opens it in your browser unless
+you pass `--no-browser`. It never listens on the network, and it refuses requests that did not come from its own
+address. Stop it with Ctrl+C. Only a placeholder start page exists so far; sessions arrive in a later step.
+
 ### Check your local setup with `doctor`
 
 ```bash

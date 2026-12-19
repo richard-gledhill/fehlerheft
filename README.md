@@ -104,6 +104,13 @@ Without a file the defaults apply: `gemma4:12b` for both the live and the review
 categories or the conversation scenarios (including `[free_chat]`), run `--init --languages` and edit the copies in
 `languages/de/` in the config folder.
 
+Start the local web app (it listens on `127.0.0.1` only; the port is the `port` setting, default 8765). Only a
+placeholder start page exists so far; sessions arrive in the next task:
+
+```bash
+uv run fehlerheft serve [--no-browser]       # --no-browser: don't open the browser
+```
+
 Check your local setup:
 
 ```bash

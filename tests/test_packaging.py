@@ -34,6 +34,12 @@ def wheel_names(tmp_path_factory: pytest.TempPathFactory) -> set[str]:
         "fehlerheft/languages/de/scenarios.toml",
         "fehlerheft/prompts/review.md",
         "fehlerheft/prompts/partner.md",
+        "fehlerheft/web/templates/base.html",
+        "fehlerheft/web/templates/index.html",
+        "fehlerheft/web/templates/error.html",
+        "fehlerheft/web/static/htmx.min.js",
+        "fehlerheft/web/static/style.css",
+        "fehlerheft/web/static/README.md",
     ],
 )
 def test_wheel_contains_package_data(wheel_names: set[str], data_file: str) -> None:
