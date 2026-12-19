@@ -336,16 +336,16 @@ documented `uv tool`/Ollama models.
 
 PRD questions QU-1 to QU-5 are answered. Numbering continues here.
 
-- [ ] QU-6 How should Fehlerheft use a GPL TTS engine while staying MIT? (owner: Richard Gledhill, needed by: Phase
+- [X] QU-6 How should Fehlerheft use a GPL TTS engine while staying MIT? (owner: Richard Gledhill, needed by: Phase
   0 Checkpoint 2, default if unanswered: run Piper's HTTP server as a separate process installed with
   `uv tool install`, never imported; Kokoro German as fallback if Piper's German voice is poor). I'm not a lawyer:
   separate-process use is the common reading of GPL, but confirm if licensing matters to you.
-- [ ] QU-7 May the orchestrator merge checkpoint PRs into the phase branch itself? (owner: Richard Gledhill, needed
+- [X] QU-7 May the orchestrator merge checkpoint PRs into the phase branch itself? (owner: Richard Gledhill, needed
   by: Phase 0 start, default if unanswered: yes; only phase-to-main merges need the owner)
-- [ ] QU-8 Which live and review models? (owner: Richard Gledhill, needed by: end of Phase 0, default if
+- [X] QU-8 Which live and review models? (owner: Richard Gledhill, needed by: end of Phase 0, default if
   unanswered: the candidates with the best `eval-corrections` precision that meet NFR3/NFR5. Candidates: live
   `gemma4:12b`, `qwen3.5:9b`; review `mistral-small` (24B), `gpt-oss:20b`. Check current Ollama tags first.)
-- [ ] QU-9 May the orchestrator use the `fable` model for a task that Opus could not fix? (owner: Richard
+- [X] QU-9 May the orchestrator use the `fable` model for a task that Opus could not fix? (owner: Richard
   Gledhill, needed by: Phase 0 start, default if unanswered: no; stop and mark NEEDS YOU instead)
 
 ## Delivery

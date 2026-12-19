@@ -1,6 +1,6 @@
 ---
 title: ADR-002 Model seams: Protocol, adapter and fake
-status: Proposed
+status: Accepted
 owner: Richard Gledhill
 created: 2026-12-16
 updated: 2026-12-16

@@ -1,6 +1,6 @@
 ---
 title: ADR-001 Web stack: FastAPI, Jinja2 and HTMX
-status: Proposed
+status: Accepted
 owner: Richard Gledhill
 created: 2026-12-16
 updated: 2026-12-16

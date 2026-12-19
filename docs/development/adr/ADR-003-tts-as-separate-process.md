@@ -1,6 +1,6 @@
 ---
 title: ADR-003 TTS as a separate process
-status: Proposed
+status: Accepted
 owner: Richard Gledhill
 created: 2026-12-16
 updated: 2026-12-16
