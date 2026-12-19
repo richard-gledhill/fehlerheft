@@ -103,10 +103,10 @@ Carry-over for Phase 1 and 2:
 
 ### Checkpoint 2: Text tutor (`feat/phase-1-text-tutor`)
 
-- [ ] Task 1: Partner prompt and `tutor` (FR1.2, FR1.3, FR1.4, FR3.3, FR4.1).
-- [ ] Task 2: Web app foundation and `fehlerheft serve` (FR9, NFR1, NFR2, NFR7).
-- [ ] Task 3: Sessions and typed turns end to end, edit, help (FR1.2, FR1.3, FR1.4, FR2, FR2.1, FR3.3, FR9).
-- [ ] Task 4: Docs for `serve` and typed sessions.
+- [x] Task 1: Partner prompt and `tutor` (FR1.2, FR1.3, FR1.4, FR3.3, FR4.1).
+- [x] Task 2: Web app foundation and `fehlerheft serve` (FR9, NFR1, NFR2, NFR7).
+- [x] Task 3: Sessions and typed turns end to end, edit, help (FR1.2, FR1.3, FR1.4, FR2, FR2.1, FR3.3, FR9).
+- [x] Task 4: Docs for `serve` and typed sessions.
 
 ### Checkpoint 3: Review and memory (`feat/phase-1-review-memory`)
 
@@ -133,3 +133,4 @@ Carry-over for Phase 1 and 2:
 | Task | Result | PR | Notes |
 |---|---|---|---|
 | Phase 1 Checkpoint 1, Tasks 1–5 | Done: `config`, `store`, scenarios and overrides, carry-overs, docs; 759 tests, 99.95% coverage | #12 | Schema additions to SPEC.md §4 for the owner (see plan Decisions). A re-run review keeps decided mistakes but does not de-duplicate new proposals against them; reachable only if re-review from `reviewed` is ever allowed (today only `review_failed` retries, which store nothing). |
+| Phase 1 Checkpoint 2, Tasks 1–4 | Done: partner prompt and `tutor`, web app with Host/Origin guards and vendored HTMX 2.0.11, typed sessions with edits, help and retry, `fehlerheft serve`; 892 tests, 99.89% coverage | #13 | Smoke run on gemma4:12b (A2, café): in role, natural recast, 0.24–0.3 s replies. Prompt notes: not every mistake is recast; "say it more simply" barely simplifies simple lines. `opentelemetry-api` (Apache-2.0, API only, no exporter) arrives with fastapi; note in the phase PR. deptry ignores `python-multipart` (runtime import by FastAPI). |
