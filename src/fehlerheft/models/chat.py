@@ -125,6 +125,7 @@ class OllamaChatModel:
         """
         self._base_url = base_url.rstrip("/")
         self._client = client or httpx.Client(timeout=timeout)
+        self._no_thinking: set[str] = set()
 
     def chat(
         self,
@@ -143,7 +144,9 @@ class OllamaChatModel:
             schema: JSON schema placed in ``format`` for structured output; ``None`` for free text.
             keep_alive: Passed through as Ollama's ``keep_alive``; omitted when ``None``.
             think: Sent as Ollama's ``think`` (``False`` by default). If Ollama says the model does not support
-                thinking, the request is repeated once without the field.
+                thinking, a request that asked for thinking (not ``False``) is repeated once without the field, and
+                the model is remembered so later calls omit the field at once. With ``think=False`` there is
+                nothing to drop, so that answer is an error.
 
         Returns:
             The assistant message content, without any ``message.thinking`` trace.
@@ -156,11 +159,15 @@ class OllamaChatModel:
             body["format"] = schema
         if keep_alive is not None:
             body["keep_alive"] = keep_alive
-        body["think"] = think
+        if model not in self._no_thinking:
+            body["think"] = think
         try:
             data = self._post(body)
         except _ThinkingUnsupportedError:
+            if think is False:
+                raise
             _logger.warning("%s does not support thinking; retrying without the think field.", model)
+            self._no_thinking.add(model)
             del body["think"]
             data = self._post(body)
         message = data.get("message")

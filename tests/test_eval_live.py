@@ -217,6 +217,17 @@ def test_evaluate_ollama_total_and_gpu_part_both_read(tmp_path: Path) -> None:
     assert "probably too low" not in text
 
 
+def test_format_report_disk_size_unavailable_shows_not_available(tmp_path: Path) -> None:
+    ps = [{"name": "m:latest", "size": 20 * _GB, "size_vram": 20 * _GB}]
+    report = _run(_folder(tmp_path), ["m"], turns=1, ps=ps, tags=[])
+
+    text = format_report(report, 1)
+
+    assert report.models[0].disk_gb is None
+    assert "size on disk not available" in text
+    assert "probably too low" not in text
+
+
 def test_evaluate_ollama_size_below_disk_size_flagged(tmp_path: Path) -> None:
     # What the real server reported for gemma4:12b: 1.4 GB for an 8 GB model, while nvidia-smi showed 11 GB.
     ps = [{"name": "gemma4:12b", "model": "gemma4:12b", "size": 1_455_591_259, "size_vram": 1_455_591_259}]

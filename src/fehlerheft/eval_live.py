@@ -7,9 +7,10 @@ FR7.1 (the model is swappable, so several candidates are compared).
 For each candidate model the command runs a few turns: transcribe one recording from a folder (cycling through
 the files), send the transcript with a placeholder partner prompt to the model, and time both steps. The first
 turn of a model includes loading it, so it is reported as *cold* and left out of the median and maximum. After the
-turns, Ollama's ``GET /api/ps`` says how much memory it holds for the model (``size``, all of it, and ``size_vram``, the part on the GPU, so a partial
-offload shows) and ``GET /api/tags`` gives the model's size on disk. Ollama's figures were seen far below reality
-(gemma4:12b: ``size`` and ``size_vram`` both 1.4 GB while ``nvidia-smi`` showed 11 GB in use and the file is 8 GB),
+turns, Ollama's ``GET /api/ps`` says how much memory it holds for the model (``size``, all of it, and
+``size_vram``, the part on the GPU, so a partial offload shows) and ``GET /api/tags`` gives the model's size on
+disk. Ollama's figures were seen far below reality (gemma4:12b: ``size`` and ``size_vram`` both 1.4 GB while
+``nvidia-smi`` showed 11 GB in use and the file is 8 GB),
 so a figure below the size on disk is flagged. ``nvidia-smi`` (if installed) says
 how much the whole GPU uses, and the model is unloaded (``keep_alive: 0``) before the next one starts.
 """
@@ -403,7 +404,8 @@ def _format_model(r: ModelResult) -> list[str]:
         lines.append("  Whisper + model fit in 16 GB (NFR4): cannot tell without nvidia-smi")
     else:
         lines.append(
-            f"  GPU memory in use (nvidia-smi): {r.gpu.used_mb / _MB_PER_GB:.1f} GB of {r.gpu.total_mb / _MB_PER_GB:.1f} GB"
+            f"  GPU memory in use (nvidia-smi): {r.gpu.used_mb / _MB_PER_GB:.1f} GB "
+            f"of {r.gpu.total_mb / _MB_PER_GB:.1f} GB"
         )
         verdict = "yes" if r.fits_budget else "NO"
         lines.append(f"  Whisper + model fit in 16 GB (NFR4): {verdict}")

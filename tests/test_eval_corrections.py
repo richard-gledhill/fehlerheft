@@ -167,8 +167,9 @@ def test_load_eval_sentences_shipped_data_loads() -> None:
 # region normalise
 
 
-def test_normalise_case_whitespace_punctuation_ignored() -> None:
-    assert normalise("  Gehe   ICH. ") == normalise("gehe ich")
+def test_normalise_whitespace_punctuation_ignored_case_kept() -> None:
+    assert normalise("  Gehe   ich. ") == normalise("Gehe ich")
+    assert normalise("Gehe ich") != normalise("gehe ich")
 
 
 # endregion
@@ -179,10 +180,70 @@ def test_normalise_case_whitespace_punctuation_ignored() -> None:
 def test_match_suggestions_span_equal_after_normalising_matches() -> None:
     item = _item("Heute ich gehe ins Kino.", {"ich gehe": ["gehe ich"]})
 
-    result = match_suggestions(item, [_mistake("ich gehe", " Gehe  ich!")])
+    result = match_suggestions(item, [_mistake("ich gehe", " gehe  ich!")])
 
     assert result.suggestions[0].matched
     assert result.expected_found == 1
+
+
+_SP01 = "Ich sehe einen hund im Park."
+
+
+def test_match_suggestions_case_only_fix_matches() -> None:
+    item = _item(_SP01, {"hund": ["Hund"]})
+
+    assert match_suggestions(item, [_mistake("hund", "Hund")]).expected_found == 1
+
+
+def test_match_suggestions_wrong_case_change_unmatched() -> None:
+    item = _item(_SP01, {"hund": ["Hund"]})
+
+    result = match_suggestions(item, [_mistake("einen hund", "Einen hund")])
+
+    assert not result.suggestions[0].matched
+
+
+def test_match_suggestions_punctuation_only_change_unmatched() -> None:
+    item = _item(_SP01, {"hund": ["Hund"]})
+
+    assert match_suggestions(item, [_mistake("hund", "hund.")]).expected_found == 0
+
+
+def test_match_suggestions_sentence_start_capital_tolerated() -> None:
+    item = _item("heute gehe ich ins Kino.", {"heute": ["Heute"]})
+
+    assert match_suggestions(item, [_mistake("heute", "Heute")]).expected_found == 1
+    # Only the first letter of a region at the start may differ.
+    assert match_suggestions(item, [_mistake("heute", "HEUTE")]).expected_found == 0
+
+
+def test_match_suggestions_capital_difference_inside_sentence_not_tolerated() -> None:
+    item = _item("Ich sehe einen Hund im park.", {"park": ["Park"]})
+
+    assert match_suggestions(item, [_mistake("park", "park")]).expected_found == 0
+    assert match_suggestions(item, [_mistake("park", "Park")]).expected_found == 1
+
+
+def test_match_suggestions_corrected_sentence_case_sensitive() -> None:
+    item = _item(_SP01, {"hund": ["Hund"]}, ["Ich sehe einen Hund im Park."])
+
+    # The span is wrong, so only the corrected sentence can match; it must agree in case.
+    assert match_suggestions(item, [_mistake("hund", "Hunde", "Ich sehe einen hund im Park.")]).expected_found == 0
+    assert match_suggestions(item, [_mistake("hund", "Hunde", "ich sehe einen Hund im Park.")]).expected_found == 1
+
+
+def test_match_suggestions_no_op_overlapping_expected_span_unmatched() -> None:
+    item = _item("Heute ich gehe ins Kino.", {"ich gehe": ["gehe ich"]}, ["Heute gehe ich ins Kino."])
+
+    result = match_suggestions(item, [_mistake("ich gehe", "ich gehe", "Heute gehe ich ins Kino.")])
+
+    assert not result.suggestions[0].matched
+
+
+def test_match_suggestions_original_span_not_in_sentence_unmatched() -> None:
+    item = _item("Heute ich gehe ins Kino.", {"ich gehe": ["gehe ich"]})
+
+    assert match_suggestions(item, [_mistake("du gehst", "gehe ich")]).expected_found == 0
 
 
 def test_match_suggestions_any_accepted_span_matches() -> None:
@@ -419,15 +480,20 @@ def test_evaluate_threshold_passed_to_review(tmp_path: Path) -> None:
     assert report.models[0].suggestions == []
 
 
-def test_evaluate_think_off_by_default_and_passed_to_review(tmp_path: Path) -> None:
+def test_evaluate_think_off_by_default(tmp_path: Path) -> None:
     report, chat, _ = _run(tmp_path, [_reply(), _reply(), _reply()])
-    assert {call.think for call in chat.calls} == {False}
 
+    assert {call.think for call in chat.calls} == {False}
+    assert report.has_results
+
+
+def test_evaluate_think_level_passed_to_review(tmp_path: Path) -> None:
     chat = FakeChatModel()
     chat.queue(_reply(), _reply(), _reply())
+
     evaluate(load_eval_sentences(_write(tmp_path)), ["m"], think="medium", seams=Seams(chat=chat))
+
     assert {call.think for call in chat.calls} == {"medium"}
-    assert report.has_results
 
 
 def test_evaluate_invalid_threshold_reports_problem(tmp_path: Path) -> None:

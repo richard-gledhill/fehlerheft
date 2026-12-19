@@ -131,6 +131,51 @@ def test_chat_think_unsupported_retried_without_field() -> None:
     assert ["think" in body for body in seen] == [True, False]
 
 
+def test_chat_think_unsupported_remembered_per_model() -> None:
+    seen: list[tuple[str, bool]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        seen.append((body["model"], "think" in body))
+        if "think" in body and body["model"] == "m":
+            return httpx.Response(400, json={"error": '"m" does not support thinking'})
+        return _reply("ok")(request)
+
+    model = _model(respond)
+    model.chat(_MESSAGES, model="m", think=True)
+    model.chat(_MESSAGES, model="m", think=True)
+    model.chat(_MESSAGES, model="other", think=True)
+
+    assert seen == [("m", True), ("m", False), ("m", False), ("other", True)]
+
+
+def test_chat_think_retry_failing_raises_after_two_calls() -> None:
+    calls: list[dict[str, Any]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        calls.append(body)
+        if "think" in body:
+            return httpx.Response(400, json={"error": '"m" does not support thinking'})
+        return httpx.Response(500, text="boom")
+
+    with pytest.raises(ModelError, match="HTTP 500"):
+        _model(respond).chat(_MESSAGES, model="m", think=True)
+    assert len(calls) == 2
+
+
+def test_chat_think_false_unsupported_not_retried() -> None:
+    calls: list[int] = []
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(400, json={"error": '"m" does not support thinking'})
+
+    with pytest.raises(ModelError, match="does not support thinking"):
+        _model(respond).chat(_MESSAGES, model="m")
+    assert len(calls) == 1
+
+
 def test_chat_other_bad_request_not_retried() -> None:
     calls: list[int] = []
 
