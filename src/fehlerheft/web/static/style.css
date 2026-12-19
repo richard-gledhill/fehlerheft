@@ -2,3 +2,15 @@ body { font-family: system-ui, sans-serif; margin: 0; color: #1d1d1f; background
 header, main { max-width: 48rem; margin: 0 auto; padding: 1rem; }
 header { border-bottom: 1px solid #ddd; }
 header a { color: inherit; text-decoration: none; font-weight: 600; }
+label { display: block; font-weight: 600; margin-bottom: 0.25rem; }
+textarea, select { width: 100%; box-sizing: border-box; font: inherit; padding: 0.4rem; }
+input[type="checkbox"] + label { display: inline; font-weight: normal; }
+button { font: inherit; padding: 0.4rem 0.9rem; margin: 0.25rem 0.25rem 0.25rem 0; }
+.turns { list-style: none; padding: 0; }
+.turn { margin: 0.5rem 0; padding: 0.6rem 0.8rem; border-radius: 0.5rem; background: #fff; border: 1px solid #ddd; }
+.turn.partner { background: #eef4ff; }
+.who { font-weight: 600; }
+.error { color: #b00020; }
+.notice, .help { background: #fff8e1; border: 1px solid #e6d28a; padding: 0.6rem 0.8rem; border-radius: 0.5rem; }
+.help-buttons { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+:focus-visible { outline: 3px solid #1a5fb4; outline-offset: 2px; }

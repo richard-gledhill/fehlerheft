@@ -1,0 +1,491 @@
+"""Tests for the session routes: start, converse, edit, help, end.
+
+Covers: FR1.2, FR1.3, FR1.4, FR2, FR2.1, FR3.3, FR9
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+from fakes import FakeChatModel
+from fastapi.testclient import TestClient
+
+from fehlerheft import config, web
+from fehlerheft.models import ModelError
+from fehlerheft.store import Store
+from fehlerheft.web.sessions import MAX_TURN_CHARS
+
+# region Test helpers
+
+PORT = 8765
+LOCAL = f"http://127.0.0.1:{PORT}"
+ORIGIN = {"Origin": LOCAL}
+HTMX = {**ORIGIN, "HX-Request": "true"}
+OPENING = "Hallo! Was möchten Sie trinken?"
+ANSWER = "Gern! Mit Milch?"
+
+
+@dataclass
+class Rig:
+    client: TestClient
+    store: Store
+    model: FakeChatModel
+
+
+@pytest.fixture
+def rig(tmp_path: Path) -> Rig:
+    settings = config.Settings(port=PORT, config_dir=tmp_path / "config", data_dir=tmp_path / "data")
+    store = Store(tmp_path / "data" / "test.db")
+    model = FakeChatModel()
+    app = web.create_app(settings, store, model)
+    return Rig(TestClient(app, base_url=LOCAL, raise_server_exceptions=False), store, model)
+
+
+def _start(rig: Rig, *, scenario: str = "cafe", level: str = "A2", recasts: bool = True) -> int:
+    rig.model.queue(OPENING)
+    data = {"level": level, "scenario": scenario}
+    if recasts:
+        data["recasts"] = "true"
+    response = rig.client.post("/sessions", data=data, headers=ORIGIN, follow_redirects=False)
+    assert response.status_code == 303
+    return int(response.headers["location"].rsplit("/", 1)[1])
+
+
+# endregion
+
+# region GET /
+
+
+def test_start_page_lists_profile_scenarios_and_waiting_sessions(rig: Rig) -> None:
+    rig.store.update_profile(level="B1", recasts_enabled=False)
+    waiting = rig.store.start_session(level="A1", scenario_key=None, live_model="m")
+    rig.store.end_session(waiting.id)
+    failed = rig.store.start_session(level="A2", scenario_key=None, live_model="m")
+    rig.store.end_session(failed.id)
+    rig.store.set_session_status(failed.id, "reviewing", expected="ended")
+    rig.store.set_session_status(failed.id, "review_failed", expected="reviewing", error="boom")
+
+    page = rig.client.get("/").text
+
+    assert '<option value="B1" selected>' in page
+    assert "Free chat" in page
+    assert 'value="cafe"' in page
+    assert "checked" not in page
+    assert f"/sessions/{waiting.id}" in page
+    assert "the review failed (boom)" in page
+
+
+def test_start_page_shows_active_session_and_running_review(rig: Rig) -> None:
+    active = rig.store.start_session(level="A2", scenario_key=None, live_model="m")
+    reviewing = rig.store.start_session(level="A2", scenario_key=None, live_model="m")
+    rig.store.set_session_status(reviewing.id, "ended", expected="active")
+    rig.store.set_session_status(reviewing.id, "reviewing", expected="ended")
+
+    page = rig.client.get("/").text
+
+    assert f"/sessions/{active.id}" in page
+    assert "A review is running" in page
+
+
+# endregion
+
+# region POST /sessions
+
+
+def test_start_session_stores_profile_focus_and_opening_line(rig: Rig) -> None:
+    session_id = _start(rig, level="B1", recasts=False)
+
+    session = rig.store.get_session(session_id)
+    turns = rig.store.list_turns(session_id)
+    profile = rig.store.get_profile()
+    assert (session.level, session.scenario_key, session.status) == ("B1", "cafe", "active")
+    assert (profile.level, profile.recasts_enabled) == ("B1", False)
+    assert rig.store.session_focus(session_id) == []
+    assert [(t.idx, t.role, t.text_final) for t in turns] == [(0, "partner", OPENING)]
+    assert turns[0].llm_ms is not None
+
+
+def test_start_session_free_chat_has_no_scenario_key(rig: Rig) -> None:
+    session_id = _start(rig, scenario="")
+
+    assert rig.store.get_session(session_id).scenario_key is None
+
+
+def test_start_session_while_active_continues_it(rig: Rig) -> None:
+    first = _start(rig)
+
+    response = rig.client.post("/sessions", data={"level": "A1", "scenario": ""}, headers=ORIGIN, follow_redirects=False)
+
+    assert (response.status_code, response.headers["location"]) == (303, f"/sessions/{first}")
+    assert len(rig.store.list_sessions()) == 1
+
+
+def test_start_session_during_review_refused(rig: Rig) -> None:
+    done = rig.store.start_session(level="A2", scenario_key=None, live_model="m")
+    rig.store.set_session_status(done.id, "ended", expected="active")
+    rig.store.set_session_status(done.id, "reviewing", expected="ended")
+
+    response = rig.client.post("/sessions", data={"level": "A2", "scenario": ""}, headers=ORIGIN)
+
+    assert response.status_code == 409
+    assert "review is still running" in response.text
+    assert rig.store.active_session() is None
+
+
+@pytest.mark.parametrize(("level", "scenario", "text"), [("C2", "", "Choose a level"), ("A2", "nope", "listed scenarios")])
+def test_start_session_invalid_choice_rejected(rig: Rig, level: str, scenario: str, text: str) -> None:
+    response = rig.client.post("/sessions", data={"level": level, "scenario": scenario}, headers=ORIGIN)
+
+    assert response.status_code == 422
+    assert text in response.text
+    assert rig.store.list_sessions() == []
+
+
+def test_start_session_model_down_keeps_session_and_offers_retry(rig: Rig) -> None:
+    rig.model.queue(ModelError("Ollama is not running"))
+    response = rig.client.post("/sessions", data={"level": "A2", "scenario": ""}, headers=ORIGIN, follow_redirects=False)
+    session_id = int(response.headers["location"].rsplit("/", 1)[1])
+
+    page = rig.client.get(f"/sessions/{session_id}").text
+    assert rig.store.list_turns(session_id) == []
+    assert "has not said anything yet" in page
+
+    rig.model.queue(OPENING)
+    retry = rig.client.post(f"/sessions/{session_id}/reply", headers=ORIGIN, follow_redirects=False)
+    assert retry.status_code == 303
+    assert [t.text_final for t in rig.store.list_turns(session_id)] == [OPENING]
+
+
+def test_start_session_broken_scenario_file_shows_message(rig: Rig, tmp_path: Path) -> None:
+    folder = tmp_path / "config" / "languages" / "de"
+    folder.mkdir(parents=True)
+    (folder / "scenarios.toml").write_text("not = [valid", encoding="utf-8")
+
+    response = rig.client.get("/")
+
+    assert response.status_code == 500
+    assert "scenario list could not be read" in response.text
+
+
+# endregion
+
+# region GET /sessions/{id}
+
+
+def test_show_session_renders_turns_with_editable_learner_text(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.model.queue(ANSWER)
+    rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Ich möchte Kaffee"}, headers=ORIGIN)
+
+    page = rig.client.get(f"/sessions/{session_id}").text
+
+    assert OPENING in page
+    assert ANSWER in page
+    assert "/turns/" in page
+    assert "hx-patch" in page
+    assert "Ich möchte Kaffee" in page
+    assert "Explain in English" in page
+
+
+def test_show_session_unknown_id_is_404(rig: Rig) -> None:
+    response = rig.client.get("/sessions/999")
+
+    assert response.status_code == 404
+    assert "does not exist" in response.text
+
+
+def test_show_session_reviewed_is_read_only(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.store.add_turn(session_id, role="learner", text="Hallo")
+    rig.store.end_session(session_id)
+    rig.store.set_session_status(session_id, "reviewing", expected="ended")
+
+    page = rig.client.get(f"/sessions/{session_id}").text
+
+    assert "hx-patch" not in page
+    assert "can no longer be edited" in page
+
+
+# endregion
+
+# region POST /sessions/{id}/turns
+
+
+def test_add_turn_stores_learner_turn_and_reply(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.model.queue(ANSWER)
+
+    response = rig.client.post(
+        f"/sessions/{session_id}/turns", data={"text": "  Ich möchte Kaffee  "}, headers=ORIGIN, follow_redirects=False
+    )
+
+    assert response.status_code == 303
+    learner, partner = rig.store.list_turns(session_id)[1:]
+    assert (learner.role, learner.input_mode, learner.text_heard, learner.text_final) == (
+        "learner",
+        "typed",
+        "Ich möchte Kaffee",
+        "Ich möchte Kaffee",
+    )
+    assert (partner.role, partner.text_final) == ("partner", ANSWER)
+    assert partner.llm_ms is not None
+
+
+def test_add_turn_htmx_returns_conversation_fragment(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.model.queue(ANSWER)
+
+    response = rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Kaffee, bitte"}, headers=HTMX)
+
+    assert response.status_code == 200
+    assert response.text.lstrip().startswith('<div id="conversation">')
+    assert ANSWER in response.text
+    assert "<html" not in response.text
+
+
+@pytest.mark.parametrize("text", ["", "   ", "x" * (MAX_TURN_CHARS + 1)])
+def test_add_turn_empty_or_too_long_rejected_with_message(rig: Rig, text: str) -> None:
+    session_id = _start(rig)
+
+    response = rig.client.post(f"/sessions/{session_id}/turns", data={"text": text}, headers=HTMX)
+
+    assert response.status_code == 422
+    assert response.headers["x-fragment"] == "1"
+    assert "Write something first" in response.text or "too long" in response.text
+    assert len(rig.store.list_turns(session_id)) == 1
+    assert len(rig.model.calls) == 1
+
+
+def test_add_turn_model_down_keeps_turn_and_retry_replies(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.model.queue(ModelError("Ollama is not running"))
+
+    failed = rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Kaffee, bitte"}, headers=HTMX)
+
+    assert failed.status_code == 502
+    assert "could not answer: Ollama is not running" in failed.text
+    assert "Try again" in failed.text
+    assert [t.role for t in rig.store.list_turns(session_id)] == ["partner", "learner"]
+
+    rig.model.queue(ANSWER)
+    retried = rig.client.post(f"/sessions/{session_id}/reply", headers=HTMX)
+    assert retried.status_code == 200
+    assert [t.text_final for t in rig.store.list_turns(session_id)][-1] == ANSWER
+
+
+def test_add_turn_model_down_without_htmx_shows_full_page(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.model.queue(ModelError("down"))
+
+    response = rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Hallo"}, headers=ORIGIN)
+
+    assert response.status_code == 502
+    assert "<html" in response.text
+    assert "could not answer" in response.text
+
+
+def test_add_turn_ended_session_refused(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.store.end_session(session_id)
+
+    response = rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Hallo"}, headers=ORIGIN)
+
+    assert response.status_code == 409
+    assert len(rig.store.list_turns(session_id)) == 1
+
+
+def test_add_turn_unknown_session_is_404(rig: Rig) -> None:
+    assert rig.client.post("/sessions/99/turns", data={"text": "Hallo"}, headers=ORIGIN).status_code == 404
+
+
+def test_add_turn_reply_prompt_follows_recast_setting(rig: Rig) -> None:
+    off = _start(rig, recasts=False)
+    rig.model.queue(ANSWER)
+    rig.client.post(f"/sessions/{off}/turns", data={"text": "Hallo"}, headers=ORIGIN)
+    rig.client.post(f"/sessions/{off}/end", headers=ORIGIN)
+    on = _start(rig, recasts=True)
+
+    prompt_off = rig.model.calls[0].messages[0]["content"]
+    prompt_on = rig.model.calls[2].messages[0]["content"]
+    assert prompt_off == rig.model.calls[1].messages[0]["content"]
+    assert prompt_on != prompt_off
+    assert rig.model.calls[1].model == rig.store.get_session(on).live_model
+
+
+def test_retry_reply_when_partner_already_answered_is_409(rig: Rig) -> None:
+    session_id = _start(rig)
+
+    assert rig.client.post(f"/sessions/{session_id}/reply", headers=ORIGIN).status_code == 409
+
+
+# endregion
+
+# region PATCH /turns/{id}
+
+
+def test_edit_turn_updates_text_final_and_never_replies(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.model.queue(ANSWER)
+    rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Ich habe gegangen"}, headers=ORIGIN)
+    calls = len(rig.model.calls)
+    learner = rig.store.list_turns(session_id)[1]
+
+    response = rig.client.patch(f"/turns/{learner.id}", data={"text": "Ich bin gegangen"}, headers=HTMX)
+
+    assert response.status_code == 200
+    assert "Saved." in response.text
+    edited = rig.store.get_turn(learner.id)
+    assert (edited.text_final, edited.text_heard) == ("Ich bin gegangen", "Ich habe gegangen")
+    assert len(rig.model.calls) == calls
+    assert len(rig.store.list_turns(session_id)) == 3
+
+
+@pytest.mark.parametrize("text", ["", "x" * (MAX_TURN_CHARS + 1)])
+def test_edit_turn_empty_or_too_long_rejected(rig: Rig, text: str) -> None:
+    session_id = _start(rig)
+    rig.store.add_turn(session_id, role="learner", text="Hallo")
+    turn = rig.store.list_turns(session_id)[1]
+
+    response = rig.client.patch(f"/turns/{turn.id}", data={"text": text}, headers=HTMX)
+
+    assert response.status_code == 422
+    assert response.headers["x-fragment"] == "1"
+    assert rig.store.get_turn(turn.id).text_final == "Hallo"
+
+
+@pytest.mark.parametrize("status", ["reviewing", "reviewed"])
+def test_edit_turn_refused_during_and_after_review(rig: Rig, status: str) -> None:
+    session_id = _start(rig)
+    turn = rig.store.add_turn(session_id, role="learner", text="Hallo")
+    rig.store.end_session(session_id)
+    rig.store.set_session_status(session_id, "reviewing", expected="ended")
+    if status == "reviewed":
+        rig.store.set_session_status(session_id, "reviewed", expected="reviewing")
+
+    response = rig.client.patch(f"/turns/{turn.id}", data={"text": "Neu"}, headers=HTMX)
+
+    assert response.status_code == 409
+    assert response.headers["x-fragment"] == "1"
+    assert rig.store.get_turn(turn.id).text_final == "Hallo"
+
+
+def test_edit_turn_partner_turn_refused(rig: Rig) -> None:
+    session_id = _start(rig)
+    partner = rig.store.list_turns(session_id)[0]
+
+    assert rig.client.patch(f"/turns/{partner.id}", data={"text": "x"}, headers=HTMX).status_code == 409
+
+
+def test_edit_turn_allowed_after_end(rig: Rig) -> None:
+    session_id = _start(rig)
+    turn = rig.store.add_turn(session_id, role="learner", text="Hallo")
+    rig.client.post(f"/sessions/{session_id}/end", headers=ORIGIN)
+
+    assert rig.client.patch(f"/turns/{turn.id}", data={"text": "Hallo!"}, headers=HTMX).status_code == 200
+
+
+def test_edit_turn_unknown_is_404(rig: Rig) -> None:
+    assert rig.client.patch("/turns/999", data={"text": "x"}, headers=HTMX).status_code == 404
+
+
+# endregion
+
+# region POST /sessions/{id}/help/{kind}
+
+
+def test_help_explain_shows_answer_inline_without_storing_a_turn(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.model.queue("The partner asks what you want to drink.")
+
+    response = rig.client.post(f"/sessions/{session_id}/help/explain", headers=HTMX)
+
+    assert response.status_code == 200
+    assert "The partner asks what you want to drink." in response.text
+    assert len(rig.store.list_turns(session_id)) == 1
+    assert OPENING in rig.model.calls[-1].messages[-1]["content"]
+
+
+def test_help_simpler_without_htmx_renders_page(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.model.queue("Was trinken Sie?")
+
+    response = rig.client.post(f"/sessions/{session_id}/help/simpler", headers=ORIGIN)
+
+    assert "<html" in response.text
+    assert "Was trinken Sie?" in response.text
+
+
+def test_help_unknown_kind_is_404(rig: Rig) -> None:
+    session_id = _start(rig)
+
+    assert rig.client.post(f"/sessions/{session_id}/help/dance", headers=ORIGIN).status_code == 404
+
+
+def test_help_without_partner_reply_is_409(rig: Rig) -> None:
+    session = rig.store.start_session(level="A2", scenario_key=None, live_model="m")
+
+    response = rig.client.post(f"/sessions/{session.id}/help/explain", headers=HTMX)
+
+    assert response.status_code == 409
+    assert "no reply to help with" in response.text
+
+
+def test_help_model_down_shows_message(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.model.queue(ModelError("down"))
+
+    response = rig.client.post(f"/sessions/{session_id}/help/explain", headers=HTMX)
+
+    assert response.status_code == 502
+    assert "help could not be written" in response.text
+
+
+def test_help_ended_session_refused(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.store.end_session(session_id)
+
+    assert rig.client.post(f"/sessions/{session_id}/help/explain", headers=ORIGIN).status_code == 409
+
+
+# endregion
+
+# region POST /sessions/{id}/end
+
+
+def test_end_session_sets_ended_and_shows_editable_transcript(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.store.add_turn(session_id, role="learner", text="Hallo")
+
+    response = rig.client.post(f"/sessions/{session_id}/end", headers=ORIGIN)
+
+    assert response.status_code == 200
+    assert rig.store.get_session(session_id).status == "ended"
+    assert "hx-patch" in response.text
+    assert "Start review" in response.text
+    assert "disabled" in response.text
+    assert rig.client.get("/").text.count(f"/sessions/{session_id}") >= 1
+
+
+def test_end_session_twice_is_409(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.client.post(f"/sessions/{session_id}/end", headers=ORIGIN)
+
+    assert rig.client.post(f"/sessions/{session_id}/end", headers=ORIGIN).status_code == 409
+
+
+def test_end_session_unknown_is_404(rig: Rig) -> None:
+    assert rig.client.post("/sessions/99/end", headers=ORIGIN).status_code == 404
+
+
+def test_state_changing_route_with_foreign_origin_refused(rig: Rig) -> None:
+    session_id = _start(rig)
+
+    response = rig.client.post(f"/sessions/{session_id}/end", headers={"Origin": "http://evil.example"})
+
+    assert response.status_code == 403
+    assert rig.store.get_session(session_id).status == "active"
+
+
+# endregion

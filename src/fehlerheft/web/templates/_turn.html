@@ -1,0 +1,14 @@
+<li id="turn-{{ turn.id }}" class="turn {{ turn.role }}">
+  {% if turn.role == 'learner' and editable %}
+  <form hx-patch="{{ url_for('edit_turn', turn_id=turn.id) }}" hx-target="#turn-{{ turn.id }}" hx-swap="outerHTML">
+    <label for="edit-{{ turn.id }}">You (edit the text the review will read)</label>
+    <textarea id="edit-{{ turn.id }}" name="text" rows="2">{{ turn.text_final }}</textarea>
+    <button type="submit">Save</button>
+    {% if saved %}<span role="status">Saved.</span>{% endif %}
+    {% if error %}<span role="alert" class="error">{{ error }}</span>{% endif %}
+  </form>
+  {% else %}
+  <span class="who">{{ 'You' if turn.role == 'learner' else 'Partner' }}:</span> {{ turn.text_final }}
+  {% if error %}<span role="alert" class="error">{{ error }}</span>{% endif %}
+  {% endif %}
+</li>

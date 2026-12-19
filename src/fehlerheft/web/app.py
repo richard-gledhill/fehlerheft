@@ -1,7 +1,7 @@
 """The web app factory, its request guards and the ``serve`` entry point (FR9, NFR1, NFR2).
 
 Every collaborator (settings, store, chat model) is injected into :func:`create_app`, so tests build the app with
-fakes. Routes arrive with the Phase 1 session and review tasks; this module owns what they all share: templates, static
+fakes. The session routes live in ``web.sessions``; this module owns what they all share: templates, static
 files, the Host and Origin checks, and the error pages.
 """
 
@@ -18,14 +18,14 @@ import jinja2
 import uvicorn
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException
 
 from fehlerheft import config
 from fehlerheft.models import ChatModel, OllamaChatModel
-from fehlerheft.store import Store
+from fehlerheft.store import ConflictError, NotFoundError, Store
+from fehlerheft.web import sessions
 
 __all__ = ["create_app", "serve"]
 
@@ -90,7 +90,17 @@ def create_app(settings: config.Settings, store: Store, chat_model: ChatModel) -
     @app.exception_handler(HTTPException)
     async def http_error(request: Request, exc: Exception) -> Response:
         status = exc.status_code if isinstance(exc, HTTPException) else 500
+        if isinstance(exc, sessions.Refusal):
+            return _error_page(request, status, str(exc.detail))
         return _error_page(request, status, _STATUS_MESSAGES.get(status, "Something went wrong."))
+
+    @app.exception_handler(NotFoundError)
+    async def not_found(request: Request, exc: Exception) -> Response:
+        return _error_page(request, 404, _STATUS_MESSAGES[404])
+
+    @app.exception_handler(ConflictError)
+    async def conflict(request: Request, exc: Exception) -> Response:
+        return _error_page(request, 409, _STATUS_MESSAGES[409])
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, exc: Exception) -> Response:
@@ -101,9 +111,7 @@ def create_app(settings: config.Settings, store: Store, chat_model: ChatModel) -
         _logger.error("Unhandled error on %s %s", request.method, request.url.path, exc_info=exc)
         return _error_page(request, 500, "Something went wrong inside Fehlerheft.")
 
-    @app.get("/", response_class=HTMLResponse, name="start_page")
-    async def start_page(request: Request) -> Response:
-        return _templates(request).TemplateResponse(request, "index.html")
+    app.include_router(sessions.router)
 
     return app
 
