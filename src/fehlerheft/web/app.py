@@ -25,7 +25,7 @@ from starlette.exceptions import HTTPException
 from fehlerheft import config
 from fehlerheft.models import ChatModel, OllamaChatModel
 from fehlerheft.store import ConflictError, NotFoundError, Store
-from fehlerheft.web import sessions
+from fehlerheft.web import reviews, sessions
 
 __all__ = ["create_app", "serve"]
 
@@ -46,7 +46,12 @@ RunServer = Callable[[FastAPI, str, int, Callable[[], None]], None]
 # region Public API
 
 
-def create_app(settings: config.Settings, store: Store, chat_model: ChatModel) -> FastAPI:
+def create_app(
+    settings: config.Settings,
+    store: Store,
+    chat_model: ChatModel,
+    review_runner: reviews.ReviewRunner = reviews.thread_runner,
+) -> FastAPI:
     """Build the web app.
 
     Interrupted reviews (sessions left ``reviewing`` by a stopped server) are moved to ``review_failed`` here, so every
@@ -56,15 +61,18 @@ def create_app(settings: config.Settings, store: Store, chat_model: ChatModel) -
         settings: The effective settings; the port decides which ``Host`` and ``Origin`` values are accepted.
         store: The learner's database.
         chat_model: The language model adapter used for the partner and the review.
+        review_runner: Runs the review job; a background thread by default, tests pass a synchronous runner.
 
     Returns:
-        The FastAPI app, with ``settings``, ``store``, ``chat_model`` and ``templates`` on ``app.state``.
+        The FastAPI app, with ``settings``, ``store``, ``chat_model``, ``review_runner`` and ``templates`` on ``app.state``.
     """
     store.fail_interrupted_reviews()
     app = FastAPI(title="Fehlerheft", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings = settings
     app.state.store = store
     app.state.chat_model = chat_model
+    app.state.review_runner = review_runner
+    app.state.review_lock = threading.Lock()
     environment = jinja2.Environment(
         loader=jinja2.FileSystemLoader(_WEB_DIR / "templates"), autoescape=jinja2.select_autoescape(["html"])
     )
@@ -112,6 +120,7 @@ def create_app(settings: config.Settings, store: Store, chat_model: ChatModel) -
         return _error_page(request, 500, "Something went wrong inside Fehlerheft.")
 
     app.include_router(sessions.router)
+    app.include_router(reviews.router)
 
     return app
 

@@ -67,3 +67,7 @@ _Avoid_: Rule, weakness, error type
 **Focus pattern**:
 One of the learner's most frequent unmastered patterns, which the next session's partner is steered towards giving natural chances to practise, without naming it.
 _Avoid_: Target, goal, drill (drills are a later feature)
+
+**Correct use**:
+A learner turn in which the learner used a focus pattern correctly, found by the review and counted once per pattern per session; enough of them since the last accepted mistake master the pattern.
+_Avoid_: Success, hit, point

@@ -1,0 +1,26 @@
+<div id="review"{% if session.status == 'reviewing' %} hx-get="{{ url_for('show_review', session_id=session.id) }}"
+     hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+  {% if session.status == 'reviewing' %}
+  <p role="status">The review is running. This page updates when it is done.</p>
+  {% elif session.status == 'review_failed' %}
+  <p role="alert" class="error">The review failed: {{ session.review_error }}</p>
+  <form method="post" action="{{ url_for('start_review', session_id=session.id) }}"
+        hx-post="{{ url_for('start_review', session_id=session.id) }}" hx-swap="none"
+        hx-sync="this:drop" hx-disabled-elt="find button">
+    <button type="submit">Try the review again</button>
+  </form>
+  {% elif session.status == 'reviewed' %}
+  {% if duration %}<p class="duration">The review took {{ duration }}.</p>{% endif %}
+  {% if items %}
+  <p>Accept the mistakes that are real and reject the rest. You can change your mind.</p>
+  <ol class="mistakes">
+    {% for item in items %}{% include "_mistake.html" %}{% endfor %}
+  </ol>
+  {% else %}
+  <p>No mistakes were found in this session.</p>
+  {% endif %}
+  {% else %}
+  <p>This session has not been reviewed yet. <a href="{{ url_for('show_session', session_id=session.id) }}">Go to the transcript</a>
+    to correct your turns and start the review.</p>
+  {% endif %}
+</div>

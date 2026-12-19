@@ -1,0 +1,23 @@
+<li id="mistake-{{ item.mistake.id }}" class="mistake {{ item.mistake.status }}">
+  <p class="sentence">You wrote: {{ item.before }}{% if item.span_found %}<mark>{{ item.span }}</mark>{% endif %}{{ item.after }}</p>
+  {% if not item.span_found %}<p>The part to change: <mark>{{ item.span }}</mark></p>{% endif %}
+  <p>Better: {{ item.mistake.corrected_sentence }}</p>
+  <p class="category">{{ item.category_name }}</p>
+  <p>{{ item.mistake.explanation_en }}</p>
+  <p class="decision">
+    {% if item.mistake.status == 'accepted' %}<strong>Accepted</strong>
+    {% elif item.mistake.status == 'rejected' %}<strong>Rejected</strong>
+    {% else %}Not decided yet{% endif %}
+  </p>
+  <div class="decide">
+    {% for choice, label in (('accepted', 'Accept'), ('rejected', 'Reject')) %}
+    {% if item.mistake.status != choice %}
+    <form hx-patch="{{ url_for('decide_mistake', mistake_id=item.mistake.id) }}" hx-target="#mistake-{{ item.mistake.id }}"
+          hx-swap="outerHTML" hx-sync="closest li:drop" hx-disabled-elt="find button">
+      <input type="hidden" name="status" value="{{ choice }}">
+      <button type="submit">{{ label }}</button>
+    </form>
+    {% endif %}
+    {% endfor %}
+  </div>
+</li>

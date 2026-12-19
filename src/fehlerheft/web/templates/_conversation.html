@@ -37,8 +37,13 @@
     </form>
   {% elif editable %}
     <p>The session has ended. Correct any of your turns above if the text is wrong, then start the review.</p>
-    <button type="button" disabled aria-disabled="true" title="The review arrives in the next step">Start review</button>
+    <form method="post" action="{{ url_for('start_review', session_id=session.id) }}"
+          hx-post="{{ url_for('start_review', session_id=session.id) }}" hx-swap="none"
+          hx-sync="this:drop" hx-disabled-elt="find button">
+      <button type="submit">{{ 'Try the review again' if session.status == 'review_failed' else 'Start review' }}</button>
+    </form>
   {% else %}
-    <p>This session can no longer be edited.</p>
+    <p>This session can no longer be edited.
+      <a href="{{ url_for('show_review', session_id=session.id) }}">See the review</a>.</p>
   {% endif %}
 </div>
