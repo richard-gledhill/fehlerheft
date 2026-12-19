@@ -114,7 +114,13 @@ Ollama must be running with the live model pulled. On the start page choose your
 and whether the partner uses recasts, then hold a typed conversation: the partner opens in German at your level, you
 type your turns, and "Try again" retries if the model failed. You can correct any of your turns (this changes only
 what the review will read, never the conversation), and ask for "Explain in English" or "Say it more simply" after a
-partner reply. "End session" shows the transcript. The mistake review arrives in a later step; speaking is Phase 2.
+partner reply. "End session" shows the transcript, where you can make last edits and press "Start review". The review
+runs in the background; its page then lists each proposed mistake for you to accept or reject (you can change your
+mind), shows how long the review took, and offers a retry if it failed. "Patterns" shows your accepted mistakes per
+category and each pattern's times wrong, times right and whether it is mastered. Your top patterns (`focus_count`,
+ranked by count and recency; `recency_half_life_days`) are woven into your next session without being named, and a
+pattern is mastered after `mastery_threshold` correct uses since your last accepted mistake; `review_threshold` is the
+confidence a proposed mistake needs to be shown. Speaking is Phase 2.
 See [docs/how-to-use.md](https://github.com/richard-gledhill/fehlerheft/blob/main/docs/how-to-use.md) for a walkthrough.
 
 Check your local setup:
