@@ -1,39 +1,58 @@
-"""Review: find the mistakes in a learner's sentence with the review model (FR3, FR3.1, NFR6).
+"""Review: find the mistakes in a learner's turns with the review model (FR3, FR3.1, FR4, FR4.2, NFR5, NFR6).
 
-Phase 0 reviews one sentence at a time, which is what the correction evaluation needs. Phase 1 adds context from
-earlier turns, pattern keys and focus-pattern uses on top of :func:`review_sentence`.
+:func:`review_session` reviews every learner turn of a session, each turn's final text with the partner turn before
+it as context, and returns a :class:`~fehlerheft.store.ReviewResult` for :meth:`~fehlerheft.store.Store.record_review`.
+:func:`review_turn` reviews one turn; :func:`review_sentence` is the Phase 0 single-sentence review the correction
+evaluation still calls.
 
 The model is asked for structured output (:data:`REVIEW_SCHEMA`) and its reply is then checked here, because a local
 model can still return something unusable. A reply that is not JSON or breaks the schema raises
 :class:`ReviewError`. Single suggestions that are well formed but unusable are dropped and logged instead, so one
 bad item does not lose the rest: an unknown category, an ``original_span`` that is not in the sentence, a
 correction that changes nothing, or a confidence below the threshold (NFR6: when unsure, omit).
+
+**Pattern identity (SPEC.md §4).** The model picks a known ``pattern_key`` or proposes a new one. The key is
+slugified, then compared with every known pattern of the mistake's category, zero-count ones and those proposed
+earlier in the same review included: key against key, and the proposed description against known descriptions. A
+``difflib`` ratio of at least :data:`SIMILARITY_THRESHOLD` on either reuses the known key, so near-duplicates merge.
+A key that is empty after slugifying, or that names a pattern of another category, makes the suggestion invalid:
+it is dropped and logged. The prompt lists only patterns with at least one accepted mistake.
 """
 
 from __future__ import annotations
 
+import difflib
 import functools
 import json
 import logging
 import re
+import unicodedata
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from importlib import resources
 from string import Template
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from pydantic.json_schema import SkipJsonSchema
 
-from fehlerheft.languages import LEVELS, Category
+from fehlerheft.config import Settings
+from fehlerheft.languages import LEVELS, Category, load_categories
 from fehlerheft.models import ChatMessage, ChatModel, ModelError, Think
+from fehlerheft.store import NewPattern, Pattern, ProposedMistake, ReviewResult, Store, Turn
 
 __all__ = [
     "DEFAULT_CONFIDENCE_THRESHOLD",
     "REVIEW_SCHEMA",
+    "SIMILARITY_THRESHOLD",
+    "KnownPattern",
     "Mistake",
     "ReviewError",
     "ReviewReply",
+    "TurnReview",
     "build_review_messages",
     "review_sentence",
+    "review_session",
+    "review_turn",
 ]
 
 _logger = logging.getLogger(__name__)
@@ -41,9 +60,20 @@ _logger = logging.getLogger(__name__)
 # region Constants and types
 
 DEFAULT_CONFIDENCE_THRESHOLD = 0.7
+SIMILARITY_THRESHOLD = 0.85
+"""``difflib.SequenceMatcher`` ratio at or above which a proposed pattern reuses a known one."""
 _PROMPT_FILE = "review.md"
 _HEADER_COMMENT = re.compile(r"\A\s*<!--.*?-->\s*", re.DOTALL)
 _MAX_REPORTED_ERRORS = 3
+_MAX_KEY_LENGTH = 60
+_TRANSLITERATION = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"})
+_NOT_SLUG = re.compile(r"[^a-z0-9]+")
+_NO_CONTEXT = "There is no earlier line from the partner: the sentence opens the conversation or stands alone."
+_NO_PATTERNS = "None yet. Propose a new pattern for each mistake."
+_NO_FOCUS = 'None for this session, so "correct_uses" is always [].'
+
+KnownPattern = Pattern | NewPattern
+"""A pattern the identity check compares against: a stored one, or one proposed earlier in the same review."""
 
 
 class Mistake(BaseModel):
@@ -54,32 +84,59 @@ class Mistake(BaseModel):
         corrected_span: What replaces ``original_span``.
         corrected_sentence: The whole sentence with this one error corrected.
         category_key: Key of a :class:`~fehlerheft.languages.Category`.
+        pattern_key: The recurring pattern: a known key, or a new one the model proposes. :func:`review_turn`
+            replaces it with the resolved key.
+        pattern_description: For a new pattern, the rule in one line of English; empty for a known pattern.
+        example_correct: For a new pattern, a short correct German example; empty for a known pattern.
         explanation_en: One or two sentences in English.
         confidence: The model's confidence that this is a real error, from 0 to 1.
-        pattern_key: The recurring pattern this mistake belongs to; filled in Phase 1, so not asked of the model yet.
     """
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    model_config = ConfigDict(extra="forbid", frozen=True, json_schema_serialization_defaults_required=True)
 
     original_span: str = Field(min_length=1)
     corrected_span: str = Field(min_length=1)
     corrected_sentence: str = Field(min_length=1)
     category_key: str = Field(min_length=1)
+    pattern_key: str = ""
+    pattern_description: str = ""
+    example_correct: str = ""
     explanation_en: str = Field(min_length=1)
     confidence: float = Field(ge=0.0, le=1.0)
-    pattern_key: SkipJsonSchema[str | None] = None
 
 
 class ReviewReply(BaseModel):
-    """The whole reply the review model must give: an empty ``mistakes`` list means the sentence is correct."""
+    """The whole reply the review model must give.
 
-    model_config = ConfigDict(extra="forbid")
+    An empty ``mistakes`` list means the sentence is correct; ``correct_uses`` holds the focus pattern keys the
+    sentence uses correctly.
+    """
+
+    model_config = ConfigDict(extra="forbid", json_schema_serialization_defaults_required=True)
 
     mistakes: list[Mistake]
+    correct_uses: list[str] = Field(default_factory=list)
 
 
-REVIEW_SCHEMA: dict[str, Any] = ReviewReply.model_json_schema()
-"""JSON schema passed to the chat model for structured output."""
+REVIEW_SCHEMA: dict[str, Any] = ReviewReply.model_json_schema(mode="serialization")
+"""JSON schema passed to the chat model for structured output; every field is required of the model, but a reply
+that leaves out the pattern fields or ``correct_uses`` still parses (its mistakes then have no pattern)."""
+
+
+@dataclass(frozen=True)
+class TurnReview:
+    """What :func:`review_turn` found in one learner turn.
+
+    Attributes:
+        mistakes: The usable mistakes, each with its resolved ``pattern_key``.
+        new_patterns: Patterns this turn introduced, to be created with zero counts.
+        correct_uses: Focus pattern keys the turn used correctly, each at most once.
+    """
+
+    mistakes: list[Mistake] = field(default_factory=list)
+    new_patterns: list[NewPattern] = field(default_factory=list)
+    correct_uses: list[str] = field(default_factory=list)
+
 
 # endregion
 
@@ -87,7 +144,7 @@ REVIEW_SCHEMA: dict[str, Any] = ReviewReply.model_json_schema()
 
 
 class ReviewError(ModelError):
-    """The review model's reply could not be used; the message says why."""
+    """The review could not be completed: an unusable reply, or a turn that failed twice; the message says why."""
 
 
 # endregion
@@ -95,18 +152,151 @@ class ReviewError(ModelError):
 # region Public API
 
 
+def review_session(
+    chat_model: ChatModel,
+    store: Store,
+    settings: Settings,
+    session_id: int,
+    *,
+    categories: Sequence[Category] | None = None,
+    keep_alive: str | int | None = None,
+) -> ReviewResult:
+    """Review every learner turn of a session and return what :meth:`Store.record_review` needs.
+
+    Each learner turn's ``text_final`` is reviewed with the partner turn before it as context, using the session's
+    stored focus patterns and the patterns already in the store. A turn whose review fails is retried once; a second
+    failure fails the whole review. Nothing is stored here: the caller passes the result to ``record_review``.
+
+    Args:
+        chat_model: The review model's backend.
+        store: The learner's store, read only.
+        settings: ``review_model``, ``review_threshold``, ``think`` and the language data location.
+        session_id: The session to review.
+        categories: The categories to use; loaded from ``settings`` when not given.
+        keep_alive: Passed through to ``chat_model``.
+
+    Returns:
+        The proposed mistakes, new patterns and correct uses, with ``review_model`` set.
+
+    Raises:
+        NotFoundError: The session does not exist.
+        ReviewError: A turn could not be reviewed in two attempts.
+        CategoryError: The categories could not be loaded.
+    """
+    session = store.get_session(session_id)
+    if categories is None:
+        categories = load_categories(settings.language, settings.language_override_dir)
+    focus = [p for p in (store.get_pattern(k) for k in store.session_focus(session_id)) if p is not None]
+    known: dict[str, list[KnownPattern]] = {}
+    for pattern in store.list_patterns():
+        known.setdefault(pattern.category_key, []).append(pattern)
+    mistakes: list[ProposedMistake] = []
+    new_patterns: list[NewPattern] = []
+    correct_uses: list[str] = []
+    for turn, previous in _learner_turns(store.list_turns(session_id)):
+        found = _review_with_retry(
+            chat_model,
+            turn,
+            previous,
+            session.level,
+            categories,
+            known,
+            focus,
+            settings,
+            keep_alive,
+        )
+        mistakes.extend(_proposed(turn.id, mistake) for mistake in found.mistakes)
+        for proposed in found.new_patterns:
+            known.setdefault(proposed.category_key, []).append(proposed)
+        new_patterns.extend(found.new_patterns)
+        correct_uses.extend(found.correct_uses)
+    return ReviewResult(mistakes, new_patterns, correct_uses, settings.review_model)
+
+
+def review_turn(
+    chat_model: ChatModel,
+    turn_text: str,
+    previous_partner_text: str | None,
+    level: str,
+    categories: Sequence[Category],
+    patterns_by_category: Mapping[str, Sequence[KnownPattern]],
+    focus_patterns: Sequence[Pattern],
+    threshold: float = DEFAULT_CONFIDENCE_THRESHOLD,
+    *,
+    model: str,
+    keep_alive: str | int | None = None,
+    think: Think = False,
+) -> TurnReview:
+    """Ask the review model for the mistakes in one learner turn and resolve their patterns.
+
+    Args:
+        chat_model: The review model's backend.
+        turn_text: The learner turn's final text.
+        previous_partner_text: The partner turn before it, sent as context; ``None`` when there is none.
+        level: The learner's level, one of :data:`LEVELS`.
+        categories: The categories the model may use; suggestions with any other key are dropped.
+        patterns_by_category: Every known pattern by category key: stored ones (zero-count included) and ones
+            proposed earlier in the same review. Only stored patterns with at least one accepted mistake are listed
+            in the prompt; all of them are used to merge near-duplicate keys.
+        focus_patterns: The session's focus patterns; only their keys are kept as correct uses.
+        threshold: Minimum confidence to keep a suggestion, from 0 to 1.
+        model: Model name passed to ``chat_model``.
+        keep_alive: Passed through to ``chat_model``.
+        think: Thinking mode passed through to ``chat_model``; off by default.
+
+    Returns:
+        The usable mistakes with resolved pattern keys, the new patterns they need and the correct uses.
+
+    Raises:
+        ValueError: ``level``, ``categories`` or ``threshold`` is invalid.
+        ReviewError: The reply is not JSON or does not match :data:`REVIEW_SCHEMA`.
+        ModelError: The backend failed.
+    """
+    _check_threshold(threshold)
+    if not turn_text.strip():
+        return TurnReview()
+    messages = build_review_messages(
+        turn_text,
+        level,
+        categories,
+        previous_partner_text=previous_partner_text,
+        patterns_by_category=patterns_by_category,
+        focus_patterns=focus_patterns,
+    )
+    reply = _ask(chat_model, messages, model, keep_alive, think)
+    known_categories = {category.key for category in categories}
+    working = {key: list(patterns) for key, patterns in patterns_by_category.items()}
+    result = TurnReview()
+    for mistake in reply.mistakes:
+        if not _keep(mistake, turn_text, known_categories, threshold):
+            continue
+        resolved = _resolve_pattern(mistake, working)
+        if resolved is None:
+            continue
+        key, new_pattern = resolved
+        result.mistakes.append(mistake.model_copy(update={"pattern_key": key}))
+        if new_pattern is not None:
+            working.setdefault(new_pattern.category_key, []).append(new_pattern)
+            result.new_patterns.append(new_pattern)
+    result.correct_uses.extend(_correct_uses(reply.correct_uses, focus_patterns, result.mistakes))
+    return result
+
+
 def review_sentence(
     chat_model: ChatModel,
     sentence: str,
     level: str,
-    categories: list[Category],
+    categories: Sequence[Category],
     threshold: float = DEFAULT_CONFIDENCE_THRESHOLD,
     *,
     model: str,
     keep_alive: str | int | None = None,
     think: Think = False,
 ) -> list[Mistake]:
-    """Ask the review model for the mistakes in one sentence.
+    """Ask the review model for the mistakes in one sentence, without context or patterns.
+
+    The Phase 0 review the correction evaluation calls: patterns are not resolved, so each mistake keeps the
+    ``pattern_key`` the model gave.
 
     Args:
         chat_model: The review model's backend.
@@ -126,25 +316,34 @@ def review_sentence(
         ReviewError: The reply is not JSON or does not match :data:`REVIEW_SCHEMA`.
         ModelError: The backend failed.
     """
-    if not 0.0 <= threshold <= 1.0:
-        msg = f"Confidence threshold must be between 0 and 1, not {threshold}."
-        raise ValueError(msg)
+    _check_threshold(threshold)
     if not sentence.strip():
         return []
     messages = build_review_messages(sentence, level, categories)
-    text = chat_model.chat(messages, model=model, schema=REVIEW_SCHEMA, keep_alive=keep_alive, think=think)
-    reply = _parse_reply(text)
+    reply = _ask(chat_model, messages, model, keep_alive, think)
     known = {category.key for category in categories}
     return [mistake for mistake in reply.mistakes if _keep(mistake, sentence, known, threshold)]
 
 
-def build_review_messages(sentence: str, level: str, categories: list[Category]) -> list[ChatMessage]:
+def build_review_messages(
+    sentence: str,
+    level: str,
+    categories: Sequence[Category],
+    *,
+    previous_partner_text: str | None = None,
+    patterns_by_category: Mapping[str, Sequence[KnownPattern]] | None = None,
+    focus_patterns: Sequence[Pattern] = (),
+) -> list[ChatMessage]:
     """Build the chat messages for reviewing one sentence: the filled review prompt, then the sentence.
 
     Args:
         sentence: The learner's sentence.
         level: The learner's level, one of :data:`LEVELS`.
         categories: The categories to offer the model.
+        previous_partner_text: The partner's line before the sentence, given as context.
+        patterns_by_category: Known patterns by category key; only stored patterns with at least one accepted
+            mistake are listed.
+        focus_patterns: The session's focus patterns, whose correct uses the model reports.
 
     Returns:
         A system message with the prompt and a user message with the sentence.
@@ -158,8 +357,13 @@ def build_review_messages(sentence: str, level: str, categories: list[Category])
     if not categories:
         msg = "At least one category is needed to review a sentence."
         raise ValueError(msg)
-    listing = "\n".join(f"- {c.key}: {c.name}. {c.description}" for c in categories)
-    prompt = Template(_prompt_template()).substitute(level=level, categories=listing)
+    prompt = Template(_prompt_template()).substitute(
+        level=level,
+        context=_context(previous_partner_text),
+        categories="\n".join(f"- {c.key}: {c.name}. {c.description}" for c in categories),
+        patterns=_pattern_listing(categories, patterns_by_category or {}),
+        focus="\n".join(f"- {p.pattern_key}: {p.description_en}" for p in focus_patterns) or _NO_FOCUS,
+    )
     return [{"role": "system", "content": prompt}, {"role": "user", "content": sentence}]
 
 
@@ -172,6 +376,44 @@ def build_review_messages(sentence: str, level: str, categories: list[Category])
 def _prompt_template() -> str:
     text = resources.files("fehlerheft").joinpath("prompts", _PROMPT_FILE).read_text(encoding="utf-8")
     return _HEADER_COMMENT.sub("", text, count=1)
+
+
+def _check_threshold(threshold: float) -> None:
+    if not 0.0 <= threshold <= 1.0:
+        msg = f"Confidence threshold must be between 0 and 1, not {threshold}."
+        raise ValueError(msg)
+
+
+def _context(previous_partner_text: str | None) -> str:
+    if previous_partner_text is None or not previous_partner_text.strip():
+        return _NO_CONTEXT
+    line = " ".join(previous_partner_text.split())
+    return (
+        f"Just before it, the conversation partner said: „{line}“\n"
+        "Use that line only to understand what the learner meant. Do not review the partner's words: every "
+        "mistake must be in the learner's sentence."
+    )
+
+
+def _pattern_listing(categories: Sequence[Category], patterns_by_category: Mapping[str, Sequence[KnownPattern]]) -> str:
+    blocks = []
+    for category in categories:
+        listed = [
+            p
+            for p in patterns_by_category.get(category.key, ())
+            if isinstance(p, Pattern) and p.times_wrong > 0 and p.category_key == category.key
+        ]
+        if listed:
+            lines = "\n".join(f"  - {p.pattern_key}: {p.description_en}" for p in listed)
+            blocks.append(f"- {category.key}:\n{lines}")
+    return "\n".join(blocks) or _NO_PATTERNS
+
+
+def _ask(
+    chat_model: ChatModel, messages: list[ChatMessage], model: str, keep_alive: str | int | None, think: Think
+) -> ReviewReply:
+    text = chat_model.chat(messages, model=model, schema=REVIEW_SCHEMA, keep_alive=keep_alive, think=think)
+    return _parse_reply(text)
 
 
 def _parse_reply(text: str) -> ReviewReply:
@@ -214,6 +456,138 @@ def _keep(mistake: Mistake, sentence: str, known: set[str], threshold: float) ->
         )
         return False
     return True
+
+
+def _slugify(text: str) -> str:
+    folded = unicodedata.normalize("NFKD", text.lower().translate(_TRANSLITERATION))
+    ascii_only = folded.encode("ascii", "ignore").decode("ascii")
+    return _NOT_SLUG.sub("-", ascii_only).strip("-")[:_MAX_KEY_LENGTH].rstrip("-")
+
+
+def _normalise(text: str) -> str:
+    return " ".join(text.lower().split())
+
+
+def _ratio(a: str, b: str) -> float:
+    return difflib.SequenceMatcher(None, a, b).ratio()
+
+
+def _resolve_pattern(
+    mistake: Mistake, known: Mapping[str, Sequence[KnownPattern]]
+) -> tuple[str, NewPattern | None] | None:
+    """Return the pattern key for a mistake and, for a new pattern, the pattern to create; ``None`` if invalid."""
+    key = _slugify(mistake.pattern_key)
+    if not key:
+        _logger.warning("Dropped a suggestion without a usable pattern key %r: %r", mistake.pattern_key, mistake)
+        return None
+    category = mistake.category_key
+    for other, patterns in known.items():
+        if other != category and any(p.pattern_key == key for p in patterns):
+            _logger.warning(
+                "Dropped a suggestion whose pattern %r belongs to category %r, not %r", key, other, category
+            )
+            return None
+    candidates = known.get(category, ())
+    match = _closest(key, _normalise(mistake.pattern_description), candidates)
+    if match is not None:
+        if match != key:
+            _logger.info("Merged proposed pattern %r into the known pattern %r", key, match)
+        return match, None
+    new_pattern = NewPattern(
+        pattern_key=key,
+        category_key=category,
+        description_en=mistake.pattern_description.strip() or mistake.explanation_en,
+        example_correct=mistake.example_correct.strip() or mistake.corrected_sentence,
+    )
+    return key, new_pattern
+
+
+def _closest(key: str, description: str, candidates: Sequence[KnownPattern]) -> str | None:
+    best: tuple[float, str] | None = None
+    for pattern in candidates:
+        if pattern.pattern_key == key:
+            return key
+        score = _ratio(key, pattern.pattern_key)
+        if description:
+            score = max(score, _ratio(description, _normalise(pattern.description_en)))
+        if score >= SIMILARITY_THRESHOLD and (best is None or score > best[0]):
+            best = (score, pattern.pattern_key)
+    return None if best is None else best[1]
+
+
+def _correct_uses(reported: Sequence[str], focus: Sequence[Pattern], mistakes: Sequence[Mistake]) -> list[str]:
+    focus_keys = {p.pattern_key for p in focus}
+    wrong = {m.pattern_key for m in mistakes}
+    uses: list[str] = []
+    for key in reported:
+        if key not in focus_keys:
+            _logger.info("Ignored a correct use of %r, which is not a focus pattern of this session", key)
+        elif key in wrong:
+            _logger.info("Ignored a correct use of %r: the same turn has a mistake of that pattern", key)
+        elif key not in uses:
+            uses.append(key)
+    return uses
+
+
+def _learner_turns(turns: Sequence[Turn]) -> list[tuple[Turn, str | None]]:
+    """Pair each learner turn with the text of the nearest partner turn before it."""
+    pairs: list[tuple[Turn, str | None]] = []
+    previous: str | None = None
+    for turn in sorted(turns, key=lambda t: t.idx):
+        if turn.role == "partner":
+            previous = turn.text_final
+        else:
+            pairs.append((turn, previous))
+    return pairs
+
+
+def _review_with_retry(
+    chat_model: ChatModel,
+    turn: Turn,
+    previous: str | None,
+    level: str,
+    categories: Sequence[Category],
+    known: Mapping[str, Sequence[KnownPattern]],
+    focus: Sequence[Pattern],
+    settings: Settings,
+    keep_alive: str | int | None,
+) -> TurnReview:
+    review = functools.partial(
+        review_turn,
+        chat_model,
+        turn.text_final,
+        previous,
+        level,
+        categories,
+        known,
+        focus,
+        settings.review_threshold,
+        model=settings.review_model,
+        keep_alive=keep_alive,
+        think=settings.think,
+    )
+    try:
+        return review()
+    except ModelError as error:
+        _logger.warning("Reviewing turn %d failed, retrying once: %s", turn.idx, error)
+    try:
+        return review()
+    except ModelError as error:
+        msg = f"The review of turn {turn.idx} failed twice, so the review stopped: {error}"
+        raise ReviewError(msg) from error
+
+
+def _proposed(turn_id: int, mistake: Mistake) -> ProposedMistake:
+    return ProposedMistake(
+        turn_id=turn_id,
+        original_span=mistake.original_span,
+        corrected_span=mistake.corrected_span,
+        corrected_sentence=mistake.corrected_sentence,
+        category_key=mistake.category_key,
+        pattern_key=mistake.pattern_key,
+        explanation_en=mistake.explanation_en,
+        confidence=mistake.confidence,
+    )
 
 
 # endregion
