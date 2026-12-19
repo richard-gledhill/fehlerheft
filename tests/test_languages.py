@@ -1,23 +1,40 @@
-"""Tests for the language data loader and the shipped German categories.
+"""Tests for the language data loaders, the user-folder overrides and the shipped German categories and scenarios.
 
-Covers: FR3.1 (partial), FR7.3 (partial)
+Covers: FR1.3 (scenario data), FR3.1 (editable categories), FR7.3
 """
 
 from __future__ import annotations
 
 from importlib import resources
+from pathlib import Path
 
 import pytest
 
-from fehlerheft.languages import Category, CategoryError, load_categories, parse_categories
+from fehlerheft.languages import (
+    Category,
+    CategoryError,
+    LanguageDataError,
+    Scenario,
+    ScenarioError,
+    load_categories,
+    load_scenarios,
+    parse_categories,
+    parse_scenarios,
+)
 
 # region Test helpers
 
 _ENTRY = 'key = "case"\nname = "Case"\ndescription = "Wrong case."\n'
+_FREE_CHAT = '[free_chat]\ntitle = "Free chat"\nsetting = "Ein Gespräch."\nrole = "eine Bekannte"\nlevels = ["A1"]\n'
+_SCENARIO = 'key = "cafe"\ntitle = "Café"\nsetting = "Ein Café."\nrole = "die Kellnerin"\nlevels = ["A2", "A1"]\n'
 
 
 def _file(*entries: str) -> str:
     return "".join(f"[[categories]]\n{entry}\n" for entry in entries)
+
+
+def _scenarios(*entries: str, free_chat: str = _FREE_CHAT) -> str:
+    return free_chat + "".join(f"[[scenarios]]\n{entry}\n" for entry in entries)
 
 
 # endregion
@@ -57,15 +74,49 @@ def test_load_categories_resource_readable_via_importlib() -> None:
     assert "[[categories]]" in resource.read_text(encoding="utf-8")
 
 
+def test_load_categories_override_file_replaces_packaged(tmp_path: Path) -> None:
+    (tmp_path / "categories.toml").write_text(_file(_ENTRY), encoding="utf-8")
+
+    assert load_categories("de", tmp_path) == [Category("case", "Case", "Wrong case.")]
+
+
+def test_load_categories_override_dir_without_file_uses_packaged(tmp_path: Path) -> None:
+    (tmp_path / "scenarios.toml").write_text(_scenarios(_SCENARIO), encoding="utf-8")  # other file: no effect
+
+    assert load_categories("de", tmp_path) == load_categories("de")
+
+
+def test_load_categories_override_new_language_loads(tmp_path: Path) -> None:
+    # FR7.3: a language the package does not ship can be added as data in the override folder.
+    (tmp_path / "categories.toml").write_text(_file(_ENTRY), encoding="utf-8")
+
+    assert [category.key for category in load_categories("fr", tmp_path)] == ["case"]
+
+
+def test_load_categories_invalid_override_names_file(tmp_path: Path) -> None:
+    override = tmp_path / "categories.toml"
+    override.write_text("categories = []", encoding="utf-8")
+
+    with pytest.raises(CategoryError, match=f"{override.name} needs a non-empty"):
+        load_categories("de", tmp_path)
+
+
+def test_load_categories_unreadable_override_raises(tmp_path: Path) -> None:
+    (tmp_path / "categories.toml").write_bytes(b"\xff\xfe not utf-8 \xff")
+
+    with pytest.raises(CategoryError, match="Cannot read"):
+        load_categories("de", tmp_path)
+
+
 def test_load_categories_unknown_language_raises() -> None:
     with pytest.raises(CategoryError, match="No categories for language 'xx'"):
         load_categories("xx")
 
 
 @pytest.mark.parametrize("language", ["DE", "../de", "", "deutsch"])
-def test_load_categories_bad_language_code_raises(language: str) -> None:
+def test_load_categories_bad_language_code_raises(language: str, tmp_path: Path) -> None:
     with pytest.raises(CategoryError, match="not two or three lowercase letters"):
-        load_categories(language)
+        load_categories(language, tmp_path)
 
 
 # endregion
@@ -106,6 +157,121 @@ def test_parse_categories_duplicate_key_raises() -> None:
 def test_parse_categories_invalid_file_raises(text: str, message: str) -> None:
     with pytest.raises(CategoryError, match=message):
         parse_categories(text, source="t.toml")
+
+
+# endregion
+
+# region load_scenarios
+
+
+def test_load_scenarios_de_free_chat_first() -> None:
+    free_chat, *scenarios = load_scenarios("de")
+
+    assert free_chat.key is None
+    assert free_chat.is_free_chat
+    assert free_chat.levels == ("A1", "A2", "B1")
+    assert len(scenarios) >= 8
+    assert not any(scenario.is_free_chat for scenario in scenarios)
+
+
+def test_load_scenarios_de_every_level_has_scenarios() -> None:
+    scenarios = load_scenarios()[1:]
+
+    for level in ("A1", "A2", "B1"):
+        assert sum(level in scenario.levels for scenario in scenarios) >= 3, level
+
+
+def test_load_scenarios_de_entries_have_text() -> None:
+    for scenario in load_scenarios():
+        assert scenario.title.strip()
+        assert scenario.setting.strip()
+        assert scenario.role.strip()
+
+
+def test_load_scenarios_resource_readable_via_importlib() -> None:
+    resource = resources.files("fehlerheft.languages").joinpath("de", "scenarios.toml")
+
+    assert resource.is_file()
+    assert "[[scenarios]]" in resource.read_text(encoding="utf-8")
+
+
+def test_load_scenarios_override_file_replaces_packaged(tmp_path: Path) -> None:
+    (tmp_path / "scenarios.toml").write_text(_scenarios(_SCENARIO), encoding="utf-8")
+
+    assert [scenario.key for scenario in load_scenarios("de", tmp_path)] == [None, "cafe"]
+
+
+def test_load_scenarios_override_dir_without_file_uses_packaged(tmp_path: Path) -> None:
+    (tmp_path / "categories.toml").write_text(_file(_ENTRY), encoding="utf-8")  # other file: no effect
+
+    assert load_scenarios("de", tmp_path) == load_scenarios("de")
+
+
+def test_load_scenarios_invalid_override_raises(tmp_path: Path) -> None:
+    (tmp_path / "scenarios.toml").write_text(_scenarios(), encoding="utf-8")
+
+    with pytest.raises(ScenarioError, match=r"scenarios\.toml needs a non-empty \[\[scenarios\]\] array"):
+        load_scenarios("de", tmp_path)
+
+
+def test_load_scenarios_unknown_language_raises() -> None:
+    with pytest.raises(ScenarioError, match="No scenarios for language 'xx'"):
+        load_scenarios("xx")
+
+
+def test_load_scenarios_bad_language_code_raises() -> None:
+    with pytest.raises(ScenarioError, match="not two or three lowercase letters"):
+        load_scenarios("../de")
+
+
+def test_language_errors_share_base_class() -> None:
+    assert issubclass(CategoryError, LanguageDataError)
+    assert issubclass(ScenarioError, LanguageDataError)
+
+
+# endregion
+
+# region parse_scenarios
+
+
+def test_parse_scenarios_valid_returns_free_chat_then_scenarios() -> None:
+    other = 'key = "bakery"\ntitle = "Bakery"\nsetting = "Eine Bäckerei."\nrole = "der Verkäufer"\nlevels = ["A1"]\n'
+
+    assert parse_scenarios(_scenarios(_SCENARIO, other), source="s.toml") == [
+        Scenario(None, "Free chat", "Ein Gespräch.", "eine Bekannte", ("A1",)),
+        Scenario("cafe", "Café", "Ein Café.", "die Kellnerin", ("A1", "A2")),  # levels put in level order
+        Scenario("bakery", "Bakery", "Eine Bäckerei.", "der Verkäufer", ("A1",)),
+    ]
+
+
+def test_parse_scenarios_duplicate_key_raises() -> None:
+    with pytest.raises(ScenarioError, match=r"s\.toml: scenario key 'cafe' appears more than once"):
+        parse_scenarios(_scenarios(_SCENARIO, _SCENARIO), source="s.toml")
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("not = [valid", "not valid TOML"),
+        ("[[scenarios]]\n" + _SCENARIO, r"needs a \[free_chat\] table"),
+        (_scenarios(), r"non-empty \[\[scenarios\]\] array"),
+        ('scenarios = ["cafe"]\n' + _FREE_CHAT, "scenario 1 is not a table"),
+        (_scenarios(_SCENARIO, free_chat='free_chat = "yes"\n'), "free_chat is not a table"),
+        (_scenarios(_SCENARIO, free_chat=_FREE_CHAT + 'key = "free"\n'), "free_chat: unknown key"),
+        (_scenarios('key = "cafe"\ntitle = "C"\nsetting = "S"\nlevels = ["A1"]\n'), "scenario 1: missing role"),
+        (_scenarios(_SCENARIO + 'mood = "happy"\n'), "scenario 1: unknown mood"),
+        (_scenarios(_SCENARIO.replace('title = "Café"', 'title = " "')), "title must be a non-empty string"),
+        (_scenarios(_SCENARIO.replace('"die Kellnerin"', "3")), "role must be a non-empty string"),
+        (_scenarios(_SCENARIO.replace('"cafe"', '"Café Bar"')), "key 'Café Bar' must be lowercase"),
+        (_scenarios(_SCENARIO.replace('["A2", "A1"]', "[]")), "levels must be a non-empty list"),
+        (_scenarios(_SCENARIO.replace('["A2", "A1"]', '"A1"')), "levels must be a non-empty list"),
+        (_scenarios(_SCENARIO.replace('["A2", "A1"]', '["A1", "C1"]')), "levels must be from A1, A2, B1, not 'C1'"),
+        (_scenarios(_SCENARIO.replace('["A2", "A1"]', '["A1", "A1"]')), "lists a level more than once"),
+    ],
+)
+def test_parse_scenarios_invalid_file_raises(text: str, message: str) -> None:
+    with pytest.raises(ScenarioError, match=message):
+        parse_scenarios(text, source="s.toml")
 
 
 # endregion

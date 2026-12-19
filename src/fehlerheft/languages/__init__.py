@@ -1,8 +1,13 @@
-"""Language data: the mistake categories for each target language (FR3.1, FR7.3).
+"""Language data: the mistake categories and conversation scenarios for each target language (FR1.3, FR3.1, FR7.3).
 
-Categories are data, not code: ``languages/<language>/categories.toml`` ships in the package, so another language
-is a new folder rather than new code. Phase 1 adds ``scenarios.toml`` beside it and a same-named file in the user
-config folder that overrides the shipped one; both reuse :func:`parse_categories`.
+Categories and scenarios are data, not code: ``languages/<language>/categories.toml`` and ``scenarios.toml`` ship in
+the package, so another language is a new folder rather than new code. Each loader takes an optional override folder
+(``Settings.language_override_dir``, the config folder's ``languages/<language>/``); a same-named file there replaces
+the packaged one, which is how the learner edits the category or scenario list.
+
+Free chat is not a scenario with a key: a free-chat session stores ``scenario_key = NULL`` (SPEC.md §4). The
+scenarios file still describes it, in a ``[free_chat]`` table, so the partner has a setting and role for it and the
+learner can edit them; :func:`load_scenarios` returns it first, as a :class:`Scenario` whose ``key`` is ``None``.
 """
 
 from __future__ import annotations
@@ -11,16 +16,32 @@ import re
 import tomllib
 from dataclasses import dataclass
 from importlib import resources
+from pathlib import Path
 
-__all__ = ["Category", "CategoryError", "load_categories", "parse_categories"]
+__all__ = [
+    "Category",
+    "CategoryError",
+    "LanguageDataError",
+    "Scenario",
+    "ScenarioError",
+    "load_categories",
+    "load_scenarios",
+    "parse_categories",
+    "parse_scenarios",
+]
 
 # region Constants and types
 
 DEFAULT_LANGUAGE = "de"
 CATEGORIES_FILE = "categories.toml"
+SCENARIOS_FILE = "scenarios.toml"
 _KEY_PATTERN = re.compile(r"[a-z][a-z0-9_]*")
 _LANGUAGE_PATTERN = re.compile(r"[a-z]{2,3}")
-_FIELDS = ("key", "name", "description")
+_CATEGORY_FIELDS = ("key", "name", "description")
+_FREE_CHAT_FIELDS = ("title", "setting", "role", "levels")
+_SCENARIO_FIELDS = ("key", *_FREE_CHAT_FIELDS)
+# The learner levels (as in fehlerheft.review.LEVELS, which imports this module, so it cannot be imported here).
+_LEVELS = ("A1", "A2", "B1")
 
 
 @dataclass(frozen=True)
@@ -38,13 +59,45 @@ class Category:
     description: str
 
 
+@dataclass(frozen=True)
+class Scenario:
+    """A topic or role-play for a session, or free chat.
+
+    Attributes:
+        key: Stable slug stored as the session's ``scenario_key`` (``cafe``); ``None`` for free chat.
+        title: Short English title shown to the learner.
+        setting: German description of the situation, given to the partner.
+        role: Who the partner plays, in German.
+        levels: The levels the scenario suits, in ``A1``, ``A2``, ``B1`` order.
+    """
+
+    key: str | None
+    title: str
+    setting: str
+    role: str
+    levels: tuple[str, ...]
+
+    @property
+    def is_free_chat(self) -> bool:
+        """Whether this is free chat rather than a scenario."""
+        return self.key is None
+
+
 # endregion
 
 # region Errors
 
 
-class CategoryError(Exception):
-    """A categories file is missing or invalid; the message names the file and the problem."""
+class LanguageDataError(Exception):
+    """A language data file is missing or invalid; the message names the file and the problem."""
+
+
+class CategoryError(LanguageDataError):
+    """A categories file is missing or invalid."""
+
+
+class ScenarioError(LanguageDataError):
+    """A scenarios file is missing or invalid."""
 
 
 # endregion
@@ -52,31 +105,46 @@ class CategoryError(Exception):
 # region Public API
 
 
-def load_categories(language: str = DEFAULT_LANGUAGE) -> list[Category]:
-    """Load the categories shipped with the package for a language.
+def load_categories(language: str = DEFAULT_LANGUAGE, override_dir: Path | None = None) -> list[Category]:
+    """Load the categories for a language, from the override folder if it has a categories file.
 
     Args:
         language: Language code, the name of a folder under ``fehlerheft/languages/``.
+        override_dir: Folder whose ``categories.toml``, if present, replaces the packaged one.
 
     Returns:
         The categories in file order.
 
     Raises:
-        CategoryError: The language has no categories file, or the file is invalid.
+        CategoryError: The language code is invalid, there is no categories file, or the file is invalid.
 
     Example:
         >>> [c.key for c in load_categories("de")][:2]
         ['word_order', 'case']
     """
-    if not _LANGUAGE_PATTERN.fullmatch(language):
-        msg = f"Language code {language!r} is not two or three lowercase letters."
-        raise CategoryError(msg)
-    resource = resources.files(__name__).joinpath(language, CATEGORIES_FILE)
-    source = f"languages/{language}/{CATEGORIES_FILE}"
-    if not resource.is_file():
-        msg = f"No categories for language {language!r}: {source} does not exist."
-        raise CategoryError(msg)
-    return parse_categories(resource.read_text(encoding="utf-8"), source=source)
+    text, source = _read(language, CATEGORIES_FILE, override_dir, CategoryError, "categories")
+    return parse_categories(text, source=source)
+
+
+def load_scenarios(language: str = DEFAULT_LANGUAGE, override_dir: Path | None = None) -> list[Scenario]:
+    """Load free chat and the scenarios for a language, from the override folder if it has a scenarios file.
+
+    Args:
+        language: Language code, the name of a folder under ``fehlerheft/languages/``.
+        override_dir: Folder whose ``scenarios.toml``, if present, replaces the packaged one.
+
+    Returns:
+        Free chat (``key`` ``None``) first, then the scenarios in file order.
+
+    Raises:
+        ScenarioError: The language code is invalid, there is no scenarios file, or the file is invalid.
+
+    Example:
+        >>> [s.key for s in load_scenarios("de")][:3]
+        [None, 'introductions', 'cafe']
+    """
+    text, source = _read(language, SCENARIOS_FILE, override_dir, ScenarioError, "scenarios")
+    return parse_scenarios(text, source=source)
 
 
 def parse_categories(text: str, *, source: str) -> list[Category]:
@@ -93,25 +161,51 @@ def parse_categories(text: str, *, source: str) -> list[Category]:
         CategoryError: The TOML is invalid, the array is missing or empty, an entry has missing, extra or empty
             fields, a key is not a slug, or a key is repeated.
     """
-    try:
-        data = tomllib.loads(text)
-    except tomllib.TOMLDecodeError as exc:
-        msg = f"{source} is not valid TOML: {exc}"
-        raise CategoryError(msg) from exc
-    entries = data.get("categories")
-    if not isinstance(entries, list) or not entries:
-        msg = f"{source} needs a non-empty [[categories]] array."
-        raise CategoryError(msg)
+    data = _load_toml(text, source, CategoryError)
+    entries = _entries(data, "categories", source, CategoryError)
     categories: list[Category] = []
     seen: set[str] = set()
     for position, entry in enumerate(entries, start=1):
-        category = _parse_entry(entry, f"{source}, category {position}")
-        if category.key in seen:
-            msg = f"{source}: category key {category.key!r} appears more than once."
+        where = f"{source}, category {position}"
+        values = _strings(_fields(entry, _CATEGORY_FIELDS, where, CategoryError), where, CategoryError)
+        key = _check_key(values["key"], where, CategoryError)
+        if key in seen:
+            msg = f"{source}: category key {key!r} appears more than once."
             raise CategoryError(msg)
-        seen.add(category.key)
-        categories.append(category)
+        seen.add(key)
+        categories.append(Category(key, values["name"], values["description"]))
     return categories
+
+
+def parse_scenarios(text: str, *, source: str) -> list[Scenario]:
+    """Parse and check the text of a scenarios file.
+
+    Args:
+        text: TOML with a ``[free_chat]`` table (``title``, ``setting``, ``role``, ``levels``) and a ``[[scenarios]]``
+            array whose entries have those fields plus ``key``. ``levels`` is a non-empty list of distinct levels.
+        source: Where the text came from, used in error messages.
+
+    Returns:
+        Free chat (``key`` ``None``) first, then the scenarios in file order.
+
+    Raises:
+        ScenarioError: The TOML is invalid, ``[free_chat]`` is missing, the array is missing or empty, an entry has
+            missing, extra or empty fields, a key is not a slug, a key is repeated, or ``levels`` is invalid.
+    """
+    data = _load_toml(text, source, ScenarioError)
+    if "free_chat" not in data:
+        msg = f"{source} needs a [free_chat] table."
+        raise ScenarioError(msg)
+    scenarios = [_parse_scenario(data["free_chat"], _FREE_CHAT_FIELDS, f"{source}, free_chat")]
+    seen: set[str | None] = set()
+    for position, entry in enumerate(_entries(data, "scenarios", source, ScenarioError), start=1):
+        scenario = _parse_scenario(entry, _SCENARIO_FIELDS, f"{source}, scenario {position}")
+        if scenario.key in seen:
+            msg = f"{source}: scenario key {scenario.key!r} appears more than once."
+            raise ScenarioError(msg)
+        seen.add(scenario.key)
+        scenarios.append(scenario)
+    return scenarios
 
 
 # endregion
@@ -119,28 +213,97 @@ def parse_categories(text: str, *, source: str) -> list[Category]:
 # region Helpers
 
 
-def _parse_entry(entry: object, where: str) -> Category:
+def _read(
+    language: str, filename: str, override_dir: Path | None, error: type[LanguageDataError], what: str
+) -> tuple[str, str]:
+    """Return the text of a language file and its source label, preferring the override folder."""
+    if not _LANGUAGE_PATTERN.fullmatch(language):
+        msg = f"Language code {language!r} is not two or three lowercase letters."
+        raise error(msg)
+    if override_dir is not None and (override := override_dir / filename).is_file():
+        try:
+            return override.read_text(encoding="utf-8"), str(override)
+        except (OSError, UnicodeDecodeError) as exc:
+            msg = f"Cannot read {override}: {exc}"
+            raise error(msg) from exc
+    resource = resources.files(__name__).joinpath(language, filename)
+    source = f"languages/{language}/{filename}"
+    if not resource.is_file():
+        msg = f"No {what} for language {language!r}: {source} does not exist."
+        raise error(msg)
+    return resource.read_text(encoding="utf-8"), source
+
+
+def _load_toml(text: str, source: str, error: type[LanguageDataError]) -> dict[str, object]:
+    try:
+        return tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        msg = f"{source} is not valid TOML: {exc}"
+        raise error(msg) from exc
+
+
+def _entries(data: dict[str, object], name: str, source: str, error: type[LanguageDataError]) -> list[object]:
+    entries = data.get(name)
+    if not isinstance(entries, list) or not entries:
+        msg = f"{source} needs a non-empty [[{name}]] array."
+        raise error(msg)
+    return entries
+
+
+def _fields(entry: object, fields: tuple[str, ...], where: str, error: type[LanguageDataError]) -> dict[str, object]:
+    """Check an entry is a table with exactly ``fields`` and return their values."""
     if not isinstance(entry, dict):
         msg = f"{where} is not a table."
-        raise CategoryError(msg)
-    missing = [name for name in _FIELDS if name not in entry]
-    extra = sorted(set(entry) - set(_FIELDS))
+        raise error(msg)
+    missing = [name for name in fields if name not in entry]
+    extra = sorted(set(entry) - set(fields))
     if missing or extra:
         problems = [f"missing {', '.join(missing)}"] if missing else []
         problems += [f"unknown {', '.join(extra)}"] if extra else []
         msg = f"{where}: {'; '.join(problems)}."
-        raise CategoryError(msg)
-    values = {name: entry[name] for name in _FIELDS}
+        raise error(msg)
+    return {name: entry[name] for name in fields}
+
+
+def _strings(values: dict[str, object], where: str, error: type[LanguageDataError]) -> dict[str, str]:
+    """Check every value is a non-empty string."""
+    checked: dict[str, str] = {}
     for name, value in values.items():
         if not isinstance(value, str) or not value.strip():
             msg = f"{where}: {name} must be a non-empty string."
-            raise CategoryError(msg)
-    if not _KEY_PATTERN.fullmatch(values["key"]):
-        msg = (
-            f"{where}: key {values['key']!r} must be lowercase letters, digits and underscores, starting with a letter."
-        )
-        raise CategoryError(msg)
-    return Category(**values)
+            raise error(msg)
+        checked[name] = value
+    return checked
+
+
+def _check_key(key: str, where: str, error: type[LanguageDataError]) -> str:
+    if not _KEY_PATTERN.fullmatch(key):
+        msg = f"{where}: key {key!r} must be lowercase letters, digits and underscores, starting with a letter."
+        raise error(msg)
+    return key
+
+
+def _parse_scenario(entry: object, fields: tuple[str, ...], where: str) -> Scenario:
+    values = _fields(entry, fields, where, ScenarioError)
+    levels = _check_levels(values.pop("levels"), where)
+    text = _strings(values, where, ScenarioError)
+    key = _check_key(text["key"], where, ScenarioError) if "key" in text else None
+    return Scenario(key, text["title"], text["setting"], text["role"], levels)
+
+
+def _check_levels(value: object, where: str) -> tuple[str, ...]:
+    """Check ``levels`` is a non-empty list of distinct known levels; return them in level order."""
+    if not isinstance(value, list) or not value:
+        msg = f"{where}: levels must be a non-empty list of {', '.join(_LEVELS)}."
+        raise ScenarioError(msg)
+    unknown = [level for level in value if level not in _LEVELS]
+    if unknown:
+        msg = f"{where}: levels must be from {', '.join(_LEVELS)}, not {', '.join(map(repr, unknown))}."
+        raise ScenarioError(msg)
+    if len(set(value)) != len(value):
+        msg = f"{where}: levels lists a level more than once."
+        raise ScenarioError(msg)
+    return tuple(level for level in _LEVELS if level in value)
 
 
 # endregion

@@ -1,0 +1,96 @@
+# Conversation scenarios for German (FR1.3, FR7.3).
+#
+# [free_chat] is the partner's setup when the learner picks no scenario. A free-chat session stores no scenario key
+# (session.scenario_key is NULL), so free chat has no key here.
+#
+# Each [[scenarios]] entry needs:
+#   key      stable slug (lowercase letters, digits, underscores). Stored with every session: never rename one.
+#   title    short English title shown to the learner.
+#   setting  one or two German sentences describing the situation, given to the partner.
+#   role     who the partner plays, in German.
+#   levels   the levels the scenario suits, from "A1", "A2", "B1"; the start page suggests it for these.
+#
+# [free_chat] has the same fields without key. Order here is the order shown to the learner, after free chat.
+
+[free_chat]
+title = "Free chat"
+setting = "Ein lockeres Gespräch über den Alltag: Familie, Arbeit, Hobbys, Essen, Reisen und Pläne für die nächsten Tage."
+role = "eine freundliche Bekannte, die gern zuhört und Fragen stellt"
+levels = ["A1", "A2", "B1"]
+
+[[scenarios]]
+key = "introductions"
+title = "Meeting a new neighbour"
+setting = "Im Treppenhaus eines Mietshauses. Die lernende Person ist gerade eingezogen, und ihr trefft euch zum ersten Mal."
+role = "ein Nachbar, der schon lange im Haus wohnt"
+levels = ["A1", "A2"]
+
+[[scenarios]]
+key = "cafe"
+title = "Ordering at a café"
+setting = "Ein kleines Café am Vormittag. Der Gast setzt sich an einen Tisch und möchte etwas zu trinken und vielleicht ein Stück Kuchen bestellen."
+role = "die Kellnerin im Café"
+levels = ["A1", "A2"]
+
+[[scenarios]]
+key = "bakery"
+title = "Buying bread at the bakery"
+setting = "Eine Bäckerei am Samstagmorgen. Die Kundin oder der Kunde möchte Brot, Brötchen und vielleicht etwas Süßes kaufen."
+role = "der Verkäufer in der Bäckerei"
+levels = ["A1"]
+
+[[scenarios]]
+key = "directions"
+title = "Asking for directions"
+setting = "Auf der Straße in einer fremden Stadt. Die lernende Person sucht den Weg zum Bahnhof, zur Post oder zu einem Museum."
+role = "eine Passantin, die sich in der Stadt gut auskennt"
+levels = ["A1", "A2"]
+
+[[scenarios]]
+key = "train_ticket"
+title = "Buying a train ticket"
+setting = "Am Fahrkartenschalter im Bahnhof. Die Reisende oder der Reisende möchte eine Fahrkarte kaufen und fragt nach Abfahrt, Gleis und Preis."
+role = "der Mitarbeiter am Fahrkartenschalter"
+levels = ["A1", "A2"]
+
+[[scenarios]]
+key = "clothes_shop"
+title = "Shopping for clothes"
+setting = "Ein Bekleidungsgeschäft in der Innenstadt. Die Kundin oder der Kunde sucht eine Jacke oder eine Hose und braucht Hilfe bei Größe und Farbe."
+role = "die Verkäuferin im Geschäft"
+levels = ["A1", "A2"]
+
+[[scenarios]]
+key = "weekend"
+title = "Talking about the weekend"
+setting = "Montagmorgen in der Kaffeeküche im Büro. Ihr erzählt euch gegenseitig, was ihr am Wochenende gemacht habt."
+role = "eine Kollegin aus dem Büro"
+levels = ["A1", "A2", "B1"]
+
+[[scenarios]]
+key = "doctor"
+title = "At the doctor's"
+setting = "Eine Hausarztpraxis. Die Patientin oder der Patient fühlt sich seit ein paar Tagen krank und beschreibt die Beschwerden."
+role = "die Ärztin in der Praxis"
+levels = ["A2", "B1"]
+
+[[scenarios]]
+key = "hotel"
+title = "Checking in at a hotel"
+setting = "Die Rezeption eines Hotels am Abend. Der Gast hat ein Zimmer reserviert, möchte einchecken und hat Fragen zum Frühstück und zur Umgebung."
+role = "der Mitarbeiter an der Rezeption"
+levels = ["A2", "B1"]
+
+[[scenarios]]
+key = "flat_viewing"
+title = "Viewing a flat"
+setting = "Eine Wohnungsbesichtigung in einer Altbauwohnung. Die lernende Person interessiert sich für die Wohnung und fragt nach Miete, Nebenkosten und Einzugstermin."
+role = "die Vermieterin der Wohnung"
+levels = ["B1"]
+
+[[scenarios]]
+key = "making_plans"
+title = "Making plans with a friend"
+setting = "Ein Telefongespräch unter Freunden. Ihr wollt euch am Wochenende treffen und müsst Tag, Uhrzeit und Aktivität abstimmen."
+role = "ein guter Freund"
+levels = ["A2", "B1"]
