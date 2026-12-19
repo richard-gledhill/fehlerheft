@@ -110,12 +110,12 @@ Carry-over for Phase 1 and 2:
 
 ### Checkpoint 3: Review and memory (`feat/phase-1-review-memory`)
 
-- [ ] Task 1: Session review with pattern identity and correct uses (FR3, FR3.1, FR4, FR4.2, NFR5, NFR6).
-- [ ] Task 2: `memory`: focus selection (FR4, FR4.1).
-- [ ] Task 3: Review flow in the web app, patterns page, focus at session start (FR3, FR3.2, FR4, FR4.1, FR4.2,
+- [x] Task 1: Session review with pattern identity and correct uses (FR3, FR3.1, FR4, FR4.2, NFR5, NFR6).
+- [x] Task 2: `memory`: focus selection (FR4, FR4.1).
+- [x] Task 3: Review flow in the web app, patterns page, focus at session start (FR3, FR3.2, FR4, FR4.1, FR4.2,
   FR7.1, NFR4, NFR5).
-- [ ] Task 4: `eval-corrections` on the shipped prompt, and the NFR6 run with `gemma4:12b` (NFR5, NFR6).
-- [ ] Task 5: Docs for review, patterns, focus and mastery.
+- [x] Task 4: `eval-corrections` on the shipped prompt, and the NFR6 run with `gemma4:12b` (NFR5, NFR6).
+- [x] Task 5: Docs for review, patterns, focus and mastery.
 - [ ] Task 6: **NEEDS YOU**: two real typed sessions. Steps:
   1. `git pull` on `phase-1`, then `uv sync`.
   2. `uv run fehlerheft doctor` shows no failures (TTS warnings are expected until Phase 2).
@@ -134,3 +134,4 @@ Carry-over for Phase 1 and 2:
 |---|---|---|---|
 | Phase 1 Checkpoint 1, Tasks 1–5 | Done: `config`, `store`, scenarios and overrides, carry-overs, docs; 759 tests, 99.95% coverage | #12 | Schema additions to SPEC.md §4 for the owner (see plan Decisions). A re-run review keeps decided mistakes but does not de-duplicate new proposals against them; reachable only if re-review from `reviewed` is ever allowed (today only `review_failed` retries, which store nothing). |
 | Phase 1 Checkpoint 2, Tasks 1–4 | Done: partner prompt and `tutor`, web app with Host/Origin guards and vendored HTMX 2.0.11, typed sessions with edits, help and retry, `fehlerheft serve`; 892 tests, 99.89% coverage | #13 | Smoke run on gemma4:12b (A2, café): in role, natural recast, 0.24–0.3 s replies. Prompt notes: not every mistake is recast; "say it more simply" barely simplifies simple lines. `opentelemetry-api` (Apache-2.0, API only, no exporter) arrives with fastapi; note in the phase PR. deptry ignores `python-multipart` (runtime import by FastAPI). |
+| Phase 1 Checkpoint 3, Tasks 1–5 | Done: whole-session review with pattern identity and correct uses, focus selection, review flow with decisions and the patterns page, `eval-corrections` on the shipped prompt, docs; 993 tests, 99.64% coverage | #14 | NFR6 on gemma4:12b (shipped prompt, `.temp/phase-1-corrections-r2.md`): matched precision 96% (81/84), judged about 98% (vo-01 *zum Arzt gehen* right; pa-08 misses *bin→habe*, tw-07 changes tense: wrong), recall 94% (81/86), 0/20 false positives, median 1.0 s per turn, about 20 s per 20 turns, 0 suggestions dropped for a bad pattern key. Pattern identity changed from the plan's difflib ≥ 0.85 to an exact word multiset (any order, no typo tolerance): the ratio and typo rules merged opposite rules (sein/haben, einen/einem, separable/inseparable). The live model is unloaded at review start, not at session end. |
