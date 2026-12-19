@@ -83,3 +83,130 @@ Branch `feat/phase-0-spike-harness`. One PR into `phase-0`.
   criteria depend on the owner's measurements.
 - The PR from `phase-0` to `main` fails the advisory branch-naming check (SPEC.md names the phase branch
   `phase-N`); its description says so.
+
+## Phase 1: Text tutor (the core)
+
+Goal (SPEC.md §8): a learner opens Fehlerheft in the browser, holds a typed conversation with a partner at their
+level, ends the session, reviews the proposed mistakes, accepts or rejects each, and the next session steers
+towards their most frequent unmastered patterns. No audio yet (Phase 2). Exit: acceptance-verifier passes the
+Phase 1 requirements; **NEEDS YOU**: two real typed sessions, then review the phase PR.
+
+### Decisions for this phase
+
+- **Models.** Defaults come from ADR-005: `gemma4:12b` for both roles, thinking off. Because the two roles may share
+  one model, the live model is unloaded at session end only when the review model differs (NFR4 forbids them
+  sharing VRAM, not the same model staying loaded).
+- **Config file.** `config.toml` in `platformdirs.user_config_dir("fehlerheft")`, read with `pydantic-settings`
+  (its TOML source), environment variables `FEHLERHEFT_<FIELD>` override the file, and both override the defaults.
+  A missing file means defaults. The Phase 0 commands' option defaults now come from config; explicit options still
+  win.
+- **Language data overrides (FR3.1, FR7.3).** A `categories.toml` or `scenarios.toml` in the config folder's
+  `languages/de/` replaces the packaged file of the same name. This is how the learner edits the category list;
+  `fehlerheft config --init --languages` copies both files there for editing (only on request, because a copy no
+  longer follows package updates). A category key that existing mistakes use but the
+  override drops is shown by its key and logged, never an error.
+- **Store.** One `Store` object wrapping the database path; each public function opens a short-lived connection
+  (`sqlite3`, WAL mode, foreign keys on) and always closes it (`contextlib.closing`: `with sqlite3.connect()`
+  commits but does not close, and open files break `tmp_path` cleanup on Windows), so web requests and the
+  background review never share a connection.
+  Migrations are an ordered list of SQL scripts applied by `schema_version`. Database file:
+  `platformdirs.user_data_dir("fehlerheft")/fehlerheft.db`, overridable in config (NFR8).
+- **Schema additions to SPEC.md §4** (additions only; proposed to the owner in the phase PR so SPEC.md can be
+  updated): `session.review_started_at`, `session.review_ended_at` (NFR5 evidence) and `session.review_error`;
+  `pattern_use.mistake_id` (nullable: set for an incorrect use from an accepted mistake, so rejecting it removes
+  exactly that row) and `pattern_use.created_at` (orders uses for the mastery rule); a `session_focus(session_id,
+  pattern_key)` table holding the focus patterns given to the session at its start, which the review reads, so a
+  ranking change between start and review never changes which correct uses count.
+- **Opening line.** Starting a session asks the live model for the partner's first line, stored as partner turn 0,
+  so the learner never faces an empty page.
+- **Help commands (FR1.4, text parts).** Buttons on the conversation page, not parsed from the learner's text:
+  *explain the last reply in English* (one live-model call) and *say it more simply* (a simpler German rephrase;
+  "slower" speech is Phase 2). The reply is already shown as text. Help answers are shown inline and are not turns:
+  they are not conversation and are never reviewed.
+- **Security of the local server (NFR1).** Binds to `127.0.0.1`. Because any web page the learner visits can send
+  requests to localhost, the app rejects requests whose `Host` is not `127.0.0.1`/`localhost` with the configured
+  port (DNS rebinding) and state-changing requests whose `Origin` is present and not the app's own, including
+  `Origin: null` (CSRF). Templates
+  autoescape.
+- **HTMX** is vendored as one static file (`static/htmx.min.js`, Zero-Clause BSD) from the official release, with
+  its version and SHA-256 recorded in `static/README.md`. No Node, no CDN at runtime (NFR2).
+- **Pattern identity (SPEC.md §4).** The review prompt receives the existing patterns per category and must pick a
+  `pattern_key` or propose a new one with a description. A proposed key is slugified, then compared with the
+  category's existing keys (key against key) and, separately, the proposed description against existing
+  descriptions (`difflib.SequenceMatcher`, ratio ≥ 0.85 on either reuses the existing key). The check covers every stored
+  pattern of the category, zero-count ones included, and the keys proposed earlier in the same review. A key that is empty
+  after slugifying, or a pattern in a category that does not exist, makes the suggestion invalid: it is dropped and
+  logged. Pattern rows are created when a mistake is proposed, with zero counts; only accepting a mistake changes
+  counts. The prompt lists only patterns with at least one accepted mistake.
+- **Accept and reject (FR3.2).** The learner can change a decision; the store applies the count change (and its
+  `pattern_use` row) in one transaction, so counts always equal the accepted mistakes.
+- **Correct uses and mastery (FR4.2).** The review reports correct uses of the session's focus patterns; each adds a
+  `pattern_use` row (`correct = 1`) and `times_right += 1` when the review completes. A pattern is mastered when its
+  correct uses since its last incorrect use reach `mastery_threshold` (config, default 3); a later accepted mistake
+  clears `mastered_at`. **`store` owns `mastered_at`:** every transaction that changes a pattern's uses
+  (`record_review`, `set_mistake_status` in either direction) recomputes it inside the same transaction, taking the
+  threshold as a parameter, so counts and mastery never disagree. `memory` only reads.
+- **Focus selection (FR4.1).** `focus_count` (default 3) unmastered patterns with at least one accepted mistake,
+  ranked by `times_wrong × 0.5^(days since last_seen_at / recency_half_life_days)` (default 14 days), ties by most
+  recent.
+- **Ending, last edits, then review (FR2).** `POST /sessions/{id}/end` sets `ended` and shows the transcript page,
+  where the learner can correct any learner turn before pressing *Start review*. Edits (`PATCH /turns/{id}`) are
+  allowed while the session is `active`, `ended` or `review_failed`, and refused with 409 while `reviewing` or
+  `reviewed`, so a mistake's `original_span` always matches the text that was reviewed.
+- **Review run.** `POST /sessions/{id}/review` starts a background thread; status `reviewing` → `reviewed` or
+  `review_failed` (with the reason and a retry button). The review page polls with HTMX until done. One review at a
+  time; the store's status guard refuses a second start. While a review runs, starting a new session is refused
+  with a message (NFR4: the live model would load beside the review model), and a review cannot start while another
+  session is `active` (the learner ends it first); after the review, the review model is
+  unloaded if it differs from the live model. On app start, any session left `reviewing` (server stopped mid-review)
+  moves to `review_failed` with the reason "interrupted", so it can be retried.
+- **Review per turn, with context.** Each learner turn's `text_final` is reviewed with the partner turn before it as
+  context, through the same code path that `eval-corrections` measures, so the NFR6 number is the shipped prompt's.
+- **Branches.** Phase branch `phase-1`. Checkpoints: `feat/phase-1-foundations`, `feat/phase-1-text-tutor`,
+  `feat/phase-1-review-memory`.
+
+### Checkpoint 1: Foundations
+
+Branch `feat/phase-1-foundations`. One PR into `phase-1`.
+
+| Task | What | Requirements | Check |
+|---|---|---|---|
+| 1 | **`config`.** `src/fehlerheft/config.py`: a `Settings` model (`pydantic-settings`) with `ollama_url`, `live_model`, `review_model`, `think`, `review_threshold` (0.7), `focus_count` (3), `mastery_threshold` (3), `recency_half_life_days` (14), `host` (`127.0.0.1`, fixed: a different value is rejected, NFR1), `port` (8765), `database_path`, `language` (`de`), and the config and data folder paths. `load_settings(config_dir=…)` with an injectable folder for tests (environment overrides are tested with `monkeypatch.setenv`). Point the defaults of `doctor`, `eval-live` and `eval-corrections` options at `Settings`. Add `fehlerheft config` (prints the effective settings and file paths) and `fehlerheft config --init [--languages]` (writes a commented `config.toml`; with `--languages` also copies `categories.toml` and `scenarios.toml`; never overwrites an existing file). Add `pydantic-settings` with `uv add` after checking licence and Windows support. | FR7, FR7.1, FR3.1, NFR1, NFR2 | Tests: defaults, file values, environment override, bad values rejected, a non-localhost host rejected, `--init` writes once and never overwrites |
+| 2 | **`store`.** `src/fehlerheft/store.py`: schema from SPEC.md §4 plus the Decisions' schema additions as migration 1 (`learner_profile` row 1 created with defaults: level A2, recasts on, keep_audio off, playback 1.0), `schema_version`, and the public functions the later tasks need: profile get/update; `start_session`, `get_session`, `list_sessions`, `set_session_status` (with an expected-current-status guard and an optional error reason), `end_session`, `fail_interrupted_reviews`, `active_review` (is any session `reviewing`), `active_session`, `set_session_focus` and `session_focus`; `add_turn`, `list_turns`, `edit_turn_text` (learner turns only; updates `text_final` only; refused unless the session is `active`, `ended` or `review_failed`); `record_review` (proposed mistakes, new patterns and correct uses in one transaction); `list_mistakes`, `set_mistake_status` (applies count and `pattern_use` changes, transaction); `list_patterns`, `get_pattern`, `pattern_history`, `category_counts` (accepted mistakes per category, FR4). Mastery is recomputed inside every count-changing transaction (Decisions). Every connection is closed. Typed return values (dataclasses), no SQL outside this module. | FR2, FR4, FR4.2, NFR8 | Tests on `tmp_path` databases: migration from empty and idempotent re-open, every function's normal and error path, status guard, edit of a partner turn rejected, edit refused while `reviewing`/`reviewed`, accept → reject → accept keeps counts, `pattern_use` rows and `mastered_at` consistent, mastery reached at the threshold and cleared by a later accepted mistake, category counts, interrupted reviews failed, foreign keys enforced |
+| 3 | **Language data** (implementer override `opus`/`medium`: language quality). `languages/de/scenarios.toml`: free chat plus at least 8 everyday A1–B1 scenarios (key, English title, German setting line for the partner, the partner's role, suggested levels). Extend the loader: `load_scenarios()`, and both loaders take the user override folder (Decisions). Tests for parsing, validation errors and override precedence. | FR1.3, FR3.1, FR7.3 | Tests; the wheel contains `scenarios.toml` |
+| 4 | **Carry-overs from Phase 0.** `OllamaChatModel.close()` and context-manager support, used by every command that creates one; pin `hatchling` to the same version range in `[build-system]` and the dev group; `docs/development/rfcs/README.md` stale `AGENTS.md#template-mode` link fixed or removed. | FR7 | Tests for `close()`; `make build` |
+| 5 | **Docs.** `docs/how-to-use.md` and README Usage: `fehlerheft config`, the config file, environment variables and editing categories/scenarios. `AGENTS.md` module list: move `config`, `store`, `languages` to "exist now". | — | Docs only: `make docs-test` |
+
+### Checkpoint 2: Text tutor
+
+Branch `feat/phase-1-text-tutor`. One PR into `phase-1`.
+
+| Task | What | Requirements | Check |
+|---|---|---|---|
+| 1 | **Partner prompt and `tutor`** (implementer override `opus`/`medium` for the prompt). `prompts/partner.md` per SPEC.md §6: German at the level (A1/A2: short sentences, high-frequency words, present tense and Perfekt; B1: wider), one question per turn, recasts only when enabled and never as explicit correction, English only when asked, scenario role and setting, focus patterns woven in without naming them. `src/fehlerheft/tutor.py`: `build_system_prompt(level, scenario, recasts, focus_patterns)`, `opening_line(...)`, `reply(chat_model, settings, session, turns)` (sends the system prompt plus the turn history; stores nothing), `help_reply(kind, last_partner_turn, level)` for *explain in English* and *say it more simply*. LLM time measured and returned for `turn.llm_ms`. | FR1.2, FR1.3, FR1.4 (text), FR3.3, FR4.1 | Tests with `FakeChatModel`: prompt content per level, scenario and recast setting; focus patterns included and never named as corrections; help kinds; history order; timing |
+| 2 | **Web app foundation.** `src/fehlerheft/web/`: `create_app(settings, store, chat_model, …)` (everything injected, so tests build the app with fakes), Jinja2 templates with autoescape, a base layout, static files, vendored HTMX (Decisions), the Host and Origin checks, and error pages. `fehlerheft serve`: loads settings, opens the store, starts Uvicorn on `127.0.0.1:<port>`, opens the browser unless `--no-browser`. Add `fastapi`, `uvicorn`, `jinja2` and `python-multipart` with `uv add` after licence, Windows and Python 3.15 checks. | FR9, NFR1, NFR2, NFR7 | `TestClient` tests: start page renders, foreign Host rejected, foreign and `null` Origin on POST rejected, static HTMX served, templates and static files in the wheel (`make build`); `serve` tested with the server start and browser opening injected |
+| 3 | **Sessions and typed turns end to end.** Routes: `GET /` (level, scenario, recast toggle, saved to the learner profile; sessions left `ended` or `review_failed` are listed with a link to their transcript and review), `POST /sessions` (starts a session, stores the opening line), `GET /sessions/{id}` (conversation with every learner turn's text editable), `POST /sessions/{id}/turns` (typed turn: store the learner turn with `input_mode = 'typed'`, `text_heard = text_final =` the text, get and store the partner reply with `llm_ms`; returns the HTMX fragment), `PATCH /turns/{id}` (edit `text_final`; never triggers a reply), `POST /sessions/{id}/help/{kind}`, `POST /sessions/{id}/end` (sets `ended` and shows the transcript for last edits; the review is wired in Checkpoint 3). Empty or over-long turns rejected with a message. A model error shows a readable message and keeps the learner's turn. | FR1.2, FR1.3, FR1.4 (text), FR2, FR2.1, FR3.3, FR9 | `TestClient` tests with `FakeChatModel` and a `tmp_path` store for each route's normal and error path, including edit-never-replies and model-down |
+| 4 | **Docs.** how-to-use and README Usage: `fehlerheft serve`, a typed session walkthrough, help buttons, editing a turn. `AGENTS.md`: `tutor`, `web` exist now. `CONTEXT.md`: add any new term. | — | Docs only: `make docs-test` |
+
+### Checkpoint 3: Review and memory
+
+Branch `feat/phase-1-review-memory`. One PR into `phase-1`.
+
+| Task | What | Requirements | Check |
+|---|---|---|---|
+| 1 | **Session review** (implementer override `opus`/`medium` for the prompt). Extend `review.py`: the reply schema gains `pattern_key` (existing or new, with `pattern_description` and `example_correct` for a new one) and `correct_uses` (focus pattern keys the learner used correctly). Near-duplicate new keys within one review are merged. `review_turn(chat_model, turn_text, previous_partner_text, level, categories, patterns_by_category, focus_patterns, threshold)`. Pattern identity per Decisions (slugify, near-duplicate reuse). `review_session(...)` runs every learner turn and returns everything `store.record_review` needs; one failed turn is retried once, then fails the review with a readable reason. Update `prompts/review.md`, using the Phase 0 carry-overs (pa-05 duplicated word, vo-01 misreading, tw-07 tense change) as prompt cases. | FR3, FR3.1, FR4, FR4.2, NFR5, NFR6 | Tests with `FakeChatModel`: existing key reused, near-duplicate merged, new key created, invalid key dropped, correct uses only for supplied focus patterns, context sent, retry then failure |
+| 2 | **`memory`.** `src/fehlerheft/memory.py`: `top_focus_patterns(store, settings, now)` per Decisions; read-only logic over `store`, `now` injected (mastery itself is kept by `store`, Checkpoint 1 Task 2). | FR4, FR4.1 | Tests: ranking with recency weighting and ties, mastered and zero-count patterns excluded, fewer patterns than `focus_count` |
+| 3 | **Review flow in the web app** (Decisions: ending, last edits, review run). `POST /sessions/{id}/review` unloads the live model if the review model differs, sets `reviewing` and starts the background review; afterwards the review model is unloaded if it differs; new sessions are refused while a review runs; interrupted reviews are failed on app start; `GET /sessions/{id}/review` shows progress, then each proposed mistake (original, corrected sentence, category name, explanation) with accept and reject; `PATCH /mistakes/{id}`; a retry for `review_failed`; `GET /patterns` (accepted mistakes per category, FR4, then each pattern: category, times wrong, times right, mastered). `POST /sessions` now stores `top_focus_patterns` as the session's focus and passes them to the tutor; the review reads the stored focus. The session's review time is stored (start and end) for NFR5 evidence. | FR3, FR3.2, FR4, FR4.1, FR4.2, FR7.1, NFR4, NFR5 | `TestClient` tests with fakes and an injected runner that runs the review synchronously: full typed session → end → last edit → review → accept/reject → counts → next session's prompt contains the focus pattern; edit refused during and after review; review failure and retry; a second review start refused; new session refused during a review; review refused while another session is active; correct uses follow the stored focus even when the ranking changes before the review; interrupted review failed on start; category totals shown |
+| 4 | **`eval-corrections` on the shipped prompt.** Make `eval-corrections` call `review_turn` (no context, no patterns) so it measures the Phase 1 prompt; add the case-insensitive fallback for locating a span in `_occurrences` (comparisons stay case-sensitive). Then the orchestrator runs `uv run fehlerheft eval-corrections --model gemma4:12b --out .temp/phase-1-corrections.md` against the local Ollama (if it is unreachable, this step becomes NEEDS YOU) and records precision, recall, false positives and time in `todo.md`. The NFR6 figure is the judged precision, as in Phase 0: the matched precision is a lower bound, and the orchestrator judges each unmatched suggestion (the owner may confirm in the report). It measures single sentences without context or patterns, not the full session path; the owner's sessions (Task 6) cover that. If judged precision is below 90% the gap is reported in the phase PR (SPEC.md §8). | NFR5, NFR6 | Tests for the eval changes; the run's numbers in `todo.md` |
+| 5 | **Docs.** how-to-use and README Usage: ending a session, the review page, accepting and rejecting, the patterns page, how focus and mastery work. `AGENTS.md`: `review`, `memory` updated. | — | Docs only: `make docs-test` |
+| 6 | **NEEDS YOU: two real typed sessions.** Steps in `todo.md`. Owner runs `fehlerheft serve`, holds two typed sessions of about 10 turns at their level, reviews each, and reports the review time, any wrong correction, whether replies fit the level and the scenario role was kept, whether recasts appear when on and stop when off, and whether the second session steered towards the first session's patterns. | FR1.2, FR1.3, FR3, FR3.3, FR4.1, NFR5 | Owner reports |
+
+### Order and dependencies
+
+- Checkpoint 1: Tasks 1 and 2 first (independent modules, may run in parallel); Task 3 after Task 1 (override
+  folder); Task 4 independent; Task 5 last.
+- Checkpoint 2: Task 1 and Task 2 independent; Task 3 needs both and Checkpoint 1; Task 4 last.
+- Checkpoint 3: Task 1 and Task 2 independent; Task 3 needs both; Task 4 needs Task 1; Task 5 last. Task 6 stops the
+  unattended run, after the Checkpoint 3 PR is merged.
+- Then the acceptance-verifier, the PR from `phase-1` to `main` (it fails the advisory branch-naming check, as in
+  Phase 0), and stop.

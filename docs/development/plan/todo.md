@@ -89,3 +89,46 @@ Carry-over for Phase 1 and 2:
 - Review prompt: gemma4:12b duplicated "geschrieben" (pa-05), misread vo-01 and changed tense in tw-07; look at these when tuning the prompt.
 - Spot-check of `corrections_de.toml` (Task 9 step 9): not reported by the owner yet. Reviewing the runs found one ambiguous item (ok-10), replaced in PR #7; the owner's spot-check is still open.
 - The SPEC.md open-questions list (QU-6, QU-7, QU-8, QU-9) and any model default in SPEC.md need the owner to update them.
+
+## Phase 1: Text tutor
+
+### Checkpoint 1: Foundations (`feat/phase-1-foundations`)
+
+- [ ] Task 1: `config`: settings, `config.toml`, environment overrides, `fehlerheft config [--init [--languages]]`; Phase 0
+  commands default to it (FR7, FR7.1, FR3.1, NFR1, NFR2).
+- [ ] Task 2: `store`: schema and migrations, all SQL, mastery, category counts (FR2, FR4, FR4.2, NFR8).
+- [ ] Task 3: `scenarios.toml` and user-folder overrides for language data (FR1.3, FR3.1, FR7.3).
+- [ ] Task 4: Phase 0 carry-overs: `OllamaChatModel.close()`, hatchling pin, stale RFC README link (FR7).
+- [ ] Task 5: Docs for config and language overrides.
+
+### Checkpoint 2: Text tutor (`feat/phase-1-text-tutor`)
+
+- [ ] Task 1: Partner prompt and `tutor` (FR1.2, FR1.3, FR1.4, FR3.3, FR4.1).
+- [ ] Task 2: Web app foundation and `fehlerheft serve` (FR9, NFR1, NFR2, NFR7).
+- [ ] Task 3: Sessions and typed turns end to end, edit, help (FR1.2, FR1.3, FR1.4, FR2, FR2.1, FR3.3, FR9).
+- [ ] Task 4: Docs for `serve` and typed sessions.
+
+### Checkpoint 3: Review and memory (`feat/phase-1-review-memory`)
+
+- [ ] Task 1: Session review with pattern identity and correct uses (FR3, FR3.1, FR4, FR4.2, NFR5, NFR6).
+- [ ] Task 2: `memory`: focus selection (FR4, FR4.1).
+- [ ] Task 3: Review flow in the web app, patterns page, focus at session start (FR3, FR3.2, FR4, FR4.1, FR4.2,
+  FR7.1, NFR4, NFR5).
+- [ ] Task 4: `eval-corrections` on the shipped prompt, and the NFR6 run with `gemma4:12b` (NFR5, NFR6).
+- [ ] Task 5: Docs for review, patterns, focus and mastery.
+- [ ] Task 6: **NEEDS YOU**: two real typed sessions. Steps:
+  1. `git pull` on `phase-1`, then `uv sync`.
+  2. `uv run fehlerheft doctor` shows no failures (TTS warnings are expected until Phase 2).
+  3. `uv run fehlerheft serve`; the browser opens at `http://127.0.0.1:8765`.
+  4. Session 1: your level, any scenario, recasts on, about 10 typed turns; try one edit and both help buttons.
+     Check that replies fit your level, the partner keeps the scenario role, and recasts appear. End it, make any
+     last edits, start the review.
+  5. On the review page note how long the review took; accept or reject every mistake; note any wrong correction.
+  6. Session 2 (same day is fine), recasts off: note whether the partner gave you chances to use session 1's
+     patterns, and that it no longer recasts.
+  7. Report the review times, the wrong corrections (if any), and what you saw in steps 4 and 6.
+
+### Outcomes
+
+| Task | Result | PR | Notes |
+|---|---|---|---|
