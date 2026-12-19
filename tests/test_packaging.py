@@ -1,6 +1,6 @@
 """Tests for the built wheel.
 
-Covers: no requirement ID; guards that the data files the review needs ship inside the wheel
+Covers: no requirement ID; guards that the data files the review and the partner need ship inside the wheel
 """
 
 from __future__ import annotations
@@ -33,6 +33,7 @@ def wheel_names(tmp_path_factory: pytest.TempPathFactory) -> set[str]:
         "fehlerheft/languages/de/categories.toml",
         "fehlerheft/languages/de/scenarios.toml",
         "fehlerheft/prompts/review.md",
+        "fehlerheft/prompts/partner.md",
     ],
 )
 def test_wheel_contains_package_data(wheel_names: set[str], data_file: str) -> None:
