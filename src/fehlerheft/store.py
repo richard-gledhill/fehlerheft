@@ -17,6 +17,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
+from fehlerheft.languages import LEVELS
+
 __all__ = [
     "ConflictError",
     "Mistake",
@@ -39,7 +41,6 @@ __all__ = [
 SessionStatus = Literal["active", "ended", "reviewing", "reviewed", "review_failed"]
 DEFAULT_MASTERY_THRESHOLD = 3
 _EDITABLE = ("active", "ended", "review_failed")
-_LEVELS = ("A1", "A2", "B1")
 _DECISIONS = ("accepted", "rejected")
 
 _MIGRATIONS = (
@@ -306,8 +307,8 @@ class Store:
         Raises:
             StoreError: If ``level`` is not A1, A2 or B1, or ``playback_speed`` is not positive.
         """
-        if level is not None and level not in _LEVELS:
-            msg = f"Unknown level {level!r}; use one of {', '.join(_LEVELS)}."
+        if level is not None and level not in LEVELS:
+            msg = f"Unknown level {level!r}; use one of {', '.join(LEVELS)}."
             raise StoreError(msg)
         if playback_speed is not None and playback_speed <= 0:
             msg = "Playback speed must be positive."

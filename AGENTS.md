@@ -158,37 +158,45 @@ Tooling follows the layout: coverage measures `src` (branch coverage, at least 9
 
 ### Modules (SPEC.md §5.1)
 
-Exist now (Phase 0 Checkpoint 1):
+Exist now (Phase 0, Phase 1 Checkpoint 1):
 
 - **`cli`**: entry point, `argparse` subcommands. Add a command by writing an `_add_<name>` function and listing it
   in `_COMMANDS`.
 - **`doctor`**: independent environment checks (Python and platform, Ollama and its models, TTS server, free disk
   space) that take their probes as parameters, so tests use `httpx.MockTransport` and need no network.
+- **`config`**: the `Settings` model (`pydantic-settings`), `load_settings()` and `init_config()` behind
+  `fehlerheft config`.
+- **`store`**: the SQLite schema, migrations and all SQL; nothing else writes SQL.
+- **`languages/de`**: data-driven `categories.toml` and `scenarios.toml` (scenarios include a `[free_chat]` table),
+  with loaders that take an override folder in the config folder. `languages.LEVELS` is the one list of learner
+  levels.
+- **`models`**: the `ChatModel` and `Transcriber` seam `Protocol`s with `OllamaChatModel` and
+  `FasterWhisperTranscriber` (`Synthesizer` arrives in Phase 2). See below.
+- **`review`**: per-sentence analysis into structured `Mistake` records; may answer "no mistakes". Extended to whole
+  sessions, pattern keys and correct uses in Phase 1 Checkpoint 3.
+- **`prompts/`**: versioned prompt text files, not inline strings.
+- **`eval_stt`, `eval_corrections`, `eval_live`**: the Phase 0 spike commands.
 
 Planned (phase in brackets):
 
-- **`models`** (P0 C2, P2): the three seam `Protocol`s and their real adapters. See below.
-- **`review`** (P0 C2, P1): post-session analysis into structured `Mistake` records; may answer "no mistakes".
-- **`languages/de`** (P0 C2): data-driven `categories.toml` and `scenarios.toml`, overridable from the config folder.
-- **`prompts/`** (P0 C2): versioned prompt text files, not inline strings.
-- **`config`** (P1): settings model and loading.
-- **`store`** (P1): the SQLite schema, migrations and all SQL; nothing else writes SQL.
 - **`tutor`** (P1): builds the live prompt from level, scenario, recast setting and focus patterns; runs a turn;
   handles help commands.
-- **`memory`** (P1): recurrence counts, focus selection and the mastery rule; pure logic over `store`.
+- **`memory`** (P1): focus selection; read-only logic over `store` (which keeps counts and mastery).
 - **`web`** (P1, P2): FastAPI app, Jinja2 templates, vendored HTMX; binds to `127.0.0.1` only (NFR1).
 - **`audio`** (P2): session-scoped audio files, deleted at session end unless the learner keeps them.
 - **`services`** (P2): starts, checks and stops the TTS server process, and unloads and loads Ollama models so the
   live and review models never share VRAM (NFR4).
-- **`eval_stt`, `eval_corrections`, `eval_live`** (P0 C2): the Phase 0 spike commands.
 
 ### Config resolution
 
-Config arrives in Phase 1 (`config`): a TOML file in the user config folder (`platformdirs`), parsed with
-`pydantic-settings`, with environment variables overriding the file (SPEC.md §3). Until then Phase 0 commands take
-service URLs and model names as command-line options with local defaults (for example Ollama at
-`http://127.0.0.1:11434`); Phase 1 points those defaults at `config`. Learner data lives in one SQLite file in the
-user data folder.
+`config` loads the settings. Order of priority, highest first: a command's own option, an environment variable
+`FEHLERHEFT_<FIELD>`, `config.toml` in the user config folder (`platformdirs`; a missing file means defaults), the
+defaults. A bad value raises `ConfigError`, which `cli.main` reports. Commands take their service URLs, model names,
+thinking mode and review threshold from `Settings` when the option is left out. `host` is fixed to `127.0.0.1`
+(NFR1). `fehlerheft config` shows the effective settings; `--init [--languages]` writes a commented `config.toml`
+and, with `--languages`, copies `categories.toml` and `scenarios.toml` to `languages/<language>/` in the config
+folder, where a file replaces the packaged one of the same name. Models default to `gemma4:12b` for both roles
+(ADR-005). Learner data lives in one SQLite file in the user data folder (`database_path`).
 
 ### Model seams (ADR-002)
 

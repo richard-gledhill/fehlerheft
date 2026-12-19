@@ -259,6 +259,35 @@ def test_unload_error_raises_model_error() -> None:
         _model(lambda request: httpx.Response(500, text="boom")).unload("m")
 
 
+# endregion
+
+# region close
+
+
+def test_close_closes_own_client() -> None:
+    model = OllamaChatModel()
+    model.close()
+    assert model._client.is_closed
+
+
+def test_close_leaves_injected_client_open() -> None:
+    client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200)))
+    OllamaChatModel(client=client).close()
+    assert not client.is_closed
+    client.close()
+
+
+def test_context_manager_closes_on_exit() -> None:
+    with OllamaChatModel() as model:
+        assert not model._client.is_closed
+    assert model._client.is_closed
+
+
+# endregion
+
+# region smoke
+
+
 @pytest.mark.ollama
 def test_ollama_smoke_structured_reply_and_unload() -> None:
     name = os.environ.get("FEHLERHEFT_TEST_MODEL")

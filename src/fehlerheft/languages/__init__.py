@@ -19,6 +19,7 @@ from importlib import resources
 from pathlib import Path
 
 __all__ = [
+    "LEVELS",
     "Category",
     "CategoryError",
     "LanguageDataError",
@@ -35,13 +36,13 @@ __all__ = [
 DEFAULT_LANGUAGE = "de"
 CATEGORIES_FILE = "categories.toml"
 SCENARIOS_FILE = "scenarios.toml"
+LEVELS = ("A1", "A2", "B1")
+"""The learner levels, lowest first; the one list the review, store and scenarios share."""
 _KEY_PATTERN = re.compile(r"[a-z][a-z0-9_]*")
 _LANGUAGE_PATTERN = re.compile(r"[a-z]{2,3}")
 _CATEGORY_FIELDS = ("key", "name", "description")
 _FREE_CHAT_FIELDS = ("title", "setting", "role", "levels")
 _SCENARIO_FIELDS = ("key", *_FREE_CHAT_FIELDS)
-# The learner levels (as in fehlerheft.review.LEVELS, which imports this module, so it cannot be imported here).
-_LEVELS = ("A1", "A2", "B1")
 
 
 @dataclass(frozen=True)
@@ -294,16 +295,16 @@ def _parse_scenario(entry: object, fields: tuple[str, ...], where: str) -> Scena
 def _check_levels(value: object, where: str) -> tuple[str, ...]:
     """Check ``levels`` is a non-empty list of distinct known levels; return them in level order."""
     if not isinstance(value, list) or not value:
-        msg = f"{where}: levels must be a non-empty list of {', '.join(_LEVELS)}."
+        msg = f"{where}: levels must be a non-empty list of {', '.join(LEVELS)}."
         raise ScenarioError(msg)
-    unknown = [level for level in value if level not in _LEVELS]
+    unknown = [level for level in value if level not in LEVELS]
     if unknown:
-        msg = f"{where}: levels must be from {', '.join(_LEVELS)}, not {', '.join(map(repr, unknown))}."
+        msg = f"{where}: levels must be from {', '.join(LEVELS)}, not {', '.join(map(repr, unknown))}."
         raise ScenarioError(msg)
     if len(set(value)) != len(value):
         msg = f"{where}: levels lists a level more than once."
         raise ScenarioError(msg)
-    return tuple(level for level in _LEVELS if level in value)
+    return tuple(level for level in LEVELS if level in value)
 
 
 # endregion

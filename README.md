@@ -88,6 +88,22 @@ Install the environment with [uv](https://docs.astral.sh/uv/) from a clone of th
 uv sync
 ```
 
+Show or set up your settings (see the same guide for every field, the `FEHLERHEFT_<FIELD>` environment variables and
+editing the categories and scenarios):
+
+```bash
+uv run fehlerheft config                      # the effective settings and where the files are
+uv run fehlerheft config --init [--languages] # write a commented config.toml; --languages also copies the
+                                              # category and scenario files so you can edit them
+```
+
+Settings come from `config.toml` in your user config folder (`fehlerheft config` prints the path), overridden by
+environment variables named `FEHLERHEFT_<FIELD>` (for example `FEHLERHEFT_LIVE_MODEL`), and by a command's own options.
+Without a file the defaults apply: `gemma4:12b` for both the live and the review model, Ollama at
+`http://127.0.0.1:11434`, the web app on port 8765. `--init` never overwrites an existing file. To change the mistake
+categories or the conversation scenarios (including `[free_chat]`), run `--init --languages` and edit the copies in
+`languages/de/` in the config folder.
+
 Check your local setup:
 
 ```bash
@@ -102,7 +118,7 @@ disk space for your data.
 | Option | Default | Meaning |
 |---|---|---|
 | `--model NAME` | none | An Ollama model that must be pulled; repeat the option for several models. |
-| `--ollama-url URL` | `http://127.0.0.1:11434` | Where Ollama is listening. |
+| `--ollama-url URL` | the configured `ollama_url` (`http://127.0.0.1:11434`) | Where Ollama is listening. |
 | `--tts-url URL` | `http://127.0.0.1:5000` | Where the text-to-speech server is listening. |
 
 Measure how many deliberate mistakes survive speech-to-text (a folder of `NN.<audio>` and `NN.txt` pairs, with each

@@ -23,12 +23,11 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pydantic.json_schema import SkipJsonSchema
 
-from fehlerheft.languages import Category
+from fehlerheft.languages import LEVELS, Category
 from fehlerheft.models import ChatMessage, ChatModel, ModelError, Think
 
 __all__ = [
     "DEFAULT_CONFIDENCE_THRESHOLD",
-    "LEVELS",
     "REVIEW_SCHEMA",
     "Mistake",
     "ReviewError",
@@ -42,7 +41,6 @@ _logger = logging.getLogger(__name__)
 # region Constants and types
 
 DEFAULT_CONFIDENCE_THRESHOLD = 0.7
-LEVELS = ("A1", "A2", "B1")
 _PROMPT_FILE = "review.md"
 _HEADER_COMMENT = re.compile(r"\A\s*<!--.*?-->\s*", re.DOTALL)
 _MAX_REPORTED_ERRORS = 3

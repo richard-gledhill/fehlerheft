@@ -24,6 +24,7 @@ maximum. Each model is unloaded (``keep_alive: 0``) before the next one starts (
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import re
@@ -36,9 +37,9 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from fehlerheft.languages import Category, load_categories
+from fehlerheft.languages import LEVELS, Category, load_categories
 from fehlerheft.models import DEFAULT_OLLAMA_URL, ChatModel, ModelError, OllamaChatModel, Think
-from fehlerheft.review import DEFAULT_CONFIDENCE_THRESHOLD, LEVELS, Mistake, review_sentence
+from fehlerheft.review import DEFAULT_CONFIDENCE_THRESHOLD, Mistake, review_sentence
 
 _logger = logging.getLogger(__name__)
 
@@ -333,24 +334,25 @@ def evaluate(
     if not 0.0 <= threshold <= 1.0:
         report.problems.append(f"--threshold must be between 0 and 1, not {threshold}")
         return report
-    chat = seams.chat or OllamaChatModel(ollama_url)
     categories = load_categories()
     expected_by_category = Counter(m.category_key for item in sentences for m in item.mistakes)
-    for model in models:
-        result = ModelResult(model)
-        report.models.append(result)
-        found_by_category: Counter[str] = Counter()
-        try:
-            for item in sentences:
-                result.sentences.append(_review_one(chat, item, categories, threshold, model, seams.clock, think))
-                found_by_category.update(
-                    x.matched_category for x in result.sentences[-1].suggestions if x.matched_category
-                )
-        finally:
-            _unload(chat, model, result)
-        result.categories = {
-            key: (found_by_category[key], total) for key, total in sorted(expected_by_category.items())
-        }
+    with contextlib.ExitStack() as stack:
+        chat = seams.chat or stack.enter_context(OllamaChatModel(ollama_url))
+        for model in models:
+            result = ModelResult(model)
+            report.models.append(result)
+            found_by_category: Counter[str] = Counter()
+            try:
+                for item in sentences:
+                    result.sentences.append(_review_one(chat, item, categories, threshold, model, seams.clock, think))
+                    found_by_category.update(
+                        x.matched_category for x in result.sentences[-1].suggestions if x.matched_category
+                    )
+            finally:
+                _unload(chat, model, result)
+            result.categories = {
+                key: (found_by_category[key], total) for key, total in sorted(expected_by_category.items())
+            }
     return report
 
 

@@ -180,6 +180,12 @@ def test_evaluate_default_chat_model_gets_no_short_client(tmp_path: Path, monkey
             built.append((args, kwargs))
             self.queue("ok")
 
+        def __enter__(self) -> _Recorder:
+            return self
+
+        def __exit__(self, *exc_info: object) -> None:
+            return None
+
     monkeypatch.setattr(eval_live, "OllamaChatModel", _Recorder)
     stt = FakeTranscriber()
     stt.queue("hallo")

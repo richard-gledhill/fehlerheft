@@ -9,8 +9,8 @@ exactly one place: a file in this folder, or an item in a tracker. Never both, s
 
 To switch modes, update this section and the `RFCs` line in [AGENTS.md](../../AGENTS.md) together.
 
-In [template mode](../../AGENTS.md#template-mode), this repository writes no RFC files: it records requests for change
-in its own issue tracker, as `AGENTS.md` describes.
+In tracker mode (see below), this repository writes no RFC files: it records requests for change in its own issue
+tracker, as [AGENTS.md](../../AGENTS.md) describes.
 
 ## Local mode
 

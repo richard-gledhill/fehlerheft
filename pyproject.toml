@@ -63,7 +63,7 @@ default-groups = ["dev", "docs"]
 constraint-dependencies = ["av<19"]
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.33.0"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
