@@ -1,6 +1,6 @@
 ---
 title: ADR-004 SQLite via the standard library
-status: Proposed
+status: Accepted
 owner: Richard Gledhill
 created: 2026-12-16
 updated: 2026-12-16

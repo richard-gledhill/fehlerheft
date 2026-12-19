@@ -551,13 +551,13 @@ category_key = "vocabulary"
 [[sentences]]
 id = "vo-02"
 level = "A1"
-sentence = "Ich habe keine Zeit, ich bin sehr busy."
-corrected_sentences = ["Ich habe keine Zeit, ich bin sehr beschäftigt."]
+sentence = "Ich gehe früh ins Bett, ich bin sehr tired."
+corrected_sentences = ["Ich gehe früh ins Bett, ich bin sehr müde."]
 note = "English word."
 
 [[sentences.mistakes]]
-original_span = "busy"
-corrected_spans = ["beschäftigt"]
+original_span = "tired"
+corrected_spans = ["müde"]
 category_key = "vocabulary"
 
 [[sentences]]
