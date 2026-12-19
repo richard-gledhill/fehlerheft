@@ -116,7 +116,9 @@ def test_start_session_free_chat_has_no_scenario_key(rig: Rig) -> None:
 def test_start_session_while_active_continues_it(rig: Rig) -> None:
     first = _start(rig)
 
-    response = rig.client.post("/sessions", data={"level": "A1", "scenario": ""}, headers=ORIGIN, follow_redirects=False)
+    response = rig.client.post(
+        "/sessions", data={"level": "A1", "scenario": ""}, headers=ORIGIN, follow_redirects=False
+    )
 
     assert (response.status_code, response.headers["location"]) == (303, f"/sessions/{first}")
     assert len(rig.store.list_sessions()) == 1
@@ -134,7 +136,9 @@ def test_start_session_during_review_refused(rig: Rig) -> None:
     assert rig.store.active_session() is None
 
 
-@pytest.mark.parametrize(("level", "scenario", "text"), [("C2", "", "Choose a level"), ("A2", "nope", "listed scenarios")])
+@pytest.mark.parametrize(
+    ("level", "scenario", "text"), [("C2", "", "Choose a level"), ("A2", "nope", "listed scenarios")]
+)
 def test_start_session_invalid_choice_rejected(rig: Rig, level: str, scenario: str, text: str) -> None:
     response = rig.client.post("/sessions", data={"level": level, "scenario": scenario}, headers=ORIGIN)
 
@@ -145,7 +149,9 @@ def test_start_session_invalid_choice_rejected(rig: Rig, level: str, scenario: s
 
 def test_start_session_model_down_keeps_session_and_offers_retry(rig: Rig) -> None:
     rig.model.queue(ModelError("Ollama is not running"))
-    response = rig.client.post("/sessions", data={"level": "A2", "scenario": ""}, headers=ORIGIN, follow_redirects=False)
+    response = rig.client.post(
+        "/sessions", data={"level": "A2", "scenario": ""}, headers=ORIGIN, follow_redirects=False
+    )
     session_id = int(response.headers["location"].rsplit("/", 1)[1])
 
     page = rig.client.get(f"/sessions/{session_id}").text

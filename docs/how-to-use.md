@@ -129,7 +129,28 @@ uv run fehlerheft serve [--no-browser]
 
 `serve` starts the app on `127.0.0.1` at the configured `port` (default 8765) and opens it in your browser unless
 you pass `--no-browser`. It never listens on the network, and it refuses requests that did not come from its own
-address. Stop it with Ctrl+C. Only a placeholder start page exists so far; sessions arrive in a later step.
+address. Stop it with Ctrl+C. Ollama must be running with the live model pulled (`fehlerheft doctor` checks this).
+
+### Hold a typed session
+
+The conversation is typed for now; speaking arrives in a later phase. The review of a finished session arrives in
+the next step, so for now a session ends at its transcript.
+
+1. **Start.** On the start page choose your level (A1, A2 or B1), a scenario or free chat, and whether the partner
+   repeats your sentences correctly (recasts, on by default). Press "Start session". The partner opens the
+   conversation in German at your level, in character for the scenario. Only one session can be active at a time;
+   the start page offers to continue it.
+2. **Type your turns.** Write German in "Your turn" and press "Send". The partner answers the text you sent. If the
+   model fails or times out, your turn is kept and an error is shown: press "Try again" to ask for the answer again
+   (the same button appears if the opening line failed).
+3. **Edit a turn.** Each of your turns has its own text box. Correct it and press "Save" if you meant to write
+   something else. An edit never changes the conversation or triggers a new reply: the partner has already answered
+   what you sent. It only changes the text the review will read.
+4. **Ask for help.** After a partner reply, "Explain in English" gives a short English explanation of the reply and
+   "Say it more simply" restates it in easier German. The answer appears under the conversation and is not a turn,
+   so it is not stored in the transcript or reviewed.
+5. **End the session.** "End session" opens the transcript page. You can still correct your turns there; the
+   "Start review" button is disabled until the review is built.
 
 ### Check your local setup with `doctor`
 

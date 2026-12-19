@@ -104,12 +104,18 @@ Without a file the defaults apply: `gemma4:12b` for both the live and the review
 categories or the conversation scenarios (including `[free_chat]`), run `--init --languages` and edit the copies in
 `languages/de/` in the config folder.
 
-Start the local web app (it listens on `127.0.0.1` only; the port is the `port` setting, default 8765). Only a
-placeholder start page exists so far; sessions arrive in the next task:
+Start the local web app (it listens on `127.0.0.1` only; the port is the `port` setting, default 8765):
 
 ```bash
 uv run fehlerheft serve [--no-browser]       # --no-browser: don't open the browser
 ```
+
+Ollama must be running with the live model pulled. On the start page choose your level, a scenario (or free chat)
+and whether the partner uses recasts, then hold a typed conversation: the partner opens in German at your level, you
+type your turns, and "Try again" retries if the model failed. You can correct any of your turns (this changes only
+what the review will read, never the conversation), and ask for "Explain in English" or "Say it more simply" after a
+partner reply. "End session" shows the transcript. The mistake review arrives in a later step; speaking is Phase 2.
+See [docs/how-to-use.md](https://github.com/richard-gledhill/fehlerheft/blob/main/docs/how-to-use.md) for a walkthrough.
 
 Check your local setup:
 
