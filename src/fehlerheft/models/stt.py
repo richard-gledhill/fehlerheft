@@ -28,7 +28,9 @@ DEFAULT_DEVICE = "cuda"
 DEFAULT_COMPUTE_TYPE = "float16"
 DEFAULT_LANGUAGE = "de"
 _MS_PER_S = 1000.0
+_CUBLAS_DLLS = ("cublasLt64_12.dll", "cublas64_12.dll")  # cublas depends on cublasLt, so Lt loads first
 _dll_dir_handles: dict[Path, object] = {}
+_preloaded_dlls: dict[Path, object] = {}
 
 
 @dataclass(frozen=True)
@@ -76,20 +78,28 @@ def register_cublas_dll_dir(
     system: str | None = None,
     locate: Callable[[], Path | None] | None = None,
     add_dir: Callable[[Path], object] | None = None,
+    preload: Callable[[Path], object] | None = None,
 ) -> Path | None:
     """Make the cuBLAS DLLs of the ``nvidia-cublas-cu12`` wheel loadable by CTranslate2 on Windows.
 
-    CTranslate2's Windows wheel bundles cuDNN but imports ``cublas64_12.dll``, which the ``nvidia-cublas-cu12``
-    dependency supplies in a folder that is not on the DLL search path. Call this before CTranslate2 loads.
-    Idempotent: a folder is registered once, and its handle is kept for the life of the process.
+    CTranslate2's Windows wheel bundles cuDNN but loads ``cublas64_12.dll`` lazily, at the first encode, with a
+    ``LoadLibrary`` call that ignores folders registered with ``os.add_dll_directory``. The ``nvidia-cublas-cu12``
+    dependency supplies the DLLs in a folder that is not on the search path, so this also loads them into the
+    process by full path (``cublasLt64_12.dll`` first); CTranslate2's by-name load then finds the loaded modules.
+    Call this before CTranslate2 loads. Idempotent: a folder is registered and preloaded once, and the handles are
+    kept for the life of the process.
 
     Args:
         system: ``sys.platform`` value; defaults to the real one. Only ``win32`` does anything.
         locate: Finds the wheel's DLL folder, or returns None if the wheel is not installed.
         add_dir: Registers a folder on the DLL search path; defaults to ``os.add_dll_directory``.
+        preload: Loads one DLL by full path and returns its handle; defaults to ``ctypes.WinDLL``.
 
     Returns:
         The registered folder, or None off Windows or when the wheel is not installed.
+
+    Raises:
+        ModelError: A cuBLAS DLL is missing from the folder or cannot be loaded.
     """
     if (system or sys.platform) != "win32":
         return None
@@ -98,8 +108,23 @@ def register_cublas_dll_dir(
         return None
     if folder in _dll_dir_handles:
         return folder
-    # Keep the handle: closing it (or letting it be collected) would unregister the folder.
+    # Keep the handle: the folder stays registered until the handle is closed, which only _forget_dll_dir does.
     _dll_dir_handles[folder] = (add_dir or _add_dll_directory)(folder)
+    load = preload or _preload_dll
+    for dll in _CUBLAS_DLLS:
+        path = folder / dll
+        if path in _preloaded_dlls:
+            continue
+        if not path.is_file():
+            _forget_dll_dir(folder)  # not fully set up: let the next call try again
+            msg = f"{dll} is missing from {folder}. Run `uv sync` to reinstall nvidia-cublas-cu12."
+            raise ModelError(msg)
+        try:
+            _preloaded_dlls[path] = load(path)
+        except OSError as exc:
+            _forget_dll_dir(folder)
+            msg = f"Cannot load {path}: {exc}"
+            raise ModelError(msg) from exc
     return folder
 
 
@@ -178,10 +203,27 @@ def _locate_cublas_dir() -> Path | None:
     return None
 
 
+def _forget_dll_dir(folder: Path) -> None:
+    """Unregister a folder: close its ``os.add_dll_directory`` handle (injected stand-ins may have no ``close``)."""
+    handle = _dll_dir_handles.pop(folder)
+    close = getattr(handle, "close", None)
+    if callable(close):
+        close()
+
+
 def _add_dll_directory(folder: Path) -> object:
     if sys.platform == "win32":
         return os.add_dll_directory(str(folder))
     msg = "DLL directories exist only on Windows"
+    raise OSError(msg)
+
+
+def _preload_dll(path: Path) -> object:
+    if sys.platform == "win32":
+        import ctypes
+
+        return ctypes.WinDLL(str(path))
+    msg = "DLLs are preloaded only on Windows"
     raise OSError(msg)
 
 

@@ -21,6 +21,7 @@ import httpx
 import platformdirs
 
 from fehlerheft.models import DEFAULT_OLLAMA_URL
+from fehlerheft.models.chat import ModelError
 from fehlerheft.models.stt import DEFAULT_WHISPER_MODEL, register_cublas_dll_dir
 
 _logger = logging.getLogger(__name__)
@@ -205,10 +206,15 @@ def check_cuda_dlls(
 ) -> CheckResult:
     """Check on Windows that the CUDA runtime DLLs CTranslate2 needs can be loaded.
 
-    Registers the ``nvidia-cublas-cu12`` wheel's DLL folder first, as the transcriber does before it loads the model.
+    Registers and preloads the ``nvidia-cublas-cu12`` wheel's DLLs first, as the transcriber does before it loads the
+    model, then resolves each DLL by bare name with a plain ``LoadLibrary`` that searches no registered folders. That
+    is how CTranslate2 loads cuBLAS at its first encode, so passing here means transcription can load it too. The
+    bare-name probe adds value mainly when the wheel is absent: once the wheel's DLLs are preloaded, the modules
+    resolve from the process.
 
     Args:
-        load: Probe that loads a DLL by name and raises ``OSError`` when it cannot; defaults to ``ctypes.WinDLL``.
+        load: Probe that loads a DLL by bare name and raises ``OSError`` when it cannot; defaults to a plain
+            ``kernel32.LoadLibraryW``.
         system: ``platform.system()`` value; defaults to the real one.
         register: Registers the wheel's DLL folder; defaults to :func:`register_cublas_dll_dir`.
 
@@ -218,7 +224,10 @@ def check_cuda_dlls(
     name = "CUDA runtime DLLs"
     if (system or platform.system()) != "Windows":
         return CheckResult(name, Status.OK, "only checked on Windows")
-    (register or register_cublas_dll_dir)()
+    try:
+        (register or register_cublas_dll_dir)()
+    except ModelError as exc:
+        return CheckResult(name, Status.FAIL, str(exc), _CUDA_FIX)
     probe = load or _load_dll
     missing: list[str] = []
     for dll in _CUDA_DLLS:
@@ -354,7 +363,12 @@ def _load_dll(name: str) -> None:
     if sys.platform == "win32":
         import ctypes
 
-        ctypes.WinDLL(name)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.LoadLibraryW.restype = ctypes.c_void_p
+        kernel32.LoadLibraryW.argtypes = [ctypes.c_wchar_p]
+        # Plain LoadLibrary, as CTranslate2 does: it ignores os.add_dll_directory, so only a preloaded module resolves.
+        if not kernel32.LoadLibraryW(name):
+            raise ctypes.WinError(ctypes.get_last_error())
     else:
         msg = f"{name} is only loadable on Windows"
         raise OSError(msg)

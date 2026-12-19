@@ -15,6 +15,7 @@ import pytest
 
 from fehlerheft import doctor
 from fehlerheft.doctor import CheckResult, Status
+from fehlerheft.models.chat import ModelError
 from fehlerheft.models.stt import DEFAULT_WHISPER_MODEL
 
 # region Test helpers
@@ -298,9 +299,15 @@ def test_check_cuda_dlls_default_system_uses_real_platform() -> None:
     assert doctor.check_cuda_dlls(lambda name: None).status is Status.OK
 
 
-def test_load_dll_unknown_name_raises_os_error() -> None:
-    with pytest.raises(OSError):
-        doctor._load_dll("fehlerheft_no_such_library.dll")
+def test_check_cuda_dlls_preload_error_fails_with_message() -> None:
+    def register() -> None:
+        msg = "cublas64_12.dll is missing from somewhere"
+        raise ModelError(msg)
+
+    result = doctor.check_cuda_dlls(lambda name: None, "Windows", register)
+    assert result.status is Status.FAIL
+    assert "is missing from" in result.detail
+    assert "uv sync" in result.fix
 
 
 # endregion
@@ -416,6 +423,28 @@ def test_has_failure_status_only_fail_counts(status: Status, expected: bool) -> 
 def test_make_client_has_short_timeout() -> None:
     with doctor.make_client() as client:
         assert client.timeout.connect == 3.0
+
+
+# endregion
+
+# region _load_dll
+
+
+def test_load_dll_system_library_loads() -> None:
+    if sys.platform != "win32":
+        pytest.skip("plain LoadLibrary is Windows only")
+    doctor._load_dll("kernel32.dll")
+
+
+def test_load_dll_non_windows_raises_os_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    with pytest.raises(OSError, match="only loadable on Windows"):
+        doctor._load_dll("cublas64_12.dll")
+
+
+def test_load_dll_unknown_name_raises_os_error() -> None:
+    with pytest.raises(OSError):
+        doctor._load_dll("fehlerheft_no_such_library.dll")
 
 
 # endregion

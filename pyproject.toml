@@ -57,6 +57,9 @@ docs = [
 required-version = ">=0.11"
 # Local `uv sync` and `uv run` install both groups; CI jobs leave out the one they don't need.
 default-groups = ["dev", "docs"]
+# PyAV is not a direct dependency (faster-whisper brings it in), so it is constrained here, not listed. faster-whisper
+# 1.2.1 calls av.open(..., metadata_errors="ignore"), a keyword PyAV 19 removed. Drop this once faster-whisper copes.
+constraint-dependencies = ["av<19"]
 
 [build-system]
 requires = ["hatchling"]
