@@ -94,12 +94,12 @@ Carry-over for Phase 1 and 2:
 
 ### Checkpoint 1: Foundations (`feat/phase-1-foundations`)
 
-- [ ] Task 1: `config`: settings, `config.toml`, environment overrides, `fehlerheft config [--init [--languages]]`; Phase 0
+- [x] Task 1: `config`: settings, `config.toml`, environment overrides, `fehlerheft config [--init [--languages]]`; Phase 0
   commands default to it (FR7, FR7.1, FR3.1, NFR1, NFR2).
-- [ ] Task 2: `store`: schema and migrations, all SQL, mastery, category counts (FR2, FR4, FR4.2, NFR8).
-- [ ] Task 3: `scenarios.toml` and user-folder overrides for language data (FR1.3, FR3.1, FR7.3).
-- [ ] Task 4: Phase 0 carry-overs: `OllamaChatModel.close()`, hatchling pin, stale RFC README link (FR7).
-- [ ] Task 5: Docs for config and language overrides.
+- [x] Task 2: `store`: schema and migrations, all SQL, mastery, category counts (FR2, FR4, FR4.2, NFR8).
+- [x] Task 3: `scenarios.toml` and user-folder overrides for language data (FR1.3, FR3.1, FR7.3).
+- [x] Task 4: Phase 0 carry-overs: `OllamaChatModel.close()`, hatchling pin, stale RFC README link (FR7).
+- [x] Task 5: Docs for config and language overrides.
 
 ### Checkpoint 2: Text tutor (`feat/phase-1-text-tutor`)
 
@@ -132,3 +132,4 @@ Carry-over for Phase 1 and 2:
 
 | Task | Result | PR | Notes |
 |---|---|---|---|
+| Phase 1 Checkpoint 1, Tasks 1–5 | Done: `config`, `store`, scenarios and overrides, carry-overs, docs; 759 tests, 99.95% coverage | #12 | Schema additions to SPEC.md §4 for the owner (see plan Decisions). A re-run review keeps decided mistakes but does not de-duplicate new proposals against them; reachable only if re-review from `reviewed` is ever allowed (today only `review_failed` retries, which store nothing). |
