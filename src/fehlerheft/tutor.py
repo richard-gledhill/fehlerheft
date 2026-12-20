@@ -270,7 +270,7 @@ def _ask(
     clock: Callable[[], float],
 ) -> PartnerReply:
     start = clock()
-    text = chat_model.chat(messages, model=model, think=settings.think)
+    text = chat_model.chat(messages, model=model, keep_alive=settings.live_keep_alive, think=settings.think)
     llm_ms = round((clock() - start) * _MS_PER_S)
     if not text.strip():
         msg = f"The live model {model} returned an empty reply."

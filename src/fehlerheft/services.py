@@ -1,8 +1,14 @@
-"""Start, check and stop the Piper TTS server, and everything it starts.
+"""Start, check and stop the Piper TTS server, and hand the GPU between the live and the review models.
 
-Serves FR1 (spoken replies), FR7 (``serve`` starts what the learner needs), NFR1 and NFR2 (the server listens on
-127.0.0.1 only and runs on this machine), and NFR7 (native Windows 11, and Linux). Piper is GPL-3.0-or-later, so
-Fehlerheft never imports it (ADR-003): ``start_tts`` runs it as a separate process.
+Serves FR1 (spoken replies), FR7 and FR7.1 (``serve`` starts what the learner needs; the review model may differ from
+the live one), NFR1 and NFR2 (the server listens on 127.0.0.1 only and runs on this machine), NFR3 (the models are
+warm before the first turn), NFR4 (the live and review models never share VRAM) and NFR7 (native Windows 11, and
+Linux). Piper is GPL-3.0-or-later, so Fehlerheft never imports it (ADR-003): ``start_tts`` runs it as a separate
+process.
+
+The VRAM handover is :class:`Handover`: a warm-up thread loads Whisper and the live model when a session starts, and
+the review job calls ``before_review`` (which first stops and joins the warm-up thread, so a late load cannot put the
+live model back beside the review model) and ``after_review``. :func:`loaded_models` reads Ollama's ``/api/ps``.
 
 How the whole process tree is stopped:
 
@@ -38,8 +44,10 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlsplit
@@ -47,6 +55,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from fehlerheft.config import Settings
+from fehlerheft.models import ChatModel, Transcriber
 
 _logger = logging.getLogger(__name__)
 
@@ -59,6 +68,8 @@ _HEALTH_TIMEOUT_S = 1.0
 _POLL_INTERVAL_S = 0.25
 _STOP_WAIT_S = 5.0
 _UV_TIMEOUT_S = 10.0
+_WARM_UP_JOIN_S = 60.0
+_PS_TIMEOUT_S = 10.0
 _WIN32 = "win32"
 _SIGTERM = 15
 _SIGKILL = 9
@@ -78,6 +89,21 @@ _MAX_PATH = 260
 # Fields of /proc/<pid>/stat, counted after the closing bracket of the command name.
 _STAT_PARENT = 1
 _STAT_START = 19
+
+
+SessionIsActive = Callable[[], bool]
+"""Tells whether the session that started a warm-up is still ``active``."""
+
+
+@dataclass(frozen=True)
+class LoadedModel:
+    """One entry of Ollama's ``/api/ps``: a model in memory, in bytes."""
+
+    name: str
+    size: int
+    """All the memory the model takes (GPU and CPU)."""
+    size_vram: int
+    """The part on the GPU; less than ``size`` when Ollama offloaded some layers to the CPU."""
 
 
 class ProcessHandle(Protocol):
@@ -393,9 +419,162 @@ def uv_tool_dir(
     return Path(done.stdout.strip())
 
 
+class Handover:
+    """Loads and unloads the models so the live and review models never share VRAM (NFR4).
+
+    The warm-up thread and its cancel event live here. ``before_review`` and ``after_review`` never raise: unloading is
+    housekeeping and must not stop a review.
+    """
+
+    def __init__(
+        self,
+        transcriber: Transcriber | None,
+        chat_model: ChatModel,
+        settings: Settings,
+        *,
+        join_timeout_s: float = _WARM_UP_JOIN_S,
+    ) -> None:
+        """Create the handover.
+
+        Args:
+            transcriber: The speech-to-text model; ``None`` when voice turns are off.
+            chat_model: The language model backend.
+            settings: Names the live and review models and the live ``keep_alive``.
+            join_timeout_s: How long ``before_review`` waits for a running warm-up.
+        """
+        self._transcriber = transcriber
+        self._chat_model = chat_model
+        self._settings = settings
+        self._join_timeout_s = join_timeout_s
+        self._lock = threading.Lock()
+        self._cancel = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start_warm_up(self, session_is_active: SessionIsActive) -> None:
+        """Warm up Whisper and the live model on a background thread (a warm-up still running is cancelled first).
+
+        Args:
+            session_is_active: Tells whether the session that is starting is still ``active``.
+        """
+        with self._lock:
+            self._cancel.set()
+            cancel = threading.Event()
+            thread = threading.Thread(
+                target=self.warm_up, args=(session_is_active, cancel), name="fehlerheft-warm-up", daemon=True
+            )
+            self._cancel, self._thread = cancel, thread
+        thread.start()
+
+    def warm_up(self, session_is_active: SessionIsActive, cancel: threading.Event | None = None) -> None:
+        """Load Whisper, then the live model, on this thread.
+
+        Before and after each load it checks the cancel event and that the session is still active. A cancelled or
+        ended session skips the loads that remain; if it ended during a load, what that load brought in is unloaded
+        again. A failed load is only logged: the first turn then pays for it.
+
+        Args:
+            session_is_active: Tells whether the session is still ``active``.
+            cancel: Set by ``before_review``; a fresh event if ``None``.
+        """
+        stop = cancel or threading.Event()
+        live = self._settings.live_model
+        loads: list[tuple[str, Callable[[], None], Callable[[], None]]] = []
+        if self._transcriber is not None:
+            loads.append(("Whisper", self._transcriber.load, self._transcriber.unload))
+        loads.append((
+            live,
+            lambda: self._chat_model.load(live, self._settings.live_keep_alive),
+            lambda: self._chat_model.unload(live),
+        ))
+        for name, load, unload in loads:
+            if _stopped(stop, session_is_active):
+                _logger.info("Warm-up stopped before loading %s", name)
+                return
+            try:
+                load()
+            except Exception as error:  # a failed warm-up only costs the first turn its load time
+                _logger.warning("Could not warm up %s: %s", name, error)
+                continue
+            if _stopped(stop, session_is_active):
+                _logger.info("The session ended while %s loaded; unloading it", name)
+                _quietly(unload, name)
+                return
+
+    def before_review(self) -> None:
+        """Stop the warm-up and, when the review model differs from the live one, free the GPU for it.
+
+        Sets the cancel event and joins the warm-up thread (60 s; on a timeout it logs a warning and goes on) before
+        it unloads anything, so no late load follows the unloads. Only when the review model differs does it then
+        unload the live model and Whisper.
+        """
+        with self._lock:
+            self._cancel.set()
+            thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(self._join_timeout_s)
+            if thread.is_alive():
+                _logger.warning("The warm-up did not stop within %s s; unloading anyway", self._join_timeout_s)
+        if self._settings.review_model == self._settings.live_model:
+            return
+        _quietly(lambda: self._chat_model.unload(self._settings.live_model), self._settings.live_model)
+        if self._transcriber is not None:
+            _quietly(self._transcriber.unload, "Whisper")
+
+    def after_review(self) -> None:
+        """Unload the review model when it differs from the live one (Whisper loads again at the next warm-up)."""
+        review = self._settings.review_model
+        if review != self._settings.live_model:
+            _quietly(lambda: self._chat_model.unload(review), review)
+
+
+def loaded_models(client: httpx.Client, ollama_url: str) -> list[LoadedModel]:
+    """Read the models Ollama holds in memory (``GET /api/ps``).
+
+    Args:
+        client: HTTP client; tests pass one with ``httpx.MockTransport``.
+        ollama_url: Ollama base URL.
+
+    Returns:
+        The loaded models; entries without a name or sizes are left out.
+
+    Raises:
+        ServiceError: Ollama is unreachable or sends something that is not the expected JSON.
+    """
+    url = f"{ollama_url.rstrip('/')}/api/ps"
+    try:
+        response = client.get(url, timeout=_PS_TIMEOUT_S)
+        response.raise_for_status()
+        entries = response.json()["models"]
+        return [
+            LoadedModel(str(entry["name"]), int(entry["size"]), int(entry["size_vram"]))
+            for entry in entries
+            if isinstance(entry, dict) and {"name", "size", "size_vram"} <= entry.keys()
+        ]
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
+        msg = f"Cannot read the loaded models from Ollama at {ollama_url}: {error}"
+        raise ServiceError(msg) from error
+
+
 # endregion
 
 # region Helpers
+
+
+def _stopped(cancel: threading.Event, session_is_active: SessionIsActive) -> bool:
+    if cancel.is_set():
+        return True
+    try:
+        return not session_is_active()
+    except Exception:  # the store could not say: do not load on a guess
+        _logger.exception("Could not tell whether the session is still active")
+        return True
+
+
+def _quietly(action: Callable[[], None], name: str) -> None:
+    try:
+        action()
+    except Exception as error:  # unloading is housekeeping: it must never stop a review
+        _logger.warning("Could not unload %s: %s", name, error)
 
 
 class _SystemClock:

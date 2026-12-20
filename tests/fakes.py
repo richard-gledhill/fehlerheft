@@ -32,6 +32,8 @@ class FakeChatModel:
     replies: list[str | Exception] = field(default_factory=list)
     calls: list[ChatCall] = field(default_factory=list)
     unloaded: list[str] = field(default_factory=list)
+    loaded: list[tuple[str, str | int]] = field(default_factory=list)
+    """``(model, keep_alive)`` of each :meth:`load`, in order."""
     before_reply: Callable[[], object] | None = None
     """Called once, then cleared, at the start of the next ``chat`` (to simulate something happening mid-call)."""
 
@@ -60,6 +62,10 @@ class FakeChatModel:
         if isinstance(reply, Exception):
             raise reply
         return reply
+
+    def load(self, model: str, keep_alive: str | int) -> None:
+        """Record the load."""
+        self.loaded.append((model, keep_alive))
 
     def unload(self, model: str) -> None:
         """Record the unload."""

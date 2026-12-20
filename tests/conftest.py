@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+_KEPT = ("FEHLERHEFT_TEST_AUDIO", "FEHLERHEFT_TEST_REVIEW_MODEL")  # inputs of the hardware tests
+
 
 @pytest.fixture(autouse=True)
 def _isolate_user_folders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -15,7 +17,7 @@ def _isolate_user_folders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     The database path follows ``data_dir`` unless a test sets it, so it needs no variable of its own.
     """
     for name in list(os.environ):
-        if name.startswith("FEHLERHEFT_") and name != "FEHLERHEFT_TEST_AUDIO":
+        if name.startswith("FEHLERHEFT_") and name not in _KEPT:
             monkeypatch.delenv(name)
     monkeypatch.setenv("FEHLERHEFT_CACHE_DIR", str(tmp_path / "_cache"))
     monkeypatch.setenv("FEHLERHEFT_DATA_DIR", str(tmp_path / "_data"))

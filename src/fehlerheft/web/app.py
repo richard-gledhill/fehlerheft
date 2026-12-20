@@ -22,7 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException
 
-from fehlerheft import audio, config
+from fehlerheft import audio, config, services
 from fehlerheft.models import ChatModel, FasterWhisperTranscriber, OllamaChatModel, Synthesizer, Transcriber
 from fehlerheft.store import ConflictError, NotFoundError, Store
 from fehlerheft.web import media, reviews, sessions
@@ -70,7 +70,7 @@ def create_app(
         synthesizer: The text-to-speech model for the partner's lines; without one, replies are text only.
 
     Returns:
-        The FastAPI app, with ``settings``, ``store``, ``chat_model``, ``review_runner``, ``transcriber``, ``synthesizer``, ``audio_dirs`` and ``templates`` on ``app.state``.
+        The FastAPI app, with ``settings``, ``store``, ``chat_model``, ``review_runner``, ``transcriber``, ``synthesizer``, ``handover``, ``audio_dirs`` and ``templates`` on ``app.state``.
     """
     store.fail_interrupted_reviews()
     dirs = audio_dirs or audio.AudioDirs(settings.audio_work_dir, settings.audio_keep_dir)
@@ -82,6 +82,7 @@ def create_app(
     app.state.review_runner = review_runner
     app.state.transcriber = transcriber
     app.state.synthesizer = synthesizer
+    app.state.handover = services.Handover(transcriber, chat_model, settings)
     app.state.audio_dirs = dirs
     app.state.review_lock = threading.Lock()
     environment = jinja2.Environment(

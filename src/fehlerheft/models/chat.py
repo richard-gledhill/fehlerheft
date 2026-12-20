@@ -79,6 +79,15 @@ class ChatModel(Protocol):
         """
         ...
 
+    def load(self, model: str, keep_alive: str | int) -> None:
+        """Ask the backend to load the model now (warm-up), so the first turn does not pay for it.
+
+        Args:
+            model: Model name to load.
+            keep_alive: How long the backend keeps the model loaded (``"30m"``).
+        """
+        ...
+
     def unload(self, model: str) -> None:
         """Ask the backend to free the model's memory (NFR4).
 
@@ -194,6 +203,18 @@ class OllamaChatModel:
             msg = "Ollama's reply has no message content."
             raise ModelError(msg)
         return content
+
+    def load(self, model: str, keep_alive: str | int) -> None:
+        """Load a model by sending an empty chat with ``keep_alive`` (Ollama loads the model and answers at once).
+
+        Args:
+            model: Ollama model name.
+            keep_alive: Passed through as Ollama's ``keep_alive``.
+
+        Raises:
+            ModelError: Ollama is unreachable, times out, answers non-200, or sends an unusable body.
+        """
+        self._post({"model": model, "messages": [], "stream": False, "keep_alive": keep_alive})
 
     def unload(self, model: str) -> None:
         """Unload a model by sending an empty chat with ``keep_alive: 0``.

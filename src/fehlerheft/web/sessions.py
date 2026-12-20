@@ -108,6 +108,7 @@ def start_session(
         session = store.start_session(level=level, scenario_key=chosen.key, live_model=settings_of(request).live_model)
     focus = memory.top_focus_patterns(store, settings_of(request), datetime.now(UTC))
     store.set_session_focus(session.id, [p.pattern_key for p in focus])
+    request.app.state.handover.start_warm_up(lambda: store.get_session(session.id).status == "active")
     _answer(request, session)  # a failure shows on the session page, which offers a retry
     return _see_session(session.id)
 

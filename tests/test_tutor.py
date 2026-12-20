@@ -306,6 +306,26 @@ def test_reply_passes_think_setting(tmp_path: Path) -> None:
     assert chat.calls[0].think == "low"
 
 
+def test_reply_passes_live_keep_alive_setting(tmp_path: Path) -> None:
+    chat = FakeChatModel()
+    chat.queue("Hallo!")
+
+    reply(
+        chat, Settings(config_dir=tmp_path, live_keep_alive="10m"), _session(), [_turn(0, "learner", "Hallo.")], _PROMPT
+    )
+
+    assert chat.calls[0].keep_alive == "10m"
+
+
+def test_opening_line_passes_default_keep_alive(settings: Settings) -> None:
+    chat = FakeChatModel()
+    chat.queue("Hallo!")
+
+    opening_line(chat, settings, _session(), _PROMPT)
+
+    assert chat.calls[0].keep_alive == "30m"
+
+
 # endregion
 
 # region help_reply

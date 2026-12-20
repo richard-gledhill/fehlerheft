@@ -6,6 +6,7 @@ Covers: FR1, FR1.1, FR1.5, FR1.2, FR1.3, FR1.4, FR2, FR2.1, FR2.2, FR3.3, FR9, N
 from __future__ import annotations
 
 import shutil
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -238,6 +239,17 @@ def test_start_session_broken_scenario_file_shows_message(rig: Rig, tmp_path: Pa
 
     assert response.status_code == 500
     assert "scenario list could not be read" in response.text
+
+
+def test_start_session_warms_up_whisper_and_live_model(rig: Rig) -> None:
+    _start(rig)
+
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and not rig.model.loaded:
+        time.sleep(0.01)
+
+    assert rig.transcriber.loads == 1
+    assert rig.model.loaded == [("gemma4:12b", "30m")]
 
 
 # endregion

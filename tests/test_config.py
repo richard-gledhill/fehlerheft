@@ -45,6 +45,13 @@ def test_load_settings_missing_file_uses_defaults(tmp_path: Path) -> None:
     assert s.database_path == s.data_dir / "fehlerheft.db"
 
 
+def test_load_settings_live_keep_alive_default_and_validation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert load_settings(tmp_path).live_keep_alive == "30m"
+    monkeypatch.setenv("FEHLERHEFT_LIVE_KEEP_ALIVE", "soon")
+    with pytest.raises(ConfigError):
+        load_settings(tmp_path)
+
+
 def test_load_settings_audio_defaults_use_cache_and_data_dirs(tmp_path: Path) -> None:
     s = load_settings(tmp_path)
     assert s.max_recording_seconds == 60

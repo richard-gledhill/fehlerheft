@@ -50,6 +50,9 @@ _TEMPLATE = """\
 # review_model = "{review_model}"
 # think = false
 
+# How long Ollama keeps the live model loaded after a turn (for example "30m"), so a long pause does not unload it.
+# live_keep_alive = "30m"
+
 # Minimum confidence (0 to 1) for a proposed mistake to be shown.
 # review_threshold = 0.7
 
@@ -93,6 +96,8 @@ class Settings(BaseSettings):
         live_model: Model that plays the conversation partner.
         review_model: Model that reviews a finished session.
         think: Thinking mode for both models (ADR-005: off).
+        live_keep_alive: How long Ollama keeps the live model loaded after a call (``"30m"``), so a long pause does
+            not unload it.
         review_threshold: Minimum confidence for a proposed mistake.
         focus_count: Focus patterns given to each session.
         mastery_threshold: Correct uses since the last mistake that master a pattern.
@@ -121,6 +126,7 @@ class Settings(BaseSettings):
     live_model: str = "gemma4:12b"
     review_model: str = "gemma4:12b"
     think: Think = False
+    live_keep_alive: str = Field(default="30m", pattern=r"^(-1|\d+[smh]?)$")
     review_threshold: float = Field(default=0.7, ge=0, le=1)
     focus_count: int = Field(default=3, ge=0)
     mastery_threshold: int = Field(default=3, ge=1)
