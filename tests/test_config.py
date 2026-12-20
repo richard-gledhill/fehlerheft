@@ -53,6 +53,23 @@ def test_load_settings_audio_defaults_use_cache_and_data_dirs(tmp_path: Path) ->
     assert "fehlerheft" in s.cache_dir.parts
 
 
+def test_load_settings_whisper_defaults(tmp_path: Path) -> None:
+    s = load_settings(tmp_path)
+    assert (s.whisper_model, s.whisper_device, s.whisper_compute_type) == ("large-v3-turbo", "cuda", "float16")
+
+
+def test_load_settings_whisper_file_values_override(tmp_path: Path) -> None:
+    _write(tmp_path, 'whisper_model = "small"\nwhisper_device = "cpu"\nwhisper_compute_type = "int8"\n')
+    s = load_settings(tmp_path)
+    assert (s.whisper_model, s.whisper_device, s.whisper_compute_type) == ("small", "cpu", "int8")
+
+
+def test_load_settings_bad_whisper_device_rejected(tmp_path: Path) -> None:
+    _write(tmp_path, 'whisper_device = "tpu"\n')
+    with pytest.raises(ConfigError):
+        load_settings(tmp_path)
+
+
 @pytest.mark.parametrize("text", ["max_recording_seconds = 0\n", 'max_recording_seconds = "x"\n'])
 def test_load_settings_bad_recording_limit_rejected(tmp_path: Path, text: str) -> None:
     _write(tmp_path, text)

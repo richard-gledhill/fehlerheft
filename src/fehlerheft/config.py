@@ -21,6 +21,7 @@ from pydantic_settings import (
 )
 
 from fehlerheft.models import DEFAULT_OLLAMA_URL, Think
+from fehlerheft.models.stt import DEFAULT_COMPUTE_TYPE, DEFAULT_WHISPER_MODEL
 
 __all__ = ["CONFIG_FILE", "ConfigError", "Settings", "init_config", "load_settings"]
 
@@ -59,6 +60,11 @@ _TEMPLATE = """\
 # Longest push-to-talk recording in seconds; the browser stops it by itself.
 # max_recording_seconds = 60
 
+# Speech-to-text (faster-whisper): the model, "cuda" or "cpu", and the CTranslate2 compute type.
+# whisper_model = "large-v3-turbo"
+# whisper_device = "cuda"
+# whisper_compute_type = "float16"
+
 # Where the learner's data is kept (default: the user data folder).
 # database_path = "C:/Users/you/AppData/Local/fehlerheft/fehlerheft.db"
 
@@ -87,6 +93,9 @@ class Settings(BaseSettings):
         data_dir: Folder for learner data.
         cache_dir: Folder for files that can be deleted, such as session audio before the review starts.
         max_recording_seconds: Longest push-to-talk recording; the browser stops it by itself.
+        whisper_model: faster-whisper model name or path for speech-to-text.
+        whisper_device: ``cuda`` or ``cpu``; use ``cpu`` where there is no NVIDIA GPU.
+        whisper_compute_type: CTranslate2 compute type, such as ``float16``.
     """
 
     model_config = SettingsConfigDict(env_prefix="FEHLERHEFT_", extra="forbid")
@@ -107,6 +116,9 @@ class Settings(BaseSettings):
     data_dir: Path = Path(platformdirs.user_data_dir(APP_NAME, appauthor=False))
     cache_dir: Path = Path(platformdirs.user_cache_dir(APP_NAME, appauthor=False))
     max_recording_seconds: int = Field(default=60, ge=1)
+    whisper_model: str = DEFAULT_WHISPER_MODEL
+    whisper_device: Literal["cuda", "cpu"] = "cuda"
+    whisper_compute_type: str = DEFAULT_COMPUTE_TYPE
 
     @field_validator("language")
     @classmethod

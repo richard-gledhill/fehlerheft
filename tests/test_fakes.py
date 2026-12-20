@@ -68,6 +68,14 @@ def test_fake_transcriber_queued_error_raised(tmp_path: Path) -> None:
         fake.transcribe(tmp_path / "x.wav")
 
 
+def test_fake_transcriber_records_load_and_unload() -> None:
+    fake = FakeTranscriber()
+    fake.load()
+    fake.load()
+    fake.unload()
+    assert (fake.loads, fake.unloads) == (2, 1)
+
+
 def test_fake_transcriber_empty_queue_raises(tmp_path: Path) -> None:
     with pytest.raises(ModelError, match="no queued reply"):
         FakeTranscriber().transcribe(tmp_path / "x.wav")
