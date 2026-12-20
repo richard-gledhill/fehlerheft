@@ -11,21 +11,22 @@ Learner turns are edited with ``PATCH /turns/{id}``, which needs HTMX. The revie
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from datetime import UTC, datetime
 from typing import Annotated, BinaryIO
 
 from fastapi import APIRouter, File, Form, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
-from starlette.exceptions import HTTPException
 
 from fehlerheft import audio, memory, tutor
 from fehlerheft.languages import LEVELS, LanguageDataError, Scenario, load_scenarios
 from fehlerheft.models import ModelError
 from fehlerheft.store import ConflictError, Session, Turn
-from fehlerheft.web.common import FRAGMENT_HEADER, is_htmx, render, settings_of, store_of
+from fehlerheft.web.common import FRAGMENT_HEADER, Refusal, is_htmx, render, settings_of, store_of
+from fehlerheft.web.media import timing_summary
 
-__all__ = ["MAX_TURN_CHARS", "SLOW_LENGTH_SCALE", "Refusal", "router"]
+__all__ = ["MAX_TURN_CHARS", "SLOW_LENGTH_SCALE", "router"]
 
 # region Constants and types
 
@@ -43,18 +44,6 @@ _EDITABLE = ("active", "ended", "review_failed")
 _LISTED = ("ended", "review_failed", "reviewing")
 
 router = APIRouter()
-
-
-# endregion
-
-# region Errors
-
-
-class Refusal(HTTPException):
-    """A refused request; ``detail`` is the message shown to the learner."""
-
-    def __init__(self, status_code: int, message: str) -> None:
-        super().__init__(status_code=status_code, detail=message)
 
 
 # endregion
@@ -107,6 +96,7 @@ def start_session(
         session = store.start_session(level=level, scenario_key=chosen.key, live_model=settings_of(request).live_model)
     focus = memory.top_focus_patterns(store, settings_of(request), datetime.now(UTC))
     store.set_session_focus(session.id, [p.pattern_key for p in focus])
+    request.app.state.handover.start_warm_up(lambda: store.get_session(session.id).status == "active")
     _answer(request, session)  # a failure shows on the session page, which offers a retry
     return _see_session(session.id)
 
@@ -350,7 +340,17 @@ def _answer(request: Request, session: Session) -> tuple[str | None, str | None]
     except ConflictError as error:
         _logger.warning("The partner's line was dropped in session %s: %s", session.id, error)
         return str(error), None
-    return None, _speak(request, stored)
+    notice = _speak(request, stored)
+    if turns and turns[-1].input_mode == "voice":
+        spoken = store.get_turn(stored.id)
+        _logger.info(
+            "Voice turn in session %s: stt_ms=%s llm_ms=%s tts_ms=%s",
+            session.id,
+            turns[-1].stt_ms,
+            spoken.llm_ms,
+            spoken.tts_ms,
+        )
+    return None, notice
 
 
 def _speak(request: Request, turn: Turn) -> str | None:
@@ -372,7 +372,8 @@ def _save_reply(request: Request, turn: Turn, wav: bytes, variant: str | None) -
     """Save synthesized speech unless the session has moved on; return the file name, or ``None`` if it was dropped.
 
     Synthesis can finish after the review has started, which deletes the session's work folder. Saving then would
-    recreate it, so the status is checked again right before the write.
+    recreate it, so the status is checked twice. Before the write it only avoids needless work. After the write it is
+    the only guard on the help-variant path; on the ``_speak`` path ``set_turn_audio`` is the atomic guard.
     """
     if store_of(request).get_session(turn.session_id).status not in _SPEAKABLE:
         _logger.info("Dropped audio for turn %s: session %s no longer takes audio", turn.id, turn.session_id)
@@ -385,8 +386,11 @@ def _save_reply(request: Request, turn: Turn, wav: bytes, variant: str | None) -
 
 
 def _discard_reply(request: Request, turn: Turn, name: str) -> None:
-    """Delete a reply file written just as its session moved on."""
-    audio.discard_reply(request.app.state.audio_dirs, turn.session_id, name)
+    """Delete a reply file written just as its session moved on, and its session folder if that leaves it empty."""
+    dirs: audio.AudioDirs = request.app.state.audio_dirs
+    audio.discard_reply(dirs, turn.session_id, name)
+    with contextlib.suppress(OSError):  # not empty, or already gone
+        (dirs.work / f"session-{turn.session_id}").rmdir()
 
 
 def _speak_variant(
@@ -471,6 +475,7 @@ def _session_page(
         "help_kind": help_kind,
         "help_audio": help_audio,
         "help_kinds": tutor.HELP_KINDS,
+        "timing": timing_summary(turns, session),
         "max_chars": MAX_TURN_CHARS,
         "max_recording_seconds": settings_of(request).max_recording_seconds,
     }

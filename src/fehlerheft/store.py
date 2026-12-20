@@ -136,6 +136,7 @@ _MIGRATIONS: tuple[tuple[str, ...], ...] = (
         )
         """,
     ),
+    ("ALTER TABLE turn ADD COLUMN reply_ms INTEGER",),
 )
 
 
@@ -182,6 +183,8 @@ class Turn:
     llm_ms: int | None
     tts_ms: int | None
     created_at: str
+    reply_ms: int | None = None
+    """Release of push-to-talk to the start of this partner reply's audio, measured by the browser (NFR3)."""
 
 
 @dataclass(frozen=True)
@@ -553,6 +556,29 @@ class Store:
                 return False
             conn.execute("UPDATE turn SET audio_path = ?, tts_ms = ? WHERE id = ?", (audio_path, tts_ms, turn_id))
             return True
+
+    def set_reply_ms(self, turn_id: int, reply_ms: int) -> None:
+        """Record the browser-measured time from releasing push-to-talk to the start of a partner reply (NFR3).
+
+        Only a partner turn that answers a voice turn qualifies, and only the first value is kept; the check and the
+        update share one transaction.
+
+        Raises:
+            NotFoundError: If there is no such turn.
+            ConflictError: If the turn is not a partner turn answering a voice turn, or already has a value.
+        """
+        with self._tx() as conn:
+            turn = _turn(_one(conn, "SELECT * FROM turn WHERE id = ?", (turn_id,), "turn"))
+            previous = conn.execute(
+                "SELECT input_mode FROM turn WHERE session_id = ? AND idx = ?", (turn.session_id, turn.idx - 1)
+            ).fetchone()
+            if turn.role != "partner" or previous is None or previous["input_mode"] != "voice":
+                msg = "Only a reply to a spoken turn has a reply time."
+                raise ConflictError(msg)
+            if turn.reply_ms is not None:
+                msg = "This reply already has a reply time."
+                raise ConflictError(msg)
+            conn.execute("UPDATE turn SET reply_ms = ? WHERE id = ?", (reply_ms, turn_id))
 
     def clear_audio_paths(self, session_id: int, *, keep_learner: bool) -> int:
         """Set ``audio_path`` to NULL for the session's partner turns, and for learner turns unless kept.

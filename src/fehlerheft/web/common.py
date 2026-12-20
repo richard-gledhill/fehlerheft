@@ -6,14 +6,22 @@ from typing import Any
 
 from fastapi import Request, Response
 from fastapi.templating import Jinja2Templates
+from starlette.exceptions import HTTPException
 
 from fehlerheft.config import Settings
 from fehlerheft.store import Store
 
-__all__ = ["FRAGMENT_HEADER", "is_htmx", "render", "settings_of", "store_of"]
+__all__ = ["FRAGMENT_HEADER", "Refusal", "is_htmx", "render", "settings_of", "store_of"]
 
 FRAGMENT_HEADER = {"X-Fragment": "1"}
 """Marks a fragment the base layout must swap in even though its status is an error."""
+
+
+class Refusal(HTTPException):
+    """A refused request; ``detail`` is the message shown to the learner."""
+
+    def __init__(self, status_code: int, message: str) -> None:
+        super().__init__(status_code=status_code, detail=message)
 
 
 def store_of(request: Request) -> Store:

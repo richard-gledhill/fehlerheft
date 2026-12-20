@@ -1,12 +1,13 @@
 """Tests for the session routes: start, converse, edit, help, end.
 
-Covers: FR1, FR1.1, FR1.5, FR1.2, FR1.3, FR1.4, FR2, FR2.1, FR2.2, FR3.3, FR9, NFR1
+Covers: FR1, FR1.1, FR1.5, FR1.2, FR1.3, FR1.4, FR2, FR2.1, FR2.2, FR3.3, FR7.1, FR9, NFR1, NFR3, NFR4
 """
 
 from __future__ import annotations
 
 import shutil
-from dataclasses import dataclass
+import threading
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
@@ -46,10 +47,21 @@ def _recordings(rig: Rig) -> list[Path]:
 
 
 @dataclass
+class _SignalingModel(FakeChatModel):
+    """Sets ``load_done`` once ``load`` has recorded the call, so a test can wait for the warm-up without polling."""
+
+    load_done: threading.Event = field(default_factory=threading.Event)
+
+    def load(self, model: str, keep_alive: str | int) -> None:
+        super().load(model, keep_alive)
+        self.load_done.set()
+
+
+@dataclass
 class Rig:
     client: TestClient
     store: Store
-    model: FakeChatModel
+    model: _SignalingModel
     transcriber: FakeTranscriber
     audio_dir: Path
     synthesizer: FakeSynthesizer
@@ -59,7 +71,7 @@ class Rig:
 def rig(tmp_path: Path) -> Rig:
     settings = config.Settings(port=PORT, config_dir=tmp_path / "config", data_dir=tmp_path / "data")
     store = Store(tmp_path / "data" / "test.db")
-    model = FakeChatModel()
+    model = _SignalingModel()
     transcriber = FakeTranscriber()
     dirs = AudioDirs(tmp_path / "work", tmp_path / "kept")
     synthesizer = FakeSynthesizer(elapsed_ms=42.4)
@@ -238,6 +250,14 @@ def test_start_session_broken_scenario_file_shows_message(rig: Rig, tmp_path: Pa
 
     assert response.status_code == 500
     assert "scenario list could not be read" in response.text
+
+
+def test_start_session_warms_up_whisper_and_live_model(rig: Rig) -> None:
+    _start(rig)
+
+    assert rig.model.load_done.wait(5)
+    assert rig.transcriber.loads == 1
+    assert rig.model.loaded == [("gemma4:12b", "30m")]
 
 
 # endregion
@@ -968,11 +988,14 @@ def test_add_turn_review_starts_during_save_leaves_no_file(rig: Rig, monkeypatch
         return name
 
     monkeypatch.setattr(audio, "save_reply", save_then_review_starts)
+    folder = rig.audio_dir / f"session-{session_id}"
+    for opening_audio in folder.glob("*"):  # so the discarded reply is the only file the folder ever holds
+        opening_audio.unlink()
     rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Ein Kaffee"}, headers=HTMX)
 
     partner = rig.store.list_turns(session_id)[-1]
     assert partner.audio_path is None
-    assert list((rig.audio_dir / f"session-{session_id}").glob(f"reply-{partner.id}*")) == []
+    assert not folder.exists()
 
 
 def test_add_turn_store_refuses_audio_file_deleted(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:

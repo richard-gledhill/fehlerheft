@@ -12,6 +12,37 @@
   <button type="button" class="replay">Replay</button>
   {% endif %}
 
+  {% if timing.voice_turns %}
+  <details class="timing">
+    <summary>Timing</summary>
+    {% macro stage(label, t) %}<tr><th scope="row">{{ label }}</th>{% if t %}<td>{{ '%.1f' | format(t.median_ms / 1000) }} s</td><td>{{ '%.1f' | format(t.max_ms / 1000) }} s</td>{% else %}<td colspan="2">no data</td>{% endif %}</tr>{% endmacro %}
+    <p>{{ timing.voice_turns }} spoken turn{{ '' if timing.voice_turns == 1 else 's' }}.</p>
+    <table>
+      <thead><tr><th scope="col">Stage</th><th scope="col">Median</th><th scope="col">Longest</th></tr></thead>
+      <tbody>
+        {{ stage('Speech to text', timing.stt) }}
+        {{ stage('Partner reply (model)', timing.llm) }}
+        {{ stage('Voice (text to speech)', timing.tts) }}
+        {{ stage('End to end', timing.end_to_end) }}
+        {{ stage('Not covered above (upload, decode, playback start)', timing.unexplained) }}
+      </tbody>
+    </table>
+    {% if timing.end_to_end %}
+    <p>End to end median is {{ '%.1f' | format(timing.end_to_end.median_ms / 1000) }} s against the 3 s target:
+      {{ 'over the target' if timing.end_to_end_over_target else 'within the target' }}.</p>
+    {% endif %}
+    {% if timing.review_ms is not none %}
+    <p>The review took {{ '%.0f' | format(timing.review_ms / 1000) }} s against the 2 minute target:
+      {{ 'over the target' if timing.review_over_target else 'within the target' }}.</p>
+    {% endif %}
+  </details>
+  {% elif timing.review_ms is not none %}
+  <details class="timing"><summary>Timing</summary>
+    <p>The review took {{ '%.0f' | format(timing.review_ms / 1000) }} s against the 2 minute target:
+      {{ 'over the target' if timing.review_over_target else 'within the target' }}.</p>
+  </details>
+  {% endif %}
+
   <p class="text-toggle">
     <button type="button" id="toggle-partner-text" aria-pressed="false">Hide partner text</button>
   </p>

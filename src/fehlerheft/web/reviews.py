@@ -2,8 +2,9 @@
 
 ``POST /sessions/{id}/review`` marks the session ``reviewing`` and hands the review to a runner (a background thread
 in the app, a synchronous call in tests). The review page polls with HTMX until the session is ``reviewed`` or
-``review_failed``. The review model never shares VRAM with the live model (NFR4): the live model is unloaded when
-the review starts (not when the session ends), if the review model differs, and the review model after the review.
+``review_failed``. The review model never shares VRAM with the live model (NFR4): ``services.Handover`` stops the
+warm-up and, if the review model differs, unloads the live model and Whisper when the review job starts (not when the
+session ends, and not in the request), and unloads the review model after the review.
 """
 
 from __future__ import annotations
@@ -18,13 +19,12 @@ from typing import Annotated
 from fastapi import APIRouter, Form, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from fehlerheft import audio, review
+from fehlerheft import audio, review, services
 from fehlerheft.config import Settings
 from fehlerheft.languages import LanguageDataError, load_categories
 from fehlerheft.models import ChatModel, ModelError
 from fehlerheft.store import ConflictError, Mistake, Session, SessionStatus, Store, StoreError
-from fehlerheft.web.common import is_htmx, render, settings_of, store_of
-from fehlerheft.web.sessions import Refusal
+from fehlerheft.web.common import Refusal, is_htmx, render, settings_of, store_of
 
 __all__ = ["ReviewRunner", "router", "thread_runner"]
 
@@ -90,11 +90,10 @@ def start_review(request: Request, session_id: int) -> Response:
             _logger.exception("The audio of session %s could not be finished", session_id)
             _fail(store, session_id, "the recordings could not be cleaned up; see the log")
             return _go_to_review(request, session_id)
-    if settings.review_model != settings.live_model:
-        _unload(chat_model, settings.live_model)
     runner: ReviewRunner = request.app.state.review_runner
+    handover: services.Handover = request.app.state.handover
     try:
-        runner(lambda: _run_review(settings, store, chat_model, session_id))
+        runner(lambda: _run_review(handover, settings, store, chat_model, session_id))
     except Exception:
         _logger.exception("The review of session %s could not be started", session_id)
         _fail(store, session_id, "the review could not be started; see the log")
@@ -163,21 +162,25 @@ def _go_to_review(request: Request, session_id: int) -> Response:
     return RedirectResponse(url, status_code=303)
 
 
-def _run_review(settings: Settings, store: Store, chat_model: ChatModel, session_id: int) -> None:
-    """The review job: analyse, store and mark ``reviewed``, or mark ``review_failed`` with a readable reason."""
+def _run_review(
+    handover: services.Handover, settings: Settings, store: Store, chat_model: ChatModel, session_id: int
+) -> None:
+    """The review job: free the GPU, analyse, store and mark ``reviewed``, or mark ``review_failed`` with a reason."""
     try:
         try:
+            handover.before_review()  # stops and joins the warm-up first; here, so the request never waits for it
             result = review.review_session(chat_model, store, settings, session_id)
-            store.record_review(session_id, result, mastery_threshold=settings.mastery_threshold)
-        except (ModelError, LanguageDataError, StoreError) as error:
-            _logger.warning("The review of session %s failed: %s", session_id, error)
-            _fail(store, session_id, str(error))
-        except Exception:
-            _logger.exception("The review of session %s crashed", session_id)
-            _fail(store, session_id, "an unexpected error stopped the review; see the log")
-    finally:
-        if settings.review_model != settings.live_model:
-            _unload(chat_model, settings.review_model)
+        finally:
+            # Unload the review model before the session turns ``reviewed``: that is what lets a new session start and
+            # warm up the live model, and the two must not share VRAM (NFR4).
+            handover.after_review()
+        store.record_review(session_id, result, mastery_threshold=settings.mastery_threshold)
+    except (ModelError, LanguageDataError, StoreError) as error:
+        _logger.warning("The review of session %s failed: %s", session_id, error)
+        _fail(store, session_id, str(error))
+    except Exception:
+        _logger.exception("The review of session %s crashed", session_id)
+        _fail(store, session_id, "an unexpected error stopped the review; see the log")
 
 
 def _finish_audio(request: Request, session_id: int) -> None:
@@ -194,13 +197,6 @@ def _fail(store: Store, session_id: int, reason: str) -> None:
         store.set_session_status(session_id, "review_failed", expected="reviewing", error=reason)
     except StoreError:
         _logger.exception("Could not mark session %s as review_failed", session_id)
-
-
-def _unload(chat_model: ChatModel, model: str) -> None:
-    try:
-        chat_model.unload(model)
-    except Exception as error:  # unloading is housekeeping: it must never stop a review
-        _logger.warning("Could not unload %s: %s", model, error)
 
 
 def _category_names(request: Request) -> dict[str, str]:

@@ -225,12 +225,13 @@ def _run_config(args: argparse.Namespace) -> int:
 def _add_serve(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p = sub.add_parser("serve", help="start the local web app and open it in the browser")
     p.add_argument("--no-browser", action="store_true", help="do not open the browser")
+    p.add_argument("--no-tts", action="store_true", help="do not start or use the TTS server: replies are text only")
     p.set_defaults(func=_run_serve)
 
 
 def _run_serve(args: argparse.Namespace) -> int:
     try:
-        return web.serve(_settings(), open_browser=not args.no_browser)
+        return web.serve(_settings(), open_browser=not args.no_browser, no_tts=args.no_tts)
     except store.StoreError as exc:
         print(exc, file=sys.stderr)
         return 1

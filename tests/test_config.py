@@ -45,6 +45,50 @@ def test_load_settings_missing_file_uses_defaults(tmp_path: Path) -> None:
     assert s.database_path == s.data_dir / "fehlerheft.db"
 
 
+def test_load_settings_live_keep_alive_default_and_validation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert load_settings(tmp_path).live_keep_alive == "30m"
+    monkeypatch.setenv("FEHLERHEFT_LIVE_KEEP_ALIVE", "soon")
+    with pytest.raises(ConfigError):
+        load_settings(tmp_path)
+
+
+@pytest.mark.parametrize(("raw", "expected"), [("-1", -1), ("0", 0), ("30", 30), ("1h", "1h"), ("90s", "90s")])
+def test_load_settings_live_keep_alive_bare_number_becomes_int(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, raw: str, expected: str | int
+) -> None:
+    # Ollama rejects "-1" as a string ("missing unit in duration"), so a bare number must reach it as an int.
+    monkeypatch.setenv("FEHLERHEFT_LIVE_KEEP_ALIVE", raw)
+    value = load_settings(tmp_path).live_keep_alive
+    assert value == expected
+    assert type(value) is type(expected)
+
+
+@pytest.mark.parametrize("raw", ["-5", "5x", "m"])
+def test_load_settings_live_keep_alive_bad_value_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, raw: str
+) -> None:
+    monkeypatch.setenv("FEHLERHEFT_LIVE_KEEP_ALIVE", raw)
+    with pytest.raises(ConfigError):
+        load_settings(tmp_path)
+
+
+def test_load_settings_live_keep_alive_toml_integer(tmp_path: Path) -> None:
+    (tmp_path / "config.toml").write_text("live_keep_alive = -1\n", encoding="utf-8")
+    assert load_settings(tmp_path).live_keep_alive == -1
+
+
+@pytest.mark.parametrize("raw", ["true", "false"])
+def test_load_settings_live_keep_alive_toml_bool_raises(tmp_path: Path, raw: str) -> None:
+    (tmp_path / "config.toml").write_text(f"live_keep_alive = {raw}\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="not true or false"):
+        load_settings(tmp_path)
+
+
+def test_settings_live_keep_alive_bool_raises() -> None:
+    with pytest.raises(ValueError, match="not true or false"):
+        Settings(live_keep_alive=True)
+
+
 def test_load_settings_audio_defaults_use_cache_and_data_dirs(tmp_path: Path) -> None:
     s = load_settings(tmp_path)
     assert s.max_recording_seconds == 60

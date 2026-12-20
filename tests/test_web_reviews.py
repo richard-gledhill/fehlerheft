@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fakes import FakeChatModel, FakeSynthesizer
+from fakes import FakeChatModel, FakeSynthesizer, FakeTranscriber
 from fastapi.testclient import TestClient
 
 from fehlerheft import config, web
@@ -52,6 +52,19 @@ class Rig:
 
 
 @dataclass
+class _SlowTranscriber(FakeTranscriber):
+    """``load`` signals ``entered``, then waits (at most 5 s) for ``release``."""
+
+    entered: threading.Event = field(default_factory=threading.Event)
+    release: threading.Event = field(default_factory=threading.Event)
+
+    def load(self) -> None:
+        self.entered.set()
+        self.release.wait(5)
+        super().load()
+
+
+@dataclass
 class _UnloadFails(FakeChatModel):
     error: Exception = field(default_factory=lambda: ModelError("cannot unload"))
 
@@ -75,7 +88,11 @@ class _Ordered(FakeChatModel):
 
 
 def _rig(
-    tmp_path: Path, model: FakeChatModel | None = None, synthesizer: FakeSynthesizer | None = None, **overrides: Any
+    tmp_path: Path,
+    model: FakeChatModel | None = None,
+    synthesizer: FakeSynthesizer | None = None,
+    transcriber: FakeTranscriber | None = None,
+    **overrides: Any,
 ) -> Rig:
     settings = config.Settings(
         port=PORT, config_dir=tmp_path / "config", data_dir=tmp_path / "data", cache_dir=tmp_path / "cache", **overrides
@@ -93,7 +110,10 @@ def _rig(
             job()
 
     chat_model = model or FakeChatModel()
-    client = TestClient(web.create_app(settings, store, chat_model, runner, synthesizer=synthesizer), base_url=LOCAL)
+    client = TestClient(
+        web.create_app(settings, store, chat_model, runner, transcriber=transcriber, synthesizer=synthesizer),
+        base_url=LOCAL,
+    )
     rig = Rig(client, store, chat_model, held)
     return rig
 
@@ -390,6 +410,54 @@ def test_review_live_model_unloaded_before_first_review_call(tmp_path: Path) -> 
     _review(rig, session_id, _reply())
 
     assert model.events == ["unload:live-m", "chat:review-m", "unload:review-m"]
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_review_unloads_review_model_before_session_leaves_reviewing(tmp_path: Path, fails: bool) -> None:
+    # Once the session is `reviewed` a new session may warm up the live model, so the review model must be gone first.
+    statuses: list[str] = []
+    holder: list[Rig] = []
+
+    class Watching(_Ordered):
+        def unload(self, model: str) -> None:
+            if model == "review-m":
+                statuses.append(holder[0].store.list_sessions()[0].status)
+            super().unload(model)
+
+    rig = _rig(tmp_path, Watching(), live_model="live-m", review_model="review-m")
+    holder.append(rig)
+    session_id = _ended(rig)
+
+    _review(rig, session_id, ModelError("review model down") if fails else _reply())
+
+    assert statuses == ["reviewing"]
+    assert rig.store.get_session(session_id).status == ("review_failed" if fails else "reviewed")
+
+
+def test_start_review_returns_before_warm_up_finishes(tmp_path: Path) -> None:
+    transcriber = _SlowTranscriber()
+    rig = _rig(tmp_path, transcriber=transcriber, live_model="live-m", review_model="review-m")
+    session_id = _ended(rig)
+    assert transcriber.entered.wait(5)  # the warm-up is inside its Whisper load
+    rig.hold = True
+
+    response = _review(rig, session_id, _reply())
+
+    # The request answered at once: the join on the warm-up belongs to the review job, which is still held.
+    assert response.status_code == 303
+    assert not transcriber.release.is_set()
+    assert rig.store.get_session(session_id).status == "reviewing"
+    job = threading.Thread(target=rig.run_held)
+    job.start()
+    job.join(0.3)
+    assert job.is_alive()  # the job waits for the warm-up before it unloads anything
+    assert rig.model.unloaded == []
+    transcriber.release.set()
+    job.join(5)
+
+    assert rig.store.get_session(session_id).status == "reviewed"
+    assert rig.model.loaded == []  # the cancelled warm-up never loaded the live model
+    assert rig.model.unloaded == ["live-m", "review-m"]
 
 
 @pytest.mark.parametrize("error", [ModelError("cannot unload"), RuntimeError("socket closed")])

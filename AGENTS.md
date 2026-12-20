@@ -127,7 +127,7 @@ your local interpreter are what you want day to day.
 ## Architecture
 
 Single package `src/fehlerheft` (not a uv workspace), a local FastAPI web app plus a CLI, with every model behind a
-seam. Planned modules are from SPEC.md §5.1; check `src/fehlerheft/` and `docs/development/plan/todo.md` for what
+seam. Modules are from SPEC.md §5.1; check `src/fehlerheft/` and `docs/development/plan/todo.md` for what
 exists.
 
 ```
@@ -161,7 +161,7 @@ Tooling follows the layout: coverage measures `src` (branch coverage, at least 9
 
 ### Modules (SPEC.md §5.1)
 
-Exist now (Phase 0, Phase 1, Phase 2 Checkpoint 1):
+Exist now (Phases 0 to 2):
 
 - **`cli`**: entry point, `argparse` subcommands. Add a command by writing an `_add_<name>` function and listing it
   in `_COMMANDS`.
@@ -196,16 +196,16 @@ Exist now (Phase 0, Phase 1, Phase 2 Checkpoint 1):
   mistakes, the patterns page).
 - **`eval_stt`, `eval_corrections`, `eval_live`**: the Phase 0 spike commands.
 
-- **`services`**: the TTS part exists: `tts_command`, `start_tts` and `TtsServer` start, check and stop the Piper
-  server process tree (a Windows job object, a pid file for stale servers). `fehlerheft serve` does not call it yet.
-- **`web`** spoken replies: reply audio, replay, playback speed, spoken help and hiding partner text exist; `serve`
-  does not build the `HttpSynthesizer` yet.
+- **`services`**: starts, checks and stops the Piper server process tree (`tts_command`, `start_tts`, `TtsServer`: a
+  Windows job object and a pid file for stale servers), and `Handover` unloads and loads Ollama models and Whisper so
+  the live and review models never share VRAM (NFR4): a warm-up at session start, `before_review` and `after_review`
+  around the review job, and `loaded_models` (`/api/ps`). `serve` calls them.
+- **`web`** extensions: reply audio, replay, playback speed, spoken help, hiding partner text, push-to-talk, and the
+  Timing section (`web.media.timing_summary`; `turn.reply_ms` is posted by `ptt.js`). `serve` builds the
+  `FasterWhisperTranscriber` and `HttpSynthesizer`, starts Piper unless `--no-tts` (text-only replies with a banner if
+  it fails) and stops it and unloads the live model on exit.
 
-Planned (phase in brackets):
-
-- **`web`** extension (P2): timing.
-- **`services`** (P2): the rest, unloading and loading Ollama models so the live and review models never share VRAM
-  (NFR4), and starting the TTS server from `serve`.
+Nothing planned for Phase 2 is left; later work is in `docs/development/plan/todo.md` and the backlog.
 
 ### Config resolution
 

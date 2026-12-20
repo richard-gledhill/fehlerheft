@@ -119,7 +119,7 @@
     var minSeconds = (b && Number(b.dataset.pttMinSeconds)) || 0.3;
     var held = ((pending.releasedAt || performance.now()) - pending.startedAt) / 1000;
     if (held < minSeconds) { return; } // too short: a slip of the finger, never uploaded
-    upload(new Blob(pending.chunks, { type: pending.mimeType }), pending.mimeType);
+    upload(new Blob(pending.chunks, { type: pending.mimeType }), pending.mimeType, pending.releasedAt);
   }
 
   function extensionFor(mimeType) {
@@ -129,7 +129,7 @@
     return "bin";
   }
 
-  function upload(blob, mimeType) {
+  function upload(blob, mimeType, releasedAt) {
     var b = button();
     if (!b) { return; }
     var form = new FormData();
@@ -143,14 +143,14 @@
     }).then(function (response) {
       return response.text().then(function (html) { return { response: response, html: html }; });
     }).then(function (result) {
-      show(result.response, result.html);
+      show(result.response, result.html, releasedAt);
     }).catch(function () {
       setBusy(false);
       say("The recording could not be sent. Is Fehlerheft still running? You can type your turn instead.");
     });
   }
 
-  function show(response, html) {
+  function show(response, html, releasedAt) {
     var retarget = response.headers.get("HX-Retarget");
     var fragment = response.headers.get("X-Fragment") || response.ok;
     if (!fragment) {
@@ -168,8 +168,23 @@
     var fresh = retarget ? target : document.getElementById("conversation");
     if (window.htmx && fresh) { window.htmx.process(fresh); }
     setBusy(false);
-    prepareReplies();
+    prepareReplies(retarget ? 0 : releasedAt); // a retargeted response is not the reply to this recording
     applyTextToggle();
+  }
+
+  // NFR3: the time from releasing the button to the start of the spoken reply, which only the browser can see. It is
+  // sent once, when the new reply (the one that plays by itself) fires "playing". A refusal by the server is ignored.
+  // Returns a function that cancels the measurement (used when the browser refuses to play the reply by itself).
+  function measureReply(element, releasedAt) {
+    var listener = function () {
+      var ms = Math.round(performance.now() - releasedAt);
+      if (ms < 1 || ms > 120000) { return; }
+      var body = new URLSearchParams();
+      body.append("reply_ms", String(ms));
+      fetch(element.dataset.timingUrl, { method: "POST", body: body, credentials: "same-origin" }).catch(function () {});
+    };
+    element.addEventListener("playing", listener, { once: true });
+    return function () { element.removeEventListener("playing", listener); };
   }
 
   function isTextField(element) {
@@ -219,15 +234,18 @@
     audioElement.playbackRate = speed();
   }
 
-  function prepareReplies() {
+  function prepareReplies(releasedAt) {
     var replies = document.querySelectorAll("audio.reply");
     replies.forEach(function (element) {
       applyRate(element);
       if (element.dataset.autoplay === "true" && !element.dataset.autoplayed) {
         element.dataset.autoplayed = "true";
+        var measured = typeof releasedAt === "number" && releasedAt > 0 && element.dataset.timingUrl; // not an event
+        var cancelMeasure = measured ? measureReply(element, releasedAt) : null;
         var attempt = element.play();
         if (attempt && attempt.catch) {
-          attempt.catch(function () { // the browser refused: the Replay button plays it
+          attempt.catch(function () { // the browser refused: the Replay button plays it, and nothing is measured
+            if (cancelMeasure) { cancelMeasure(); }
             var replay = element.nextElementSibling;
             if (replay && replay.classList.contains("replay")) { replay.textContent = "Play"; replay.focus(); }
           });
@@ -295,11 +313,10 @@
       var next = !textHidden();
       hiddenInMemory = next;
       try { window.localStorage.setItem(HIDE_KEY, next ? "1" : "0"); } catch (e) { /* storage blocked: kept in memory */ }
-      document.documentElement.classList.toggle("hide-partner-text");
+      document.documentElement.classList.toggle("hide-partner-text", next);
       document.querySelectorAll(".turn.text-shown").forEach(function (li) { li.classList.remove("text-shown"); });
-      var now = document.documentElement.classList.contains("hide-partner-text");
-      target.textContent = now ? "Show partner text" : "Hide partner text";
-      target.setAttribute("aria-pressed", now ? "true" : "false");
+      target.textContent = next ? "Show partner text" : "Hide partner text";
+      target.setAttribute("aria-pressed", next ? "true" : "false");
     } else if (target.classList.contains("show-text")) {
       var turn = target.closest(".turn");
       if (turn) { turn.classList.add("text-shown"); }

@@ -1,28 +1,36 @@
 """Tests for ``services``: starting, checking and stopping the Piper server and its whole process tree.
 
-Covers: FR1, FR7, NFR1, NFR2, NFR7
+Covers: FR1, FR7, FR7.1, NFR1, NFR2, NFR3, NFR4, NFR7
 
 Everything is injected (``popen``, health, clock, process probe, ``win32`` stand-in, pid file), so nothing real is
-started. The ``tts``-marked tests at the end start the real Piper server and are excluded by default.
+started. The VRAM handover (``Handover``, ``loaded_models``) runs on ``FakeChatModel`` and ``FakeTranscriber``. The
+``tts``-marked tests at the end start the real Piper server; the ``gpu`` and ``ollama`` one loads the real models. All
+are excluded by default.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import os
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
+from fakes import FakeChatModel, FakeTranscriber
 
 from fehlerheft import services
 from fehlerheft.config import Settings
-from fehlerheft.services import ServiceError, SystemProbe, TtsServer, start_tts, tts_command
+from fehlerheft.eval_live import GPU_BUDGET_MB, probe_nvidia_smi
+from fehlerheft.models import FasterWhisperTranscriber, ModelError, OllamaChatModel
+from fehlerheft.services import Handover, ServiceError, SystemProbe, TtsServer, start_tts, tts_command
 
 # region Test helpers
 
@@ -57,6 +65,21 @@ class _Health:
     def __call__(self, url: str) -> bool:
         self.calls += 1
         return self.up
+
+
+class _InterruptOnce(_Health):
+    """Raises ``KeyboardInterrupt`` on the first health check after the process was started (Ctrl+C mid-wait)."""
+
+    def __init__(self, events: list[str]) -> None:
+        super().__init__()
+        self.events = events
+        self.fired = False
+
+    def __call__(self, url: str) -> bool:
+        if "popen" in self.events and not self.fired:
+            self.fired = True
+            raise KeyboardInterrupt
+        return super().__call__(url)
 
 
 class _Process:
@@ -202,6 +225,61 @@ def _write_pid(rig: _Rig, *, pgid: int | None, processes: list[tuple[int, int]])
     rig.pid_file.parent.mkdir(parents=True, exist_ok=True)
     data = {"platform": rig.platform, "pgid": pgid, "processes": [{"pid": p, "created": c} for p, c in processes]}
     rig.pid_file.write_text(json.dumps(data), encoding="utf-8")
+
+
+@dataclass
+class _Ordered(FakeChatModel):
+    """Shares one event list with a ``_OrderedTranscriber`` and can run a hook inside ``load``."""
+
+    events: list[str] = field(default_factory=list)
+    on_load: Callable[[], None] | None = None
+
+    def load(self, model: str, keep_alive: str | int) -> None:
+        self.events.append(f"load:{model}")
+        if self.on_load is not None:
+            self.on_load()
+        super().load(model, keep_alive)
+
+    def unload(self, model: str) -> None:
+        self.events.append(f"unload:{model}")
+        super().unload(model)
+
+
+@dataclass
+class _OrderedTranscriber(FakeTranscriber):
+    events: list[str] = field(default_factory=list)
+    on_load: Callable[[], None] | None = None
+
+    def load(self) -> None:
+        self.events.append("load:whisper")
+        if self.on_load is not None:
+            self.on_load()
+        super().load()
+
+    def unload(self) -> None:
+        self.events.append("unload:whisper")
+        super().unload()
+
+
+class _UnloadFails(FakeChatModel):
+    def unload(self, model: str) -> None:
+        msg = "cannot unload"
+        raise ModelError(msg)
+
+
+class _BusyTranscriber(FakeTranscriber):
+    def unload(self) -> None:
+        raise RuntimeError("busy")
+
+
+def _handover(
+    tmp_path: Path, *, live: str = "live-m", review: str = "live-m", join_timeout_s: float = 60.0
+) -> tuple[Handover, _Ordered, _OrderedTranscriber]:
+    events: list[str] = []
+    chat = _Ordered(events=events)
+    transcriber = _OrderedTranscriber(events=events)
+    settings = Settings(config_dir=tmp_path, live_model=live, review_model=review)
+    return Handover(transcriber, chat, settings, join_timeout_s=join_timeout_s), chat, transcriber
 
 
 # endregion
@@ -393,6 +471,16 @@ def test_start_tts_timeout_raises_and_stops_process(tmp_path: Path) -> None:
     assert not rig.pid_file.exists()
 
 
+def test_start_tts_keyboard_interrupt_during_health_wait_stops_process(tmp_path: Path) -> None:
+    rig = _Rig(tmp_path, _LINUX)
+    rig.popen.bring_up = False
+    rig.health = _InterruptOnce(rig.events)
+    with pytest.raises(KeyboardInterrupt):
+        rig.start()
+    assert (100, _SIGTERM) in rig.probe.signals or rig.popen.process.killed
+    assert not rig.pid_file.exists()
+
+
 def test_start_tts_early_exit_raises_with_log_path(tmp_path: Path) -> None:
     rig = _Rig(tmp_path, _LINUX)
     rig.popen.bring_up = False
@@ -455,6 +543,271 @@ def test_tts_server_stop_still_answering_raises_and_keeps_pid_file(tmp_path: Pat
     with pytest.raises(ServiceError, match="still answers"):
         server.stop()
     assert rig.pid_file.exists()
+
+
+# endregion
+
+# region Handover
+
+
+def test_warm_up_loads_whisper_and_live_model(tmp_path: Path) -> None:
+    handover, chat, transcriber = _handover(tmp_path)
+
+    handover.warm_up(lambda: True)
+
+    assert chat.events == ["load:whisper", "load:live-m"]
+    assert chat.loaded == [("live-m", "30m")]
+    assert transcriber.loads == 1
+
+
+def test_warm_up_failure_only_logged(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    handover, chat, transcriber = _handover(tmp_path)
+    transcriber.on_load = lambda: (_ for _ in ()).throw(ModelError("no GPU"))
+
+    with caplog.at_level(logging.WARNING, logger="fehlerheft.services"):
+        handover.warm_up(lambda: True)
+
+    assert chat.loaded == [("live-m", "30m")]  # the live model still loads
+    assert "no GPU" in caplog.text
+
+
+def test_warm_up_cancelled_skips_remaining_loads(tmp_path: Path) -> None:
+    handover, chat, _transcriber = _handover(tmp_path)
+    cancel = threading.Event()
+    _transcriber.on_load = cancel.set
+
+    handover.warm_up(lambda: True, cancel)
+
+    # Whisper was loading when the cancel came: it is unloaded again and the live model is never loaded.
+    assert chat.events == ["load:whisper", "unload:whisper"]
+
+
+def test_warm_up_session_ended_before_start_loads_nothing(tmp_path: Path) -> None:
+    handover, chat, _transcriber = _handover(tmp_path)
+
+    handover.warm_up(lambda: False)
+
+    assert chat.events == []
+
+
+def test_warm_up_session_ended_during_load_unloads(tmp_path: Path) -> None:
+    handover, chat, _transcriber = _handover(tmp_path)
+    active = [True]
+    chat.on_load = lambda: active.__setitem__(0, False)
+
+    handover.warm_up(lambda: active[0])
+
+    assert chat.events == ["load:whisper", "load:live-m", "unload:live-m"]
+
+
+def test_warm_up_session_check_failure_loads_nothing(tmp_path: Path) -> None:
+    handover, chat, _transcriber = _handover(tmp_path)
+
+    def broken() -> bool:
+        msg = "database is locked"
+        raise RuntimeError(msg)
+
+    handover.warm_up(broken)
+
+    assert chat.events == []
+
+
+def test_warm_up_without_transcriber_loads_only_live_model(tmp_path: Path) -> None:
+    chat = FakeChatModel()
+    Handover(None, chat, Settings(config_dir=tmp_path)).warm_up(lambda: True)
+
+    assert chat.loaded == [("gemma4:12b", "30m")]
+
+
+def test_before_review_waits_for_running_warm_up(tmp_path: Path) -> None:
+    handover, chat, transcriber = _handover(tmp_path, live="live-m", review="review-m")
+    entered, release = threading.Event(), threading.Event()
+
+    def block() -> None:
+        entered.set()
+        release.wait(5)
+
+    transcriber.on_load = block
+    handover.start_warm_up(lambda: True)
+    assert entered.wait(5)
+    done = threading.Event()
+
+    def review_start() -> None:
+        handover.before_review()
+        done.set()
+
+    threading.Thread(target=review_start, daemon=True).start()
+    assert not done.wait(0.2)  # still joined on the blocked warm-up, nothing unloaded yet
+    assert chat.unloaded == []
+    release.set()
+    assert done.wait(5)
+
+    # The cancel stopped the warm-up after Whisper: its load is undone, and the review's unloads all come after it.
+    assert chat.events == ["load:whisper", "unload:whisper", "unload:live-m", "unload:whisper"]
+    assert chat.loaded == []
+
+
+def _warm_up_threads() -> list[threading.Thread]:
+    return [t for t in threading.enumerate() if t.name == "fehlerheft-warm-up"]
+
+
+def test_before_review_joins_every_unfinished_warm_up(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    # A newer warm-up must not hide an older, stuck one from before_review.
+    handover, chat, transcriber = _handover(tmp_path, live="live-m", review="review-m", join_timeout_s=0.05)
+    release = threading.Event()
+    transcriber.on_load = lambda: release.wait(5)
+    handover.start_warm_up(lambda: True)
+    handover.start_warm_up(lambda: True)  # the first is stuck: cancelled, join times out, a second one starts
+    assert len(_warm_up_threads()) == 2
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="fehlerheft.services"):
+        handover.before_review()
+    assert caplog.text.count("did not stop") == 2  # both were cancelled and joined, not only the newest
+
+    release.set()
+    for thread in _warm_up_threads():
+        thread.join(5)
+    assert chat.loaded == []  # neither warm-up went on to load the live model
+
+
+def test_start_warm_up_cancels_and_joins_earlier_warm_up(tmp_path: Path) -> None:
+    handover, _, transcriber = _handover(tmp_path)
+    entered, release = threading.Event(), threading.Event()
+    transcriber.on_load = lambda: (entered.set(), release.wait(5))
+    handover.start_warm_up(lambda: True)
+    assert entered.wait(5)
+    (first,) = _warm_up_threads()
+    timer = threading.Timer(0.1, release.set)
+    timer.start()
+
+    handover.start_warm_up(lambda: True)  # waits for the first, which ends once released
+
+    assert not first.is_alive()
+    timer.join()
+    for thread in _warm_up_threads():
+        thread.join(5)
+
+
+def test_before_review_join_timeout_logs_and_unloads_anyway(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    handover, chat, transcriber = _handover(tmp_path, review="review-m", join_timeout_s=0.05)
+    entered, release = threading.Event(), threading.Event()
+    transcriber.on_load = lambda: (entered.set(), release.wait(5))
+    handover.start_warm_up(lambda: True)
+    assert entered.wait(5)
+
+    with caplog.at_level(logging.WARNING, logger="fehlerheft.services"):
+        handover.before_review()
+    release.set()
+
+    assert "did not stop" in caplog.text
+    assert "live-m" in chat.unloaded
+
+
+def test_before_review_other_model_unloads_live_and_whisper(tmp_path: Path) -> None:
+    handover, chat, transcriber = _handover(tmp_path, live="live-m", review="review-m")
+
+    handover.before_review()
+
+    assert chat.unloaded == ["live-m"]
+    assert transcriber.unloads == 1
+
+
+def test_before_review_same_model_unloads_nothing(tmp_path: Path) -> None:
+    handover, chat, transcriber = _handover(tmp_path)
+
+    handover.before_review()
+
+    assert chat.unloaded == []
+    assert transcriber.unloads == 0
+
+
+def test_before_review_without_warm_up_or_transcriber_still_unloads_live(tmp_path: Path) -> None:
+    chat = FakeChatModel()
+    Handover(None, chat, Settings(config_dir=tmp_path, live_model="a", review_model="b")).before_review()
+
+    assert chat.unloaded == ["a"]
+
+
+def test_before_review_unload_failure_does_not_raise(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    settings = Settings(config_dir=tmp_path, live_model="live-m", review_model="review-m")
+    handover = Handover(_BusyTranscriber(), _UnloadFails(), settings)
+
+    with caplog.at_level(logging.WARNING, logger="fehlerheft.services"):
+        handover.before_review()
+
+    assert "cannot unload" in caplog.text
+    assert "busy" in caplog.text
+
+
+def test_start_warm_up_again_cancels_the_earlier_warm_up(tmp_path: Path) -> None:
+    handover, chat, transcriber = _handover(tmp_path)
+    entered, release = threading.Event(), threading.Event()
+    transcriber.on_load = lambda: (entered.set(), release.wait(5))
+    handover.start_warm_up(lambda: True)
+    assert entered.wait(5)
+    transcriber.on_load = None
+
+    handover.start_warm_up(lambda: True)
+    release.set()
+    handover.before_review()
+
+    assert chat.events.count("load:live-m") == 1  # the first warm-up stopped after Whisper
+
+
+def test_after_review_unloads_review_model_when_different(tmp_path: Path) -> None:
+    handover, chat, _transcriber = _handover(tmp_path, live="live-m", review="review-m")
+
+    handover.after_review()
+
+    assert chat.unloaded == ["review-m"]
+
+
+def test_after_review_same_model_unloads_nothing(tmp_path: Path) -> None:
+    handover, chat, _transcriber = _handover(tmp_path)
+
+    handover.after_review()
+
+    assert chat.unloaded == []
+
+
+# endregion
+
+# region loaded_models
+
+
+def _ps(payload: object, status: int = 200) -> httpx.Client:
+    return httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(status, json=payload)))
+
+
+def test_loaded_models_parses_api_ps() -> None:
+    payload = {
+        "models": [
+            {"name": "gemma4:12b", "model": "gemma4:12b", "size": 100, "size_vram": 90},
+            {"name": "broken"},
+        ]
+    }
+
+    assert services.loaded_models(_ps(payload), "http://127.0.0.1:11434/") == [
+        services.LoadedModel("gemma4:12b", 100, 90)
+    ]
+
+
+def test_loaded_models_empty_list() -> None:
+    assert services.loaded_models(_ps({"models": []}), "http://127.0.0.1:11434") == []
+
+
+@pytest.mark.parametrize(
+    "payload", [{"unexpected": 1}, ["not", "an", "object"], {"models": [{"name": "m", "size": "x", "size_vram": 1}]}]
+)
+def test_loaded_models_unexpected_body_raises(payload: object) -> None:
+    with pytest.raises(ServiceError):
+        services.loaded_models(_ps(payload), "http://127.0.0.1:11434")
+
+
+def test_loaded_models_http_error_raises() -> None:
+    with pytest.raises(ServiceError, match="Ollama"):
+        services.loaded_models(_ps({}, status=500), "http://127.0.0.1:11434")
 
 
 # endregion
@@ -705,6 +1058,57 @@ def test_uv_launcher_terminate_alone_ends_server(tmp_path: Path) -> None:
             process.kill()
             process.wait()
     assert _wait_health_down(10), "the server could not be stopped"
+
+
+# endregion
+
+# region gpu and ollama tests: the VRAM handover on the real models
+
+
+@pytest.mark.gpu
+@pytest.mark.ollama
+def test_live_phase_fits_16_gb_review_frees_live() -> None:
+    """NFR4: Whisper and the live model fit in 16 GB with the model fully on the GPU; a review model frees them.
+
+    Set ``FEHLERHEFT_TEST_REVIEW_MODEL`` to a pulled model other than the live one to check the handover too.
+    """
+    smi = probe_nvidia_smi()
+    if smi is None:
+        pytest.skip("nvidia-smi is not available")
+    settings = Settings()
+    review_model = os.environ.get("FEHLERHEFT_TEST_REVIEW_MODEL", settings.live_model)
+    settings = Settings(review_model=review_model)
+    with (
+        OllamaChatModel(settings.ollama_url) as chat,
+        httpx.Client(trust_env=False) as client,
+    ):
+        handover = Handover(FasterWhisperTranscriber.from_settings(settings), chat, settings)
+        try:
+            handover.warm_up(lambda: True)
+            loaded = {m.name: m for m in services.loaded_models(client, settings.ollama_url)}
+            live = next((m for name, m in loaded.items() if _same_model(name, settings.live_model)), None)
+            used = probe_nvidia_smi()
+            assert live is not None, f"{settings.live_model} is not loaded after the warm-up: {sorted(loaded)}"
+            assert used is not None
+            print(f"live {live.name}: size={live.size} size_vram={live.size_vram}; gpu used {used.used_mb} MiB")
+            assert used.used_mb <= GPU_BUDGET_MB
+            assert live.size_vram == live.size, "Ollama offloaded part of the live model to the CPU"
+            if review_model != settings.live_model:
+                handover.before_review()
+                after = {m.name for m in services.loaded_models(client, settings.ollama_url)}
+                freed = probe_nvidia_smi()
+                assert freed is not None
+                print(f"after before_review: loaded {sorted(after)}; gpu used {freed.used_mb} MiB")
+                assert not any(_same_model(name, settings.live_model) for name in after)
+                assert freed.used_mb < used.used_mb
+        finally:
+            handover.before_review()
+            chat.unload(settings.live_model)
+            chat.unload(review_model)
+
+
+def _same_model(name: str, wanted: str) -> bool:
+    return (name if ":" in name else f"{name}:latest") == (wanted if ":" in wanted else f"{wanted}:latest")
 
 
 # endregion

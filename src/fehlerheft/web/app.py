@@ -7,6 +7,7 @@ files, the Host and Origin checks, and the error pages.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
 import webbrowser
@@ -22,10 +23,18 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException
 
-from fehlerheft import audio, config
-from fehlerheft.models import ChatModel, FasterWhisperTranscriber, OllamaChatModel, Synthesizer, Transcriber
+from fehlerheft import audio, config, doctor, services
+from fehlerheft.models import (
+    ChatModel,
+    FasterWhisperTranscriber,
+    HttpSynthesizer,
+    OllamaChatModel,
+    Synthesizer,
+    Transcriber,
+)
 from fehlerheft.store import ConflictError, NotFoundError, Store
 from fehlerheft.web import media, reviews, sessions
+from fehlerheft.web.common import Refusal
 
 __all__ = ["create_app", "serve"]
 
@@ -37,6 +46,14 @@ _WEB_DIR = Path(__file__).parent
 _LOCAL_HOSTS = ("127.0.0.1", "localhost")
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _STARTUP_POLL_S = 0.05
+
+StartTts = Callable[[config.Settings], services.TtsServer]
+"""Makes sure a Piper server answers and returns its handle (``services.start_tts``)."""
+
+OllamaCheck = Callable[[config.Settings], list[doctor.CheckResult]]
+"""Checks that Ollama answers and the models are pulled."""
+
+TEXT_ONLY_NOTICE = "Voice is off: replies are shown as text only."
 
 RunServer = Callable[[FastAPI, str, int, Callable[[], None]], None]
 """Runs the app on ``host:port`` until stopped and calls the last argument once it accepts connections."""
@@ -54,6 +71,7 @@ def create_app(
     transcriber: Transcriber | None = None,
     audio_dirs: audio.AudioDirs | None = None,
     synthesizer: Synthesizer | None = None,
+    notice: str | None = None,
 ) -> FastAPI:
     """Build the web app.
 
@@ -68,9 +86,10 @@ def create_app(
         transcriber: The speech-to-text model for voice turns; without one, a voice turn is refused with a message.
         audio_dirs: The audio folders; built from the settings by default.
         synthesizer: The text-to-speech model for the partner's lines; without one, replies are text only.
+        notice: A banner shown on every page (for example that voice is off); none by default.
 
     Returns:
-        The FastAPI app, with ``settings``, ``store``, ``chat_model``, ``review_runner``, ``transcriber``, ``synthesizer``, ``audio_dirs`` and ``templates`` on ``app.state``.
+        The FastAPI app, with ``settings``, ``store``, ``chat_model``, ``review_runner``, ``transcriber``, ``synthesizer``, ``notice``, ``handover``, ``audio_dirs`` and ``templates`` on ``app.state``.
     """
     store.fail_interrupted_reviews()
     dirs = audio_dirs or audio.AudioDirs(settings.audio_work_dir, settings.audio_keep_dir)
@@ -82,6 +101,8 @@ def create_app(
     app.state.review_runner = review_runner
     app.state.transcriber = transcriber
     app.state.synthesizer = synthesizer
+    app.state.notice = notice
+    app.state.handover = services.Handover(transcriber, chat_model, settings)
     app.state.audio_dirs = dirs
     app.state.review_lock = threading.Lock()
     environment = jinja2.Environment(
@@ -102,7 +123,7 @@ def create_app(
     @app.exception_handler(HTTPException)
     async def http_error(request: Request, exc: Exception) -> Response:
         status = exc.status_code if isinstance(exc, HTTPException) else 500
-        if isinstance(exc, sessions.Refusal):
+        if isinstance(exc, Refusal):
             return _error_page(request, status, str(exc.detail))
         return _error_page(request, status, _STATUS_MESSAGES.get(status, "Something went wrong."))
 
@@ -134,16 +155,28 @@ def serve(
     settings: config.Settings,
     *,
     open_browser: bool = True,
+    no_tts: bool = False,
     run_server: RunServer | None = None,
     open_url: Callable[[str], object] = webbrowser.open,
+    start_tts: StartTts = services.start_tts,
+    check_ollama: OllamaCheck | None = None,
+    chat_model: ChatModel | None = None,
 ) -> int:
-    """Open the store, start the web app on ``127.0.0.1:<port>`` and (optionally) the browser; block until stopped.
+    """Start everything the app needs, run the web app until stopped, then stop what was started.
+
+    Ollama is only checked (it runs as its own app). Piper is reused if it already answers, else started here; if it
+    cannot start, the app runs with text-only replies and a banner. On exit (a normal stop, Ctrl+C or an error) a
+    Piper process started here is stopped and the live model is unloaded.
 
     Args:
         settings: The effective settings.
         open_browser: Open the start page in the default browser once the server accepts connections.
+        no_tts: Do not start or use a TTS server; replies are text only.
         run_server: Starts the server; defaults to Uvicorn. Tests inject a stand-in.
         open_url: Opens a URL in the browser; tests inject a recorder.
+        start_tts: Starts or finds the Piper server; tests inject a stand-in.
+        check_ollama: Checks Ollama; defaults to the ``doctor`` check. Tests inject a stand-in.
+        chat_model: The language model adapter; defaults to an ``OllamaChatModel`` at ``ollama_url``.
 
     Returns:
         The process exit code (0 after a normal stop).
@@ -153,11 +186,29 @@ def serve(
     """
     store = Store(settings.database_path or settings.data_dir / config.DATABASE_FILE)
     url = f"http://{settings.host}:{settings.port}/"
-    with OllamaChatModel(settings.ollama_url) as chat_model:
-        app = create_app(settings, store, chat_model, transcriber=FasterWhisperTranscriber.from_settings(settings))
-        (run_server or _run_uvicorn)(
-            app, settings.host, settings.port, lambda: _on_started(url, open_browser, open_url)
-        )
+    _report_ollama((check_ollama or _check_ollama)(settings))
+    tts: services.TtsServer | None = None
+    notice: str | None = None
+    if no_tts:
+        notice = TEXT_ONLY_NOTICE
+    else:
+        try:
+            tts = start_tts(settings)
+        except services.ServiceError as error:
+            print(f"The TTS server did not start: {error}\nRun `fehlerheft doctor` for the fix. Replies are text only.")
+            notice = TEXT_ONLY_NOTICE
+    try:
+        with contextlib.ExitStack() as stack:
+            model = chat_model or stack.enter_context(OllamaChatModel(settings.ollama_url))
+            try:
+                _run(settings, store, model, tts is not None, notice, run_server, url, open_browser, open_url)
+            finally:
+                # Piper first, then the live model (plan step 6); neither may hide how the run ended.
+                _stop_tts(tts)
+                tts = None
+                _unload_live_model(model, settings.live_model)
+    finally:
+        _stop_tts(tts)  # only reached with a Piper still running if the model adapter could not be created
     return 0
 
 
@@ -220,6 +271,65 @@ def _error_page(request: Request, status_code: int, message: str) -> Response:
         )
     context: dict[str, Any] = {"status_code": status_code, "message": message}
     return _templates(request).TemplateResponse(request, "error.html", context, status_code=status_code)
+
+
+def _run(
+    settings: config.Settings,
+    store: Store,
+    chat_model: ChatModel,
+    voice: bool,
+    notice: str | None,
+    run_server: RunServer | None,
+    url: str,
+    open_browser: bool,
+    open_url: Callable[[str], object],
+) -> None:
+    synthesizer = HttpSynthesizer(settings.tts_url, settings.tts_voice) if voice else None
+    try:
+        app = create_app(
+            settings,
+            store,
+            chat_model,
+            transcriber=FasterWhisperTranscriber.from_settings(settings),
+            synthesizer=synthesizer,
+            notice=notice,
+        )
+        (run_server or _run_uvicorn)(
+            app, settings.host, settings.port, lambda: _on_started(url, open_browser, open_url)
+        )
+    finally:
+        if synthesizer is not None:
+            synthesizer.close()
+
+
+def _check_ollama(settings: config.Settings) -> list[doctor.CheckResult]:
+    with doctor.make_client() as client:
+        return doctor.check_ollama(client, settings.ollama_url, [settings.live_model])
+
+
+def _report_ollama(results: list[doctor.CheckResult]) -> None:
+    for result in results:
+        if result.status is doctor.Status.FAIL:
+            print(
+                f"{result.name}: {result.detail}. {result.fix}\nCarrying on; the partner cannot reply until it is fixed."
+            )
+
+
+def _stop_tts(tts: services.TtsServer | None) -> None:
+    if tts is None:
+        return
+    try:
+        tts.stop()
+    except services.ServiceError as error:  # a failed stop must not mask the error that ended the run
+        _logger.warning("Could not stop the TTS server: %s", error)
+        print(f"The TTS server did not stop cleanly: {error}")
+
+
+def _unload_live_model(chat_model: ChatModel, model: str) -> None:
+    try:
+        chat_model.unload(model)
+    except Exception as error:  # housekeeping on the way out must not hide the real outcome
+        _logger.warning("Could not unload %s: %s", model, error)
 
 
 def _on_started(url: str, open_browser: bool, open_url: Callable[[str], object]) -> None:

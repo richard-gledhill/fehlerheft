@@ -240,6 +240,27 @@ def test_chat_malformed_response_raises_model_error(response: httpx.Response) ->
 
 # endregion
 
+# region load
+
+
+def test_load_sends_empty_chat_with_keep_alive() -> None:
+    seen: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"done": True})
+
+    _model(respond).load("m", "30m")
+    assert json.loads(seen[0].content) == {"model": "m", "messages": [], "stream": False, "keep_alive": "30m"}
+
+
+def test_load_error_raises_model_error() -> None:
+    with pytest.raises(ModelError):
+        _model(lambda request: httpx.Response(500, text="boom")).load("m", "30m")
+
+
+# endregion
+
 # region unload
 
 

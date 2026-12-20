@@ -37,6 +37,8 @@ DEFAULT_TTS_VOICE = "de_DE-thorsten-high"
 _LOOPBACK_HOSTS = ("127.0.0.1", "localhost")
 _LANGUAGE_FILES = ("categories.toml", "scenarios.toml")
 _LANGUAGE_PATTERN = re.compile(r"[a-z]{2,3}")
+_BARE_INTEGER = re.compile(r"-?\d+")
+_DURATION_PATTERN = re.compile(r"\d+[smh]")
 
 _TEMPLATE = """\
 # Fehlerheft settings. Every line is optional: a missing setting uses the default shown.
@@ -49,6 +51,10 @@ _TEMPLATE = """\
 # live_model = "{live_model}"
 # review_model = "{review_model}"
 # think = false
+
+# How long Ollama keeps the live model loaded after a turn, so a long pause does not unload it: a duration with a
+# unit ("30m", "1h", "90s"), or -1 (a number, not a string) for always.
+# live_keep_alive = "30m"
 
 # Minimum confidence (0 to 1) for a proposed mistake to be shown.
 # review_threshold = 0.7
@@ -93,6 +99,9 @@ class Settings(BaseSettings):
         live_model: Model that plays the conversation partner.
         review_model: Model that reviews a finished session.
         think: Thinking mode for both models (ADR-005: off).
+        live_keep_alive: How long Ollama keeps the live model loaded after a call, so a long pause does
+            not unload it: a duration with a unit (``"30m"``) or ``-1`` for always. A bare number is seconds and is
+            sent to Ollama as a number, because Ollama rejects a number inside a string.
         review_threshold: Minimum confidence for a proposed mistake.
         focus_count: Focus patterns given to each session.
         mastery_threshold: Correct uses since the last mistake that master a pattern.
@@ -121,6 +130,7 @@ class Settings(BaseSettings):
     live_model: str = "gemma4:12b"
     review_model: str = "gemma4:12b"
     think: Think = False
+    live_keep_alive: str | int = "30m"
     review_threshold: float = Field(default=0.7, ge=0, le=1)
     focus_count: int = Field(default=3, ge=0)
     mastery_threshold: int = Field(default=3, ge=1)
@@ -153,6 +163,29 @@ class Settings(BaseSettings):
             raise ValueError(msg) from exc
         if parts.scheme not in ("http", "https") or host not in _LOOPBACK_HOSTS:
             msg = "must be an http or https URL whose host is 127.0.0.1 or localhost (the partner's text stays on this computer)"
+            raise ValueError(msg)
+        return value
+
+    @field_validator("live_keep_alive", mode="before")
+    @classmethod
+    def _reject_bool_keep_alive(cls, value: object) -> object:
+        if value is True or value is False:  # not isinstance: pydantic turns a TypeError into a crash, not an error
+            msg = "must be a duration such as 30m, a number of seconds or -1, not true or false"
+            raise ValueError(msg)
+        return value
+
+    @field_validator("live_keep_alive")
+    @classmethod
+    def _check_keep_alive(cls, value: str | int) -> str | int:
+        if isinstance(value, str) and _BARE_INTEGER.fullmatch(value):
+            value = int(value)  # An environment variable is always text; Ollama rejects "-1" as a string.
+        if isinstance(value, int):
+            if value < -1:
+                msg = "must be -1 (always) or a number of seconds"
+                raise ValueError(msg)
+            return value
+        if not _DURATION_PATTERN.fullmatch(value):
+            msg = "must be a duration with a unit such as 30m, 1h or 90s, or -1"
             raise ValueError(msg)
         return value
 
