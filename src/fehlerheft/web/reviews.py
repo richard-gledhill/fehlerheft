@@ -24,8 +24,7 @@ from fehlerheft.config import Settings
 from fehlerheft.languages import LanguageDataError, load_categories
 from fehlerheft.models import ChatModel, ModelError
 from fehlerheft.store import ConflictError, Mistake, Session, SessionStatus, Store, StoreError
-from fehlerheft.web.common import is_htmx, render, settings_of, store_of
-from fehlerheft.web.sessions import Refusal
+from fehlerheft.web.common import Refusal, is_htmx, render, settings_of, store_of
 
 __all__ = ["ReviewRunner", "router", "thread_runner"]
 
@@ -171,15 +170,17 @@ def _run_review(
         try:
             handover.before_review()  # stops and joins the warm-up first; here, so the request never waits for it
             result = review.review_session(chat_model, store, settings, session_id)
-            store.record_review(session_id, result, mastery_threshold=settings.mastery_threshold)
-        except (ModelError, LanguageDataError, StoreError) as error:
-            _logger.warning("The review of session %s failed: %s", session_id, error)
-            _fail(store, session_id, str(error))
-        except Exception:
-            _logger.exception("The review of session %s crashed", session_id)
-            _fail(store, session_id, "an unexpected error stopped the review; see the log")
-    finally:
-        handover.after_review()
+        finally:
+            # Unload the review model before the session turns ``reviewed``: that is what lets a new session start and
+            # warm up the live model, and the two must not share VRAM (NFR4).
+            handover.after_review()
+        store.record_review(session_id, result, mastery_threshold=settings.mastery_threshold)
+    except (ModelError, LanguageDataError, StoreError) as error:
+        _logger.warning("The review of session %s failed: %s", session_id, error)
+        _fail(store, session_id, str(error))
+    except Exception:
+        _logger.exception("The review of session %s crashed", session_id)
+        _fail(store, session_id, "an unexpected error stopped the review; see the log")
 
 
 def _finish_audio(request: Request, session_id: int) -> None:

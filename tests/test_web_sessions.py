@@ -1,13 +1,13 @@
 """Tests for the session routes: start, converse, edit, help, end.
 
-Covers: FR1, FR1.1, FR1.5, FR1.2, FR1.3, FR1.4, FR2, FR2.1, FR2.2, FR3.3, FR9, NFR1
+Covers: FR1, FR1.1, FR1.5, FR1.2, FR1.3, FR1.4, FR2, FR2.1, FR2.2, FR3.3, FR7.1, FR9, NFR1, NFR3, NFR4
 """
 
 from __future__ import annotations
 
 import shutil
-import time
-from dataclasses import dataclass
+import threading
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
@@ -47,10 +47,21 @@ def _recordings(rig: Rig) -> list[Path]:
 
 
 @dataclass
+class _SignalingModel(FakeChatModel):
+    """Sets ``load_done`` once ``load`` has recorded the call, so a test can wait for the warm-up without polling."""
+
+    load_done: threading.Event = field(default_factory=threading.Event)
+
+    def load(self, model: str, keep_alive: str | int) -> None:
+        super().load(model, keep_alive)
+        self.load_done.set()
+
+
+@dataclass
 class Rig:
     client: TestClient
     store: Store
-    model: FakeChatModel
+    model: _SignalingModel
     transcriber: FakeTranscriber
     audio_dir: Path
     synthesizer: FakeSynthesizer
@@ -60,7 +71,7 @@ class Rig:
 def rig(tmp_path: Path) -> Rig:
     settings = config.Settings(port=PORT, config_dir=tmp_path / "config", data_dir=tmp_path / "data")
     store = Store(tmp_path / "data" / "test.db")
-    model = FakeChatModel()
+    model = _SignalingModel()
     transcriber = FakeTranscriber()
     dirs = AudioDirs(tmp_path / "work", tmp_path / "kept")
     synthesizer = FakeSynthesizer(elapsed_ms=42.4)
@@ -244,10 +255,7 @@ def test_start_session_broken_scenario_file_shows_message(rig: Rig, tmp_path: Pa
 def test_start_session_warms_up_whisper_and_live_model(rig: Rig) -> None:
     _start(rig)
 
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline and not rig.model.loaded:
-        time.sleep(0.01)
-
+    assert rig.model.load_done.wait(5)
     assert rig.transcriber.loads == 1
     assert rig.model.loaded == [("gemma4:12b", "30m")]
 

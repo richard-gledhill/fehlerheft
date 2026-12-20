@@ -375,7 +375,7 @@ def start_tts(
         _wait_for_health(process, url, health, clock, settings.tts_start_timeout_s, log_path)
         children = probe.child_pids(process.pid) if platform == _WIN32 else []
         _write_pid_file(pid_file, platform, [process.pid, *children[:1]], probe)
-    except ServiceError:
+    except (ServiceError, KeyboardInterrupt):  # Ctrl+C during the health wait must not leave Piper running
         _abort(server, process)
         raise
     _logger.info("Started the TTS server at %s (log: %s)", url, log_path)
@@ -447,22 +447,24 @@ class Handover:
         self._settings = settings
         self._join_timeout_s = join_timeout_s
         self._lock = threading.Lock()
-        self._cancel = threading.Event()
-        self._thread: threading.Thread | None = None
+        self._warm_ups: list[tuple[threading.Thread, threading.Event]] = []
 
     def start_warm_up(self, session_is_active: SessionIsActive) -> None:
-        """Warm up Whisper and the live model on a background thread (a warm-up still running is cancelled first).
+        """Warm up Whisper and the live model on a background thread.
+
+        Every warm-up still running is cancelled and joined first (up to the join timeout each), so two warm-ups never
+        load at once.
 
         Args:
             session_is_active: Tells whether the session that is starting is still ``active``.
         """
+        self._stop_warm_ups()
+        cancel = threading.Event()
+        thread = threading.Thread(
+            target=self.warm_up, args=(session_is_active, cancel), name="fehlerheft-warm-up", daemon=True
+        )
         with self._lock:
-            self._cancel.set()
-            cancel = threading.Event()
-            thread = threading.Thread(
-                target=self.warm_up, args=(session_is_active, cancel), name="fehlerheft-warm-up", daemon=True
-            )
-            self._cancel, self._thread = cancel, thread
+            self._warm_ups.append((thread, cancel))
         thread.start()
 
     def warm_up(self, session_is_active: SessionIsActive, cancel: threading.Event | None = None) -> None:
@@ -503,17 +505,11 @@ class Handover:
     def before_review(self) -> None:
         """Stop the warm-up and, when the review model differs from the live one, free the GPU for it.
 
-        Sets the cancel event and joins the warm-up thread (60 s; on a timeout it logs a warning and goes on) before
-        it unloads anything, so no late load follows the unloads. Only when the review model differs does it then
-        unload the live model and Whisper.
+        Cancels and joins every unfinished warm-up thread (up to the join timeout each; on a timeout it logs a warning
+        and goes on) before it unloads anything, so no late load follows the unloads. Only when the review model
+        differs does it then unload the live model and Whisper.
         """
-        with self._lock:
-            self._cancel.set()
-            thread = self._thread
-        if thread is not None and thread is not threading.current_thread():
-            thread.join(self._join_timeout_s)
-            if thread.is_alive():
-                _logger.warning("The warm-up did not stop within %s s; unloading anyway", self._join_timeout_s)
+        self._stop_warm_ups()
         if self._settings.review_model == self._settings.live_model:
             return
         _quietly(lambda: self._chat_model.unload(self._settings.live_model), self._settings.live_model)
@@ -525,6 +521,19 @@ class Handover:
         review = self._settings.review_model
         if review != self._settings.live_model:
             _quietly(lambda: self._chat_model.unload(review), review)
+
+    def _stop_warm_ups(self) -> None:
+        with self._lock:
+            pending = [(thread, cancel) for thread, cancel in self._warm_ups if thread.is_alive()]
+            self._warm_ups = pending
+        for _, cancel in pending:
+            cancel.set()
+        for thread, _ in pending:
+            if thread is threading.current_thread():
+                continue
+            thread.join(self._join_timeout_s)
+            if thread.is_alive():
+                _logger.warning("The warm-up did not stop within %s s; going on anyway", self._join_timeout_s)
 
 
 def loaded_models(client: httpx.Client, ollama_url: str) -> list[LoadedModel]:

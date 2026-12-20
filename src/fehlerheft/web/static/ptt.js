@@ -168,26 +168,24 @@
     var fresh = retarget ? target : document.getElementById("conversation");
     if (window.htmx && fresh) { window.htmx.process(fresh); }
     setBusy(false);
-    measureReply(releasedAt);
-    prepareReplies();
+    prepareReplies(retarget ? 0 : releasedAt); // a retargeted response is not the reply to this recording
     applyTextToggle();
   }
 
   // NFR3: the time from releasing the button to the start of the spoken reply, which only the browser can see. It is
   // sent once, when the new reply (the one that plays by itself) fires "playing". A refusal by the server is ignored.
-  function measureReply(releasedAt) {
-    if (!releasedAt) { return; }
-    var element = document.querySelector('audio.reply[data-autoplay="true"][data-timing-url]');
-    if (!element) { return; }
-    element.addEventListener("playing", function () {
+  // Returns a function that cancels the measurement (used when the browser refuses to play the reply by itself).
+  function measureReply(element, releasedAt) {
+    var listener = function () {
       var ms = Math.round(performance.now() - releasedAt);
       if (ms < 1 || ms > 120000) { return; }
       var body = new URLSearchParams();
       body.append("reply_ms", String(ms));
       fetch(element.dataset.timingUrl, { method: "POST", body: body, credentials: "same-origin" }).catch(function () {});
-    }, { once: true });
+    };
+    element.addEventListener("playing", listener, { once: true });
+    return function () { element.removeEventListener("playing", listener); };
   }
-
 
   function isTextField(element) {
     if (!element) { return false; }
@@ -236,15 +234,18 @@
     audioElement.playbackRate = speed();
   }
 
-  function prepareReplies() {
+  function prepareReplies(releasedAt) {
     var replies = document.querySelectorAll("audio.reply");
     replies.forEach(function (element) {
       applyRate(element);
       if (element.dataset.autoplay === "true" && !element.dataset.autoplayed) {
         element.dataset.autoplayed = "true";
+        var measured = typeof releasedAt === "number" && releasedAt > 0 && element.dataset.timingUrl; // not an event
+        var cancelMeasure = measured ? measureReply(element, releasedAt) : null;
         var attempt = element.play();
         if (attempt && attempt.catch) {
-          attempt.catch(function () { // the browser refused: the Replay button plays it
+          attempt.catch(function () { // the browser refused: the Replay button plays it, and nothing is measured
+            if (cancelMeasure) { cancelMeasure(); }
             var replay = element.nextElementSibling;
             if (replay && replay.classList.contains("replay")) { replay.textContent = "Play"; replay.focus(); }
           });

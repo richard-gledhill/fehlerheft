@@ -52,6 +52,31 @@ def test_load_settings_live_keep_alive_default_and_validation(tmp_path: Path, mo
         load_settings(tmp_path)
 
 
+@pytest.mark.parametrize(("raw", "expected"), [("-1", -1), ("0", 0), ("30", 30), ("1h", "1h"), ("90s", "90s")])
+def test_load_settings_live_keep_alive_bare_number_becomes_int(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, raw: str, expected: str | int
+) -> None:
+    # Ollama rejects "-1" as a string ("missing unit in duration"), so a bare number must reach it as an int.
+    monkeypatch.setenv("FEHLERHEFT_LIVE_KEEP_ALIVE", raw)
+    value = load_settings(tmp_path).live_keep_alive
+    assert value == expected
+    assert type(value) is type(expected)
+
+
+@pytest.mark.parametrize("raw", ["-5", "5x", "m"])
+def test_load_settings_live_keep_alive_bad_value_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, raw: str
+) -> None:
+    monkeypatch.setenv("FEHLERHEFT_LIVE_KEEP_ALIVE", raw)
+    with pytest.raises(ConfigError):
+        load_settings(tmp_path)
+
+
+def test_load_settings_live_keep_alive_toml_integer(tmp_path: Path) -> None:
+    (tmp_path / "config.toml").write_text("live_keep_alive = -1\n", encoding="utf-8")
+    assert load_settings(tmp_path).live_keep_alive == -1
+
+
 def test_load_settings_audio_defaults_use_cache_and_data_dirs(tmp_path: Path) -> None:
     s = load_settings(tmp_path)
     assert s.max_recording_seconds == 60

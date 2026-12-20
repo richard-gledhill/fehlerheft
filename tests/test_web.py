@@ -1,17 +1,19 @@
 """Tests for the web app foundation and the ``serve`` command.
 
-Covers: FR2.2, FR9, NFR1, NFR2, NFR7
+Covers: FR2.2, FR7.1, FR9, NFR1, NFR2, NFR3, NFR4, NFR7
 """
 
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated
 
+import httpx
 import pytest
 from fakes import FakeChatModel, FakeTranscriber
 from fastapi import FastAPI, Form, HTTPException, Request, Response, UploadFile
@@ -315,13 +317,30 @@ class _Runner:
 class _Tts:
     """A stand-in TtsServer handle that records stop calls."""
 
-    def __init__(self, *, ours: bool) -> None:
+    def __init__(self, *, ours: bool, events: list[str] | None = None, error: Exception | None = None) -> None:
         self.started_by_us = ours
         self.stops = 0
+        self.events = events if events is not None else []
+        self.error = error
 
     def stop(self) -> None:
+        self.events.append("tts.stop")
         if self.started_by_us:
             self.stops += 1
+        if self.error is not None:
+            raise self.error
+
+
+class _Recording(FakeChatModel):
+    """Records ``unload`` calls in a list it shares with a ``_Tts``."""
+
+    def __init__(self, events: list[str]) -> None:
+        super().__init__()
+        self.events = events
+
+    def unload(self, model: str) -> None:
+        self.events.append(f"unload:{model}")
+        super().unload(model)
 
 
 def _ollama_up(settings: config.Settings) -> list[doctor.CheckResult]:
@@ -417,6 +436,36 @@ def test_serve_server_error_still_stops_tts(tmp_path: Path) -> None:
     assert chat.unloaded == [config.Settings().live_model]
 
 
+def test_serve_stops_tts_before_unloading_live_model(tmp_path: Path) -> None:
+    events: list[str] = []
+    live = config.Settings().live_model
+    _serve(tmp_path, chat=_Recording(events), start_tts=lambda settings: _Tts(ours=True, events=events))
+    assert events == ["tts.stop", f"unload:{live}"]
+
+
+def test_serve_tts_stop_failure_does_not_mask_original_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    events: list[str] = []
+    live = config.Settings().live_model
+    tts = _Tts(ours=True, events=events, error=services.ServiceError("Piper would not stop"))
+
+    def broken(app: FastAPI, host: str, port: int, on_started: Callable[[], None]) -> None:
+        msg = "port in use"
+        raise OSError(msg)
+
+    with caplog.at_level(logging.WARNING, logger="fehlerheft.web.app"), pytest.raises(OSError, match="port in use"):
+        _serve(tmp_path, chat=_Recording(events), start_tts=lambda settings: tts, runner=broken)
+    assert events == ["tts.stop", f"unload:{live}"]  # the unload still ran after the failed stop
+    assert "Piper would not stop" in capsys.readouterr().out
+    assert "Piper would not stop" in caplog.text
+
+
+def test_serve_tts_stop_failure_on_normal_exit_returns_zero(tmp_path: Path) -> None:
+    tts = _Tts(ours=True, error=services.ServiceError("Piper would not stop"))
+    assert _serve(tmp_path, start_tts=lambda settings: tts) == 0
+
+
 def test_serve_reuses_running_tts_leaves_it_running(tmp_path: Path) -> None:
     tts = _Tts(ours=False)
     runner = _Runner()
@@ -454,7 +503,9 @@ def test_serve_ollama_down_prints_fix_continues(tmp_path: Path, capsys: pytest.C
 
     runner = _Runner()
     assert _serve(tmp_path, no_tts=True, check_ollama=down, runner=runner) == 0
-    assert "Start Ollama." in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "Start Ollama." in out
+    assert "Carrying on; the partner cannot reply until it is fixed." in out
     assert runner.app is not None
 
 
@@ -464,19 +515,28 @@ def test_serve_unloads_live_model_on_exit(tmp_path: Path) -> None:
     assert chat.unloaded == [config.Settings().live_model]
 
 
-def test_serve_unload_failure_is_only_logged(tmp_path: Path) -> None:
+def test_serve_unload_failure_is_only_logged(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     class Failing(FakeChatModel):
         def unload(self, model: str) -> None:
             msg = "gone"
             raise RuntimeError(msg)
 
-    assert _serve(tmp_path, chat=Failing(), no_tts=True) == 0
+    with caplog.at_level(logging.WARNING, logger="fehlerheft.web.app"):
+        assert _serve(tmp_path, chat=Failing(), no_tts=True) == 0
+    assert f"Could not unload {config.Settings().live_model}: gone" in caplog.text
 
 
-def test_default_ollama_check_reports_unreachable_server(tmp_path: Path) -> None:
+def test_default_ollama_check_reports_unreachable_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(request: httpx.Request) -> httpx.Response:
+        msg = "connection refused"
+        raise httpx.ConnectError(msg, request=request)
+
+    monkeypatch.setattr(doctor, "make_client", lambda: httpx.Client(transport=httpx.MockTransport(refuse)))
     settings = config.Settings(ollama_url="http://127.0.0.1:9", config_dir=tmp_path, data_dir=tmp_path)
-    results = web_app._check_ollama(settings)
-    assert results[0].status is doctor.Status.FAIL
+    (result,) = web_app._check_ollama(settings)
+    assert result.status is doctor.Status.FAIL
+    assert "connection refused" in result.detail
+    assert "Start Ollama" in result.fix
 
 
 def test_run_uvicorn_calls_on_started_after_server_starts(monkeypatch: pytest.MonkeyPatch) -> None:

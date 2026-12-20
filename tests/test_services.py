@@ -67,6 +67,21 @@ class _Health:
         return self.up
 
 
+class _InterruptOnce(_Health):
+    """Raises ``KeyboardInterrupt`` on the first health check after the process was started (Ctrl+C mid-wait)."""
+
+    def __init__(self, events: list[str]) -> None:
+        super().__init__()
+        self.events = events
+        self.fired = False
+
+    def __call__(self, url: str) -> bool:
+        if "popen" in self.events and not self.fired:
+            self.fired = True
+            raise KeyboardInterrupt
+        return super().__call__(url)
+
+
 class _Process:
     def __init__(self, pid: int, events: list[str], exit_code: int | None = None) -> None:
         self.pid = pid
@@ -456,6 +471,16 @@ def test_start_tts_timeout_raises_and_stops_process(tmp_path: Path) -> None:
     assert not rig.pid_file.exists()
 
 
+def test_start_tts_keyboard_interrupt_during_health_wait_stops_process(tmp_path: Path) -> None:
+    rig = _Rig(tmp_path, _LINUX)
+    rig.popen.bring_up = False
+    rig.health = _InterruptOnce(rig.events)
+    with pytest.raises(KeyboardInterrupt):
+        rig.start()
+    assert (100, _SIGTERM) in rig.probe.signals or rig.popen.process.killed
+    assert not rig.pid_file.exists()
+
+
 def test_start_tts_early_exit_raises_with_log_path(tmp_path: Path) -> None:
     rig = _Rig(tmp_path, _LINUX)
     rig.popen.bring_up = False
@@ -620,6 +645,48 @@ def test_before_review_waits_for_running_warm_up(tmp_path: Path) -> None:
     # The cancel stopped the warm-up after Whisper: its load is undone, and the review's unloads all come after it.
     assert chat.events == ["load:whisper", "unload:whisper", "unload:live-m", "unload:whisper"]
     assert chat.loaded == []
+
+
+def _warm_up_threads() -> list[threading.Thread]:
+    return [t for t in threading.enumerate() if t.name == "fehlerheft-warm-up"]
+
+
+def test_before_review_joins_every_unfinished_warm_up(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    # A newer warm-up must not hide an older, stuck one from before_review.
+    handover, chat, transcriber = _handover(tmp_path, live="live-m", review="review-m", join_timeout_s=0.05)
+    release = threading.Event()
+    transcriber.on_load = lambda: release.wait(5)
+    handover.start_warm_up(lambda: True)
+    handover.start_warm_up(lambda: True)  # the first is stuck: cancelled, join times out, a second one starts
+    assert len(_warm_up_threads()) == 2
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="fehlerheft.services"):
+        handover.before_review()
+    assert caplog.text.count("did not stop") == 2  # both were cancelled and joined, not only the newest
+
+    release.set()
+    for thread in _warm_up_threads():
+        thread.join(5)
+    assert chat.loaded == []  # neither warm-up went on to load the live model
+
+
+def test_start_warm_up_cancels_and_joins_earlier_warm_up(tmp_path: Path) -> None:
+    handover, _, transcriber = _handover(tmp_path)
+    entered, release = threading.Event(), threading.Event()
+    transcriber.on_load = lambda: (entered.set(), release.wait(5))
+    handover.start_warm_up(lambda: True)
+    assert entered.wait(5)
+    (first,) = _warm_up_threads()
+    timer = threading.Timer(0.1, release.set)
+    timer.start()
+
+    handover.start_warm_up(lambda: True)  # waits for the first, which ends once released
+
+    assert not first.is_alive()
+    timer.join()
+    for thread in _warm_up_threads():
+        thread.join(5)
 
 
 def test_before_review_join_timeout_logs_and_unloads_anyway(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:

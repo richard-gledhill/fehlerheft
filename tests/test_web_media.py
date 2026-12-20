@@ -5,7 +5,7 @@ Covers: FR1.5, FR2, FR2.2, NFR1, NFR3, NFR5
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
@@ -266,17 +266,24 @@ def test_timing_summary_flags_median_over_3_s(rig: Rig) -> None:
 
 def test_timing_summary_includes_review_duration(rig: Rig) -> None:
     session = _session(rig)
-    rig.store.end_session(session.id)
-    rig.store.set_session_status(session.id, "reviewing", expected="ended")
-    started = rig.store.get_session(session.id).review_started_at
-    assert started is not None
-    assert _summary(rig, session).review_ms is None  # still running
+    turns = rig.store.list_turns(session.id)
+    running = replace(session, review_started_at="2026-01-01T10:00:00+00:00", review_ended_at=None)
+    assert timing_summary(turns, running).review_ms is None  # still running
 
-    rig.store.set_session_status(session.id, "reviewed", expected="reviewing")
-    summary = _summary(rig, session)
+    done = replace(running, review_ended_at="2026-01-01T10:01:30.250000+00:00")
+    summary = timing_summary(turns, done)
 
-    assert summary.review_ms is not None
+    assert summary.review_ms == 90250
     assert summary.review_over_target is False
+
+
+def test_timing_summary_review_over_two_minutes_flags_target(rig: Rig) -> None:
+    session = replace(
+        _session(rig), review_started_at="2026-01-01T10:00:00+00:00", review_ended_at="2026-01-01T10:02:00.001000+00:00"
+    )
+    summary = timing_summary([], session)
+    assert summary.review_ms == 120001
+    assert summary.review_over_target is True
 
 
 # endregion

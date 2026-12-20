@@ -15,8 +15,7 @@ from fastapi import APIRouter, Form, Request, Response
 from fastapi.responses import FileResponse
 
 from fehlerheft import audio
-from fehlerheft.web.common import store_of
-from fehlerheft.web.sessions import Refusal
+from fehlerheft.web.common import Refusal, store_of
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

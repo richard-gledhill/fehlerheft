@@ -18,15 +18,15 @@ from typing import Annotated, BinaryIO
 
 from fastapi import APIRouter, File, Form, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
-from starlette.exceptions import HTTPException
 
 from fehlerheft import audio, memory, tutor
 from fehlerheft.languages import LEVELS, LanguageDataError, Scenario, load_scenarios
 from fehlerheft.models import ModelError
 from fehlerheft.store import ConflictError, Session, Turn
-from fehlerheft.web.common import FRAGMENT_HEADER, is_htmx, render, settings_of, store_of
+from fehlerheft.web.common import FRAGMENT_HEADER, Refusal, is_htmx, render, settings_of, store_of
+from fehlerheft.web.media import timing_summary
 
-__all__ = ["MAX_TURN_CHARS", "SLOW_LENGTH_SCALE", "Refusal", "router"]
+__all__ = ["MAX_TURN_CHARS", "SLOW_LENGTH_SCALE", "router"]
 
 # region Constants and types
 
@@ -44,18 +44,6 @@ _EDITABLE = ("active", "ended", "review_failed")
 _LISTED = ("ended", "review_failed", "reviewing")
 
 router = APIRouter()
-
-
-# endregion
-
-# region Errors
-
-
-class Refusal(HTTPException):
-    """A refused request; ``detail`` is the message shown to the learner."""
-
-    def __init__(self, status_code: int, message: str) -> None:
-        super().__init__(status_code=status_code, detail=message)
 
 
 # endregion
@@ -467,8 +455,6 @@ def _session_page(
     help_kind: str | None = None,
     help_audio: tuple[int, str] | None = None,
 ) -> Response:
-    from fehlerheft.web.media import timing_summary
-
     store = store_of(request)
     session = store.get_session(session_id)
     turns = store.list_turns(session_id)

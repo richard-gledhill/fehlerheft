@@ -90,7 +90,7 @@ file, the default. An invalid value is reported with the setting's name and the 
 | `live_model` | `gemma4:12b` | The conversation partner's model. |
 | `review_model` | `gemma4:12b` | The model that reviews a finished session. |
 | `think` | `false` | Thinking mode for both models: `false`, `true`, or a level (`"low"`, `"medium"`, `"high"`). |
-| `live_keep_alive` | `30m` | How long Ollama keeps the live model loaded after a call (for example `30m`, `1h` or `-1` for always), so a long pause in a session does not unload it. |
+| `live_keep_alive` | `30m` | How long Ollama keeps the live model loaded after a call (a duration with a unit, such as `30m` or `1h`, or the number `-1` for always; in `config.toml` write `live_keep_alive = -1` without quotes), so a long pause in a session does not unload it. |
 | `review_threshold` | `0.7` | Minimum confidence (0 to 1) for a proposed mistake to be shown. |
 | `focus_count` | `3` | Focus patterns given to each session. |
 | `mastery_threshold` | `3` | Correct uses since the last mistake that master a pattern. |
@@ -243,7 +243,7 @@ each call. Speech-to-text, the live model and Piper must fit in 16 GB together (
 (`gemma4:12b` for both roles) the review uses the model that is already loaded and nothing is unloaded. If
 `review_model` is a different model, then when you start a review, the live model and the speech-to-text model are
 unloaded first, the review model runs alone, and it is unloaded when the review finishes; the next session loads the
-live model again, which makes its first turn slower. You cannot start a new session while a review runs.
+live model again in the background when the session starts, so its first turn is only slower if you speak before the load has finished. You cannot start a new session while a review runs.
 
 ### Keep or delete your recordings
 

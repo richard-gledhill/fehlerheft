@@ -412,6 +412,28 @@ def test_review_live_model_unloaded_before_first_review_call(tmp_path: Path) -> 
     assert model.events == ["unload:live-m", "chat:review-m", "unload:review-m"]
 
 
+@pytest.mark.parametrize("fails", [False, True])
+def test_review_unloads_review_model_before_session_leaves_reviewing(tmp_path: Path, fails: bool) -> None:
+    # Once the session is `reviewed` a new session may warm up the live model, so the review model must be gone first.
+    statuses: list[str] = []
+    holder: list[Rig] = []
+
+    class Watching(_Ordered):
+        def unload(self, model: str) -> None:
+            if model == "review-m":
+                statuses.append(holder[0].store.list_sessions()[0].status)
+            super().unload(model)
+
+    rig = _rig(tmp_path, Watching(), live_model="live-m", review_model="review-m")
+    holder.append(rig)
+    session_id = _ended(rig)
+
+    _review(rig, session_id, ModelError("review model down") if fails else _reply())
+
+    assert statuses == ["reviewing"]
+    assert rig.store.get_session(session_id).status == ("review_failed" if fails else "reviewed")
+
+
 def test_start_review_returns_before_warm_up_finishes(tmp_path: Path) -> None:
     transcriber = _SlowTranscriber()
     rig = _rig(tmp_path, transcriber=transcriber, live_model="live-m", review_model="review-m")

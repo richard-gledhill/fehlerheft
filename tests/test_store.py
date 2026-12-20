@@ -1,6 +1,6 @@
 """Tests for the SQLite store.
 
-Covers: FR2, FR2.2, FR4, FR4.2, NFR8
+Covers: FR2, FR2.2, FR4, FR4.2, NFR3, NFR5, NFR8
 """
 
 from __future__ import annotations

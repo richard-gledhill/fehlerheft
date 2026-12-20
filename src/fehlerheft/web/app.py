@@ -34,6 +34,7 @@ from fehlerheft.models import (
 )
 from fehlerheft.store import ConflictError, NotFoundError, Store
 from fehlerheft.web import media, reviews, sessions
+from fehlerheft.web.common import Refusal
 
 __all__ = ["create_app", "serve"]
 
@@ -122,7 +123,7 @@ def create_app(
     @app.exception_handler(HTTPException)
     async def http_error(request: Request, exc: Exception) -> Response:
         status = exc.status_code if isinstance(exc, HTTPException) else 500
-        if isinstance(exc, sessions.Refusal):
+        if isinstance(exc, Refusal):
             return _error_page(request, status, str(exc.detail))
         return _error_page(request, status, _STATUS_MESSAGES.get(status, "Something went wrong."))
 
@@ -202,10 +203,12 @@ def serve(
             try:
                 _run(settings, store, model, tts is not None, notice, run_server, url, open_browser, open_url)
             finally:
+                # Piper first, then the live model (plan step 6); neither may hide how the run ended.
+                _stop_tts(tts)
+                tts = None
                 _unload_live_model(model, settings.live_model)
     finally:
-        if tts is not None:
-            tts.stop()
+        _stop_tts(tts)  # only reached with a Piper still running if the model adapter could not be created
     return 0
 
 
@@ -310,6 +313,16 @@ def _report_ollama(results: list[doctor.CheckResult]) -> None:
             print(
                 f"{result.name}: {result.detail}. {result.fix}\nCarrying on; the partner cannot reply until it is fixed."
             )
+
+
+def _stop_tts(tts: services.TtsServer | None) -> None:
+    if tts is None:
+        return
+    try:
+        tts.stop()
+    except services.ServiceError as error:  # a failed stop must not mask the error that ended the run
+        _logger.warning("Could not stop the TTS server: %s", error)
+        print(f"The TTS server did not stop cleanly: {error}")
 
 
 def _unload_live_model(chat_model: ChatModel, model: str) -> None:
