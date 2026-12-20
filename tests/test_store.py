@@ -265,6 +265,33 @@ def test_add_turn_indexes_from_zero_and_stores_timings(tmp_path: Path) -> None:
         store.get_turn(404)
 
 
+def test_set_turn_audio_records_name_and_tts_ms(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    session = store.start_session(level="A2", scenario_key=None, live_model="m")
+    turn = store.add_turn(session.id, role="partner", text="Hallo")
+
+    recorded = store.set_turn_audio(turn.id, f"reply-{turn.id}.wav", 350)
+
+    updated = store.get_turn(turn.id)
+    assert recorded is True
+    assert (updated.audio_path, updated.tts_ms) == (f"reply-{turn.id}.wav", 350)
+    with pytest.raises(NotFoundError):
+        store.set_turn_audio(404, "reply-404.wav", 1)
+
+
+def test_set_turn_audio_session_reviewing_refuses(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    session = store.start_session(level="A2", scenario_key=None, live_model="m")
+    turn = store.add_turn(session.id, role="partner", text="Hallo")
+    store.set_session_status(session.id, "ended", expected="active")
+    store.set_session_status(session.id, "reviewing", expected="ended")
+
+    recorded = store.set_turn_audio(turn.id, f"reply-{turn.id}.wav", 350)
+
+    assert recorded is False
+    assert store.get_turn(turn.id).audio_path is None
+
+
 def test_clear_audio_paths_clears_partner_and_optionally_learner(tmp_path: Path) -> None:
     store = _store(tmp_path)
     session = store.start_session(level="A2", scenario_key=None, live_model="m")

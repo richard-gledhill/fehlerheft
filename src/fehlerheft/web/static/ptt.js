@@ -1,4 +1,4 @@
-// Push-to-talk (FR1, FR1.1, FR2.1). Our own small MIT-licensed script; nothing is loaded from the network (NFR2).
+// Push-to-talk and playback of the partner's replies (FR1, FR1.1, FR1.5, FR2.1). Our own small MIT-licensed script; nothing is loaded from the network (NFR2).
 // The learner holds the "Hold to talk" button (or Space) to record; releasing uploads the recording to the session's
 // turn URL. The server decides everything else. The button lives inside #conversation, which is swapped after every
 // turn, so all listeners are delegated to the document.
@@ -168,6 +168,8 @@
     var fresh = retarget ? target : document.getElementById("conversation");
     if (window.htmx && fresh) { window.htmx.process(fresh); }
     setBusy(false);
+    prepareReplies();
+    applyTextToggle();
   }
 
   function isTextField(element) {
@@ -201,4 +203,112 @@
     stop();
   });
   window.addEventListener("blur", function () { stop(); });
+
+  // Playback of the partner's replies: the newest one plays by itself, every reply can be replayed, and the speed
+  // slider sets playbackRate (pitch preserved) on all of them without asking the voice server again.
+  function speed() {
+    var slider = document.getElementById("playback-speed");
+    return slider ? Number(slider.value) || 1 : 1;
+  }
+
+  function applyRate(audioElement) {
+    audioElement.preservesPitch = true;
+    audioElement.mozPreservesPitch = true;
+    audioElement.webkitPreservesPitch = true;
+    audioElement.defaultPlaybackRate = speed();
+    audioElement.playbackRate = speed();
+  }
+
+  function prepareReplies() {
+    var replies = document.querySelectorAll("audio.reply");
+    replies.forEach(function (element) {
+      applyRate(element);
+      if (element.dataset.autoplay === "true" && !element.dataset.autoplayed) {
+        element.dataset.autoplayed = "true";
+        var attempt = element.play();
+        if (attempt && attempt.catch) {
+          attempt.catch(function () { // the browser refused: the Replay button plays it
+            var replay = element.nextElementSibling;
+            if (replay && replay.classList.contains("replay")) { replay.textContent = "Play"; replay.focus(); }
+          });
+        }
+      }
+    });
+  }
+
+  document.addEventListener("click", function (event) {
+    var target = event.target;
+    if (!target || !target.classList || !target.classList.contains("replay")) { return; }
+    var element = target.previousElementSibling;
+    if (!element || element.tagName !== "AUDIO") { return; }
+    applyRate(element);
+    element.currentTime = 0;
+    element.play();
+    target.textContent = "Replay";
+  });
+  document.addEventListener("play", function (event) {
+    if (event.target && event.target.classList && event.target.classList.contains("reply")) { applyRate(event.target); }
+  }, true);
+  document.addEventListener("input", function (event) {
+    if (!event.target || event.target.id !== "playback-speed") { return; }
+    var output = document.getElementById("playback-speed-value");
+    if (output) { output.textContent = event.target.value + "\u00d7"; }
+    document.querySelectorAll("audio.reply").forEach(applyRate);
+  });
+  document.addEventListener("change", function (event) {
+    var slider = event.target;
+    if (!slider || slider.id !== "playback-speed") { return; }
+    var body = new URLSearchParams();
+    body.append("speed", slider.value);
+    fetch(slider.dataset.url, { method: "POST", body: body, credentials: "same-origin" }).then(function (response) {
+      if (!response.ok) { say("The playback speed could not be saved."); }
+    }).catch(function () { say("The playback speed could not be saved."); });
+  });
+  // "Hide partner text" (listening practice): the choice is kept in localStorage and applied to the whole page, so it
+  // survives the conversation being swapped. A "Show text" button reveals one reply.
+  var HIDE_KEY = "fehlerheft.hidePartnerText";
+
+  var hiddenInMemory = null; // the fallback when localStorage is blocked: the choice lasts until reload
+
+  function textHidden() {
+    try {
+      var stored = window.localStorage.getItem(HIDE_KEY);
+      if (stored !== null) { return stored === "1"; }
+    } catch (e) { /* storage blocked: use the in-memory choice */ }
+    return hiddenInMemory === true;
+  }
+
+  function applyTextToggle() {
+    var hidden = textHidden();
+    document.documentElement.classList.toggle("hide-partner-text", hidden);
+    var toggle = document.getElementById("toggle-partner-text");
+    if (toggle) {
+      toggle.textContent = hidden ? "Show partner text" : "Hide partner text";
+      toggle.setAttribute("aria-pressed", hidden ? "true" : "false");
+    }
+  }
+
+  document.addEventListener("click", function (event) {
+    var target = event.target;
+    if (!target || !target.classList) { return; }
+    if (target.id === "toggle-partner-text") {
+      var next = !textHidden();
+      hiddenInMemory = next;
+      try { window.localStorage.setItem(HIDE_KEY, next ? "1" : "0"); } catch (e) { /* storage blocked: kept in memory */ }
+      document.documentElement.classList.toggle("hide-partner-text");
+      document.querySelectorAll(".turn.text-shown").forEach(function (li) { li.classList.remove("text-shown"); });
+      var now = document.documentElement.classList.contains("hide-partner-text");
+      target.textContent = now ? "Show partner text" : "Hide partner text";
+      target.setAttribute("aria-pressed", now ? "true" : "false");
+    } else if (target.classList.contains("show-text")) {
+      var turn = target.closest(".turn");
+      if (turn) { turn.classList.add("text-shown"); }
+    }
+  });
+  document.addEventListener("htmx:afterSwap", applyTextToggle);
+  document.addEventListener("DOMContentLoaded", applyTextToggle);
+  if (document.readyState !== "loading") { applyTextToggle(); }
+  document.addEventListener("htmx:afterSwap", prepareReplies);
+  document.addEventListener("DOMContentLoaded", prepareReplies);
+  if (document.readyState !== "loading") { prepareReplies(); }
 })();

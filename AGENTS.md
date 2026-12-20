@@ -174,7 +174,7 @@ Exist now (Phase 0, Phase 1, Phase 2 Checkpoint 1):
   with loaders that take an override folder in the config folder. `languages.LEVELS` is the one list of learner
   levels.
 - **`models`**: the `ChatModel` and `Transcriber` seam `Protocol`s with `OllamaChatModel` and
-  `FasterWhisperTranscriber` (`Synthesizer` arrives in Phase 2). The `Transcriber` has `load()` and `unload()`
+  `FasterWhisperTranscriber`, and the `Synthesizer` seam with `HttpSynthesizer` for the Piper server. The `Transcriber` has `load()` and `unload()`
   (warm-up and the VRAM handover) and `FasterWhisperTranscriber.from_settings` builds it from the `whisper_*`
   settings; the `eval-stt` and `eval-live` commands use it too. See below.
 - **`audio`**: session-scoped audio files: `save_upload` (size limit, container sniffing, atomic write),
@@ -196,11 +196,16 @@ Exist now (Phase 0, Phase 1, Phase 2 Checkpoint 1):
   mistakes, the patterns page).
 - **`eval_stt`, `eval_corrections`, `eval_live`**: the Phase 0 spike commands.
 
+- **`services`**: the TTS part exists: `tts_command`, `start_tts` and `TtsServer` start, check and stop the Piper
+  server process tree (a Windows job object, a pid file for stale servers). `fehlerheft serve` does not call it yet.
+- **`web`** spoken replies: reply audio, replay, playback speed, spoken help and hiding partner text exist; `serve`
+  does not build the `HttpSynthesizer` yet.
+
 Planned (phase in brackets):
 
-- **`web`** extensions (P2): spoken replies, playback speed and timing.
-- **`services`** (P2): starts, checks and stops the TTS server process, and unloads and loads Ollama models so the
-  live and review models never share VRAM (NFR4).
+- **`web`** extension (P2): timing.
+- **`services`** (P2): the rest, unloading and loading Ollama models so the live and review models never share VRAM
+  (NFR4), and starting the TTS server from `serve`.
 
 ### Config resolution
 

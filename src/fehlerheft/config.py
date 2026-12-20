@@ -10,6 +10,7 @@ import re
 from importlib import resources
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 import platformdirs
 from pydantic import Field, ValidationError, field_validator, model_validator
@@ -23,7 +24,7 @@ from pydantic_settings import (
 from fehlerheft.models import DEFAULT_OLLAMA_URL, Think
 from fehlerheft.models.stt import DEFAULT_COMPUTE_TYPE, DEFAULT_WHISPER_MODEL
 
-__all__ = ["CONFIG_FILE", "ConfigError", "Settings", "init_config", "load_settings"]
+__all__ = ["CONFIG_FILE", "DEFAULT_TTS_URL", "ConfigError", "Settings", "init_config", "load_settings"]
 
 # region Constants and types
 
@@ -31,6 +32,9 @@ APP_NAME = "fehlerheft"
 CONFIG_FILE = "config.toml"
 DATABASE_FILE = "fehlerheft.db"
 LOCAL_HOST: Literal["127.0.0.1"] = "127.0.0.1"
+DEFAULT_TTS_URL = "http://127.0.0.1:5000"
+DEFAULT_TTS_VOICE = "de_DE-thorsten-high"
+_LOOPBACK_HOSTS = ("127.0.0.1", "localhost")
 _LANGUAGE_FILES = ("categories.toml", "scenarios.toml")
 _LANGUAGE_PATTERN = re.compile(r"[a-z]{2,3}")
 
@@ -65,6 +69,14 @@ _TEMPLATE = """\
 # whisper_device = "cuda"
 # whisper_compute_type = "float16"
 
+# Text-to-speech: the Piper server (its host must be 127.0.0.1 or localhost), the voice, the folder holding the voice
+# files (default: voices in the user data folder), an optional command that starts the server, and the seconds to wait.
+# tts_url = "{tts_url}"
+# tts_voice = "{tts_voice}"
+# voice_dir = "C:/Users/you/AppData/Local/fehlerheft/voices"
+# tts_command = ["C:/path/to/python.exe", "-m", "piper_tts.http_server", "-m", "de_DE-thorsten-high"]
+# tts_start_timeout_s = 30
+
 # Where the learner's data is kept (default: the user data folder).
 # database_path = "C:/Users/you/AppData/Local/fehlerheft/fehlerheft.db"
 
@@ -96,6 +108,11 @@ class Settings(BaseSettings):
         whisper_model: faster-whisper model name or path for speech-to-text.
         whisper_device: ``cuda`` or ``cpu``; use ``cpu`` where there is no NVIDIA GPU.
         whisper_compute_type: CTranslate2 compute type, such as ``float16``.
+        tts_url: Base URL of the Piper server; the host must be ``127.0.0.1`` or ``localhost`` (NFR1).
+        tts_voice: Piper voice name.
+        voice_dir: Folder holding the voice files; defaults to ``voices`` in the data folder.
+        tts_command: Command that starts the Piper server, replacing the default; ``None`` for the default.
+        tts_start_timeout_s: Seconds to wait for a started Piper server to answer.
     """
 
     model_config = SettingsConfigDict(env_prefix="FEHLERHEFT_", extra="forbid")
@@ -119,6 +136,25 @@ class Settings(BaseSettings):
     whisper_model: str = DEFAULT_WHISPER_MODEL
     whisper_device: Literal["cuda", "cpu"] = "cuda"
     whisper_compute_type: str = DEFAULT_COMPUTE_TYPE
+    tts_url: str = DEFAULT_TTS_URL
+    tts_voice: str = DEFAULT_TTS_VOICE
+    voice_dir: Path | None = None
+    tts_command: list[str] | None = None
+    tts_start_timeout_s: float = Field(default=30, gt=0)
+
+    @field_validator("tts_url")
+    @classmethod
+    def _check_tts_url(cls, value: str) -> str:
+        try:
+            parts = urlsplit(value)
+            host = parts.hostname
+        except ValueError as exc:
+            msg = "must be a valid URL"
+            raise ValueError(msg) from exc
+        if parts.scheme not in ("http", "https") or host not in _LOOPBACK_HOSTS:
+            msg = "must be an http or https URL whose host is 127.0.0.1 or localhost (the partner's text stays on this computer)"
+            raise ValueError(msg)
+        return value
 
     @field_validator("language")
     @classmethod
@@ -129,9 +165,11 @@ class Settings(BaseSettings):
         return value
 
     @model_validator(mode="after")
-    def _default_database_path(self) -> Settings:
+    def _default_paths(self) -> Settings:
         if self.database_path is None:
             self.database_path = self.data_dir / DATABASE_FILE
+        if self.voice_dir is None:
+            self.voice_dir = self.data_dir / "voices"
         return self
 
     @property
@@ -226,6 +264,8 @@ def init_config(settings: Settings, *, languages: bool = False) -> list[Path]:
         ollama_url=fields["ollama_url"].default,
         live_model=fields["live_model"].default,
         review_model=fields["review_model"].default,
+        tts_url=fields["tts_url"].default,
+        tts_voice=fields["tts_voice"].default,
     )
     if _write_new(settings.config_file, template):
         written.append(settings.config_file)

@@ -28,6 +28,7 @@ __all__ = [
     "clean_orphans",
     "finish_session",
     "path_for",
+    "save_reply",
     "save_upload",
     "sniff",
 ]
@@ -128,6 +129,50 @@ def save_upload(stream: BinaryIO, dirs: AudioDirs, session_id: int) -> str:
         with contextlib.suppress(OSError):
             temporary.unlink(missing_ok=True)
     return name
+
+
+def save_reply(dirs: AudioDirs, session_id: int, turn_id: int, wav: bytes, variant: str | None = None) -> str:
+    """Save a partner turn's synthesized speech as ``reply-<turn id>[-<variant>].wav`` in the session's working folder.
+
+    Args:
+        dirs: The audio roots.
+        session_id: The session the partner turn belongs to.
+        turn_id: The partner turn, which names the file.
+        wav: The WAV bytes.
+        variant: ``None`` for the reply itself, or ``"slow"`` or ``"simpler"`` for the help variants.
+
+    Returns:
+        The bare file name, to store in ``turn.audio_path``.
+
+    Raises:
+        AudioError: The variant is unknown.
+        OSError: The file cannot be written.
+    """
+    if variant not in (None, "slow", "simpler"):
+        msg = "Unknown audio variant."
+        raise AudioError(msg)
+    folder = _session_folder(dirs.work, session_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    name = f"reply-{turn_id}{'' if variant is None else '-' + variant}.wav"
+    temporary = folder / f".reply-{secrets.token_hex(8)}.tmp"
+    try:
+        temporary.write_bytes(wav)
+        temporary.replace(folder / name)
+    finally:
+        with contextlib.suppress(OSError):
+            temporary.unlink(missing_ok=True)
+    return name
+
+
+def discard_reply(dirs: AudioDirs, session_id: int, name: str) -> None:
+    """Delete a reply file from the session's working folder, if it is there.
+
+    Args:
+        dirs: The audio roots.
+        session_id: The session that owns the file.
+        name: The bare file name ``save_reply`` returned.
+    """
+    (_session_folder(dirs.work, session_id) / name).unlink(missing_ok=True)
 
 
 def path_for(dirs: AudioDirs, session: Session, name: str) -> Path:

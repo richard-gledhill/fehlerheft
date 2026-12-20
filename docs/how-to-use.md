@@ -101,6 +101,11 @@ file, the default. An invalid value is reported with the setting's name and the 
 | `whisper_device` | `cuda` | `cuda` (NVIDIA GPU) or `cpu`. Use `cpu` where there is no NVIDIA GPU; it is slower. |
 | `whisper_compute_type` | `float16` | The CTranslate2 compute type, for example `float16` on a GPU or `int8` on a CPU. |
 | `max_recording_seconds` | `60` | The longest push-to-talk recording, 5 to 300 seconds; the browser stops it by itself. |
+| `tts_url` | `http://127.0.0.1:5000` | Where the Piper text-to-speech server listens; the host must be `127.0.0.1` or `localhost`. |
+| `tts_voice` | `de_DE-thorsten-high` | The Piper voice name (the file is `<tts_voice>.onnx` in `voice_dir`). |
+| `voice_dir` | `voices` in the user data folder | The folder holding the voice files. |
+| `tts_command` | none | A command (a list of arguments) that starts the Piper server, replacing the default. |
+| `tts_start_timeout_s` | `30` | Seconds to wait for a started Piper server to answer. |
 | `cache_dir` | the user cache folder | Where recordings wait until the review starts (in its `audio` folder). Safe to delete. |
 
 The server always binds to `127.0.0.1` (nothing is reachable from the network), so `host` is not changeable: any other
@@ -137,6 +142,35 @@ uv run fehlerheft serve [--no-browser]
 you pass `--no-browser`. It never listens on the network, and it refuses requests that did not come from its own
 address. Stop it with Ctrl+C. Ollama must be running with the live model pulled (`fehlerheft doctor` checks this).
 
+### Install Piper and the Thorsten voice
+
+The partner's voice is [Piper](https://github.com/OHF-Voice/piper1-gpl) with the German Thorsten voice (CC0). Piper is
+GPL-licensed, so Fehlerheft never imports it; it runs as its own server process and Fehlerheft talks to it over HTTP
+on `127.0.0.1`. Install it as a uv tool, then download the voice into `voice_dir` (by default the `voices` folder in
+the user data folder; `fehlerheft config` shows it):
+
+```bash
+uv tool install "piper-tts[http]"
+uv tool run --from "piper-tts[http]" python -m piper_tts.download_voices de_DE-thorsten-high --download-dir "<voice_dir>"
+```
+
+`fehlerheft doctor` checks both and prints the download command with your own `voice_dir` filled in if the voice
+file is missing. **Status:** `fehlerheft serve` does not start Piper or speak replies yet; that is Phase 2
+Checkpoint 3. Until then a real session shows the partner's replies as text only, and "Repeat more slowly" and
+"Say it more simply" report that the voice is not available. The steps below describe the finished behaviour.
+
+### Hear the partner
+
+- **Spoken replies.** Each partner reply (and the opening line) is spoken and has a player; the newest reply plays by
+  itself. "Replay" plays it again. If the voice fails, the text is kept and a message says so.
+- **Playback speed.** The "Playback speed" slider (0.5 to 1.5 times) changes how fast the replies play and is
+  remembered for next time. It only changes playback; it does not re-make the audio.
+- **Hide partner text.** "Hide partner text" hides the partner's written replies so you practise listening; each
+  reply has a "Show text" button to look when you are stuck, and the choice is remembered in your browser.
+- **Help buttons.** "Repeat more slowly" says the partner's last reply again, slower (no model call). "Say it more
+  simply" restates it in easier German, shown and spoken. "Explain in English" is text only. None of these is a turn:
+  they are not stored in the transcript or reviewed.
+
 ### Hold a session
 
 You can speak your turns or type them. Ending a session leads to its review, described in the next section.
@@ -162,8 +196,9 @@ You can speak your turns or type them. Ending a session leads to its review, des
    changes the text the review will read, so correct the text to what you actually said.
 5. **Replay a turn.** A spoken turn has a player ("Replay your turn") on the conversation page and on the
    transcript page, until the review starts (or for good, if you keep your recordings). A typed turn has no audio.
-6. **Ask for help.** After a partner reply, "Explain in English" gives a short English explanation of the reply and
-   "Say it more simply" restates it in easier German. The answer appears under the conversation and is not a turn,
+6. **Ask for help.** After a partner reply, "Repeat more slowly" says it again slowly, "Explain in English" gives a
+   short English explanation of the reply and "Say it more simply" restates it in easier German (see
+   [Hear the partner](#hear-the-partner)). The answer appears under the conversation and is not a turn,
    so it is not stored in the transcript or reviewed.
 7. **End the session.** "End session" opens the transcript page, where you can make last edits to your turns before
    starting the review (see below). Once the review has started, turns can no longer be edited, so every proposed
@@ -221,14 +256,17 @@ correctly, and whether it is mastered.
 ### Check your local setup with `doctor`
 
 ```bash
-uv run fehlerheft doctor [--model NAME] [--ollama-url URL] [--tts-url URL]
+uv run fehlerheft doctor [--model NAME] [--ollama-url URL] [--tts-url URL] [--voice-file PATH]
 ```
 
 Prints one line per check with a fix for anything that is not fine, and exits non-zero if a check fails. Checks:
-Python version and platform (NFR7), Ollama reachable and each `--model` pulled, a TTS server reachable (a warning
-only until Phase 2), and free disk space in the user data folder. `--model` may be repeated; `--ollama-url` defaults
-to the configured `ollama_url` (normally `http://127.0.0.1:11434`) and `--tts-url` to `http://127.0.0.1:5000`. GPU, CUDA and voice-file checks arrive in
-Phase 0 Checkpoint 2.
+Python version and platform (NFR7), Ollama reachable and each `--model` pulled, the Piper tool installed (the fix is
+`uv tool install "piper-tts[http]"`), the TTS server reachable (a warning only, since `serve` will start it), free
+disk space in the user data folder, CUDA and its DLLs, the Whisper model, and the Piper voice file (the fix is the
+download command into `voice_dir`, see [Install Piper and the Thorsten voice](#install-piper-and-the-thorsten-voice)).
+`--model` may be repeated; `--ollama-url` defaults to the configured `ollama_url` (normally
+`http://127.0.0.1:11434`), `--tts-url` to the configured `tts_url` (`http://127.0.0.1:5000`) and `--voice-file` to
+`voice_dir/<tts_voice>.onnx`.
 
 ### Measure speech-to-text with `eval-stt`
 

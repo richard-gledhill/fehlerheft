@@ -215,3 +215,55 @@ def test_main_bad_config_exits_two(
 
 
 # endregion
+
+
+# region tts settings
+
+
+def test_settings_tts_defaults(tmp_path: Path) -> None:
+    s = Settings(config_dir=tmp_path, data_dir=tmp_path / "data")
+    assert (s.tts_url, s.tts_voice, s.tts_command, s.tts_start_timeout_s) == (
+        "http://127.0.0.1:5000",
+        "de_DE-thorsten-high",
+        None,
+        30,
+    )
+    assert s.voice_dir == tmp_path / "data" / "voices"
+
+
+def test_load_settings_tts_file_values_override(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        'tts_url = "http://localhost:6000"\ntts_voice = "v"\nvoice_dir = "x"\ntts_command = ["a", "b"]\n'
+        "tts_start_timeout_s = 5\n",
+    )
+    s = load_settings(tmp_path)
+    assert (s.tts_url, s.tts_voice, s.voice_dir, s.tts_command, s.tts_start_timeout_s) == (
+        "http://localhost:6000",
+        "v",
+        Path("x"),
+        ["a", "b"],
+        5,
+    )
+
+
+@pytest.mark.parametrize("url", ["http://example.com:5000", "http://192.168.1.5:5000", "ftp://127.0.0.1", "127.0.0.1"])
+def test_settings_non_loopback_tts_url_rejected(tmp_path: Path, url: str) -> None:
+    _write(tmp_path, f'tts_url = "{url}"\n')
+    with pytest.raises(ConfigError, match="tts_url"):
+        load_settings(tmp_path)
+
+
+def test_settings_malformed_tts_url_rejected(tmp_path: Path) -> None:
+    _write(tmp_path, 'tts_url = "http://[::1"\n')
+    with pytest.raises(ConfigError, match="tts_url"):
+        load_settings(tmp_path)
+
+
+def test_load_settings_bad_tts_timeout_rejected(tmp_path: Path) -> None:
+    _write(tmp_path, "tts_start_timeout_s = 0\n")
+    with pytest.raises(ConfigError):
+        load_settings(tmp_path)
+
+
+# endregion

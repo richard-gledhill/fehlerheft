@@ -63,7 +63,9 @@ def test_main_doctor_defaults_passed_to_checks(monkeypatch: pytest.MonkeyPatch, 
     calls = _patch(monkeypatch, [])
     cli.main(["doctor"])
     # Both roles default to one model, so it is checked once.
-    assert calls.args == (doctor.DEFAULT_OLLAMA_URL, doctor.DEFAULT_TTS_URL, ["gemma4:12b"], None)
+    assert calls.args[:3] == (doctor.DEFAULT_OLLAMA_URL, config.DEFAULT_TTS_URL, ["gemma4:12b"])
+    assert isinstance(calls.args[3], Path)
+    assert calls.args[3].name == f"{config.DEFAULT_TTS_VOICE}.onnx"
 
 
 def test_main_doctor_options_passed_to_checks(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -81,7 +83,7 @@ def test_main_doctor_options_passed_to_checks(monkeypatch: pytest.MonkeyPatch) -
         "--voice-file",
         "v.onnx",
     ])
-    assert calls.args == ("http://o", "http://t", ["a", "b"], Path("v.onnx"))
+    assert calls.args[:4] == ("http://o", "http://t", ["a", "b"], Path("v.onnx"))
 
 
 def test_main_doctor_unreachable_services_exit_nonzero(

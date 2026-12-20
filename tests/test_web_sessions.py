@@ -1,21 +1,22 @@
 """Tests for the session routes: start, converse, edit, help, end.
 
-Covers: FR1, FR1.1, FR1.2, FR1.3, FR1.4, FR2, FR2.1, FR2.2, FR3.3, FR9, NFR1
+Covers: FR1, FR1.1, FR1.5, FR1.2, FR1.3, FR1.4, FR2, FR2.1, FR2.2, FR3.3, FR9, NFR1
 """
 
 from __future__ import annotations
 
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import pytest
-from fakes import FakeChatModel, FakeTranscriber
+from fakes import FakeChatModel, FakeSynthesizer, FakeTranscriber
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx import Response
 
-from fehlerheft import config, web
+from fehlerheft import audio, config, web
 from fehlerheft.audio import AudioDirs, AudioError
 from fehlerheft.models import ModelError, Transcription
 from fehlerheft.store import Store
@@ -41,7 +42,7 @@ def _speak(rig: Rig, session_id: int, data: bytes = WAV, **form: str) -> Respons
 
 
 def _recordings(rig: Rig) -> list[Path]:
-    return [p for p in rig.audio_dir.rglob("*") if p.is_file()]
+    return [p for p in rig.audio_dir.rglob("rec-*") if p.is_file()]
 
 
 @dataclass
@@ -51,6 +52,7 @@ class Rig:
     model: FakeChatModel
     transcriber: FakeTranscriber
     audio_dir: Path
+    synthesizer: FakeSynthesizer
 
 
 @pytest.fixture
@@ -60,9 +62,10 @@ def rig(tmp_path: Path) -> Rig:
     model = FakeChatModel()
     transcriber = FakeTranscriber()
     dirs = AudioDirs(tmp_path / "work", tmp_path / "kept")
-    app = web.create_app(settings, store, model, transcriber=transcriber, audio_dirs=dirs)
+    synthesizer = FakeSynthesizer(elapsed_ms=42.4)
+    app = web.create_app(settings, store, model, transcriber=transcriber, audio_dirs=dirs, synthesizer=synthesizer)
     client = TestClient(app, base_url=LOCAL, raise_server_exceptions=False)
-    return Rig(client, store, model, transcriber, dirs.work)
+    return Rig(client, store, model, transcriber, dirs.work, synthesizer)
 
 
 def _start(rig: Rig, *, scenario: str = "cafe", level: str = "A2", recasts: bool = True) -> int:
@@ -294,7 +297,7 @@ def test_session_page_ended_has_no_push_to_talk(rig: Rig) -> None:
     page = rig.client.get(f"/sessions/{session_id}").text
 
     assert "ptt-button" not in page
-    assert "ptt.js" not in page
+    assert "ptt.js" in page  # the script also applies the playback speed to replays; it records only on the button
 
 
 def test_static_ptt_script_source_has_no_remote_urls_and_mime_order(rig: Rig) -> None:
@@ -737,6 +740,15 @@ def test_help_explain_shows_answer_stores_no_turn(rig: Rig) -> None:
     assert OPENING in rig.model.calls[-1].messages[-1]["content"]
 
 
+def test_help_explain_has_no_autoplay(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.model.queue("The partner asks what you want to drink.")
+
+    response = rig.client.post(f"/sessions/{session_id}/help/explain", headers=HTMX)
+
+    assert 'data-autoplay="true"' not in response.text
+
+
 def test_help_simpler_without_htmx_renders_page(rig: Rig) -> None:
     session_id = _start(rig)
     rig.model.queue("Was trinken Sie?")
@@ -777,6 +789,215 @@ def test_help_ended_session_refused(rig: Rig) -> None:
     rig.store.end_session(session_id)
 
     assert rig.client.post(f"/sessions/{session_id}/help/explain", headers=ORIGIN).status_code == 409
+
+
+# endregion
+
+# region Spoken help
+
+
+def test_help_slower_synthesizes_last_reply_slowly(rig: Rig) -> None:
+    session_id = _start(rig)
+    chat_calls = len(rig.model.calls)
+
+    response = rig.client.post(f"/sessions/{session_id}/help/slower", headers=HTMX)
+
+    opening = rig.store.list_turns(session_id)[0]
+    assert response.status_code == 200
+    assert rig.synthesizer.calls[-1] == (OPENING, 1.5)
+    assert len(rig.model.calls) == chat_calls  # no chat call
+    assert (rig.audio_dir / f"session-{session_id}" / f"reply-{opening.id}-slow.wav").is_file()
+    assert f"/turns/{opening.id}/audio?variant=slow" in response.text
+    assert response.text.count('data-autoplay="true"') == 1  # the slow variant only, not the opening line again
+    assert len(rig.store.list_turns(session_id)) == 1
+
+
+def test_help_slower_cached_on_second_request(rig: Rig) -> None:
+    session_id = _start(rig)
+
+    rig.client.post(f"/sessions/{session_id}/help/slower", headers=HTMX)
+    second = rig.client.post(f"/sessions/{session_id}/help/slower", headers=HTMX)
+
+    assert [c for c in rig.synthesizer.calls if c[1] == 1.5] == [(OPENING, 1.5)]
+    assert "variant=slow" in second.text
+
+
+def test_help_slower_tts_down_shows_message(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.synthesizer.queue(ModelError("the voice server is down"))
+
+    response = rig.client.post(f"/sessions/{session_id}/help/slower", headers=HTMX)
+
+    assert response.status_code == 502
+    assert "The voice is not available: the voice server is down" in response.text
+    assert "variant=slow" not in response.text
+
+
+def test_help_slower_without_reply_refused(rig: Rig) -> None:
+    session = rig.store.start_session(level="A2", scenario_key=None, live_model="m")
+
+    response = rig.client.post(f"/sessions/{session.id}/help/slower", headers=HTMX)
+
+    assert response.status_code == 409
+    assert rig.synthesizer.calls == []
+
+
+def test_help_simpler_answer_spoken(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.model.queue("Was trinken Sie?")
+
+    response = rig.client.post(f"/sessions/{session_id}/help/simpler", headers=HTMX)
+
+    opening = rig.store.list_turns(session_id)[0]
+    assert rig.synthesizer.calls[-1] == ("Was trinken Sie?", 1.0)
+    assert (rig.audio_dir / f"session-{session_id}" / f"reply-{opening.id}-simpler.wav").is_file()
+    assert f"/turns/{opening.id}/audio?variant=simpler" in response.text
+    assert "Was trinken Sie?" in response.text
+
+
+def test_help_simpler_made_again_each_request(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.model.queue("Was trinken Sie?", "Was möchten Sie?")
+
+    rig.client.post(f"/sessions/{session_id}/help/simpler", headers=HTMX)
+    rig.client.post(f"/sessions/{session_id}/help/simpler", headers=HTMX)
+
+    assert [c[0] for c in rig.synthesizer.calls[-2:]] == ["Was trinken Sie?", "Was möchten Sie?"]
+
+
+def test_help_simpler_tts_down_keeps_text(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.model.queue("Was trinken Sie?")
+    rig.synthesizer.queue(ModelError("down"))
+
+    response = rig.client.post(f"/sessions/{session_id}/help/simpler", headers=HTMX)
+
+    assert response.status_code == 200
+    assert "Was trinken Sie?" in response.text
+    assert "The voice is not available: down" in response.text
+    assert "variant=simpler" not in response.text
+
+
+def test_help_explain_not_spoken(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.model.queue("The partner asks what you want.")
+    spoken = len(rig.synthesizer.calls)
+
+    response = rig.client.post(f"/sessions/{session_id}/help/explain", headers=HTMX)
+
+    assert len(rig.synthesizer.calls) == spoken
+    assert "variant=" not in response.text
+
+
+def test_help_without_synthesizer_slower_refused(tmp_path: Path) -> None:
+    settings = config.Settings(port=PORT, config_dir=tmp_path / "config", data_dir=tmp_path / "data")
+    store = Store(tmp_path / "data" / "test.db")
+    model = FakeChatModel()
+    client = TestClient(web.create_app(settings, store, model), base_url=LOCAL)
+    model.queue(OPENING)
+    client.post("/sessions", data={"level": "A2", "scenario": "cafe"}, headers=ORIGIN)
+
+    response = client.post("/sessions/1/help/slower", headers=HTMX)
+
+    assert response.status_code == 502
+    assert "Voice replies are not available" in response.text
+
+
+def test_session_page_hide_text_toggle_and_show_buttons(rig: Rig) -> None:
+    session_id = _start(rig)
+
+    page = rig.client.get(f"/sessions/{session_id}").text
+
+    assert 'id="toggle-partner-text"' in page
+    assert "Hide partner text" in page
+    assert '<button type="button" class="show-text">Show text</button>' in page
+    assert 'class="partner-text"' in page
+    assert "Repeat more slowly" in page
+    assert page.index("Repeat more slowly") < page.index("Say it more simply") < page.index("Explain in English")
+    assert "hide-partner-text" in rig.client.get("/static/style.css").text
+    assert "fehlerheft.hidePartnerText" in rig.client.get("/static/ptt.js").text
+
+
+def test_synthesis_finishing_after_review_started_writes_no_file(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.model.queue(ANSWER)
+
+    def review_starts_meanwhile(text: str, length_scale: float) -> None:
+        rig.store.end_session(session_id)
+        rig.store.set_session_status(session_id, "reviewing", expected="ended")
+        shutil.rmtree(rig.audio_dir / f"session-{session_id}")  # what starting the review does
+
+    rig.synthesizer.on_call = review_starts_meanwhile
+    response = rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Ein Kaffee"}, headers=HTMX)
+
+    assert response.status_code == 200
+    partner = rig.store.list_turns(session_id)[-1]
+    assert partner.audio_path is None
+    assert list(rig.audio_dir.rglob("reply-*")) == []
+    assert not (rig.audio_dir / f"session-{session_id}").exists()
+
+
+def test_help_simpler_has_one_autoplay_element(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.model.queue("Was trinken Sie?")
+
+    response = rig.client.post(f"/sessions/{session_id}/help/simpler", headers=HTMX)
+
+    assert response.text.count('data-autoplay="true"') == 1
+    assert "variant=simpler" in response.text
+
+
+def test_add_turn_422_error_has_no_autoplay(rig: Rig) -> None:
+    session_id = _start(rig)  # only the opening line, which a fragment must not play again
+
+    response = rig.client.post(f"/sessions/{session_id}/turns", data={"text": " "}, headers=HTMX)
+
+    assert response.status_code == 422
+    assert 'data-autoplay="true"' not in response.text
+
+
+def test_add_turn_review_starts_during_save_leaves_no_file(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    session_id = _start(rig)
+    rig.model.queue(ANSWER)
+    original = audio.save_reply
+
+    def save_then_review_starts(*args: Any, **kwargs: Any) -> str:
+        name = original(*args, **kwargs)
+        rig.store.end_session(session_id)
+        rig.store.set_session_status(session_id, "reviewing", expected="ended")
+        return name
+
+    monkeypatch.setattr(audio, "save_reply", save_then_review_starts)
+    rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Ein Kaffee"}, headers=HTMX)
+
+    partner = rig.store.list_turns(session_id)[-1]
+    assert partner.audio_path is None
+    assert list((rig.audio_dir / f"session-{session_id}").glob(f"reply-{partner.id}*")) == []
+
+
+def test_add_turn_store_refuses_audio_file_deleted(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    session_id = _start(rig)
+    rig.model.queue(ANSWER)
+    monkeypatch.setattr(rig.store, "set_turn_audio", lambda *_args: False)  # the review began just before the update
+
+    rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Ein Kaffee"}, headers=HTMX)
+
+    partner = rig.store.list_turns(session_id)[-1]
+    assert not (rig.audio_dir / f"session-{session_id}" / f"reply-{partner.id}.wav").exists()
+
+
+def test_help_audio_finishing_after_review_started_writes_no_file(rig: Rig) -> None:
+    session_id = _start(rig)
+    folder = rig.audio_dir / f"session-{session_id}"
+
+    def review_starts_meanwhile(text: str, length_scale: float) -> None:
+        rig.store.end_session(session_id)
+        rig.store.set_session_status(session_id, "reviewing", expected="ended")
+
+    rig.synthesizer.on_call = review_starts_meanwhile
+    rig.client.post(f"/sessions/{session_id}/help/slower", headers=HTMX)
+
+    assert list(folder.glob("*-slow.wav")) == []
 
 
 # endregion
@@ -855,6 +1076,78 @@ def test_state_changing_route_with_foreign_origin_refused(rig: Rig) -> None:
 
     assert response.status_code == 403
     assert rig.store.get_session(session_id).status == "active"
+
+
+# endregion
+
+
+# region Spoken replies
+
+
+def test_add_turn_reply_synthesized_with_tts_ms_audio(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.model.queue(ANSWER)
+
+    response = rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Ein Kaffee"}, headers=HTMX)
+
+    assert response.status_code == 200
+    partner = rig.store.list_turns(session_id)[-1]
+    assert partner.text_final == ANSWER
+    assert partner.audio_path == f"reply-{partner.id}.wav"
+    assert partner.tts_ms == 42
+    assert (rig.audio_dir / f"session-{session_id}" / partner.audio_path).read_bytes().startswith(b"RIFF")
+    assert rig.synthesizer.calls[-1] == (ANSWER, 1.0)
+    assert f"/turns/{partner.id}/audio" in response.text
+    assert 'data-autoplay="true"' in response.text
+    assert "Replay" in response.text
+
+
+def test_start_session_opening_line_spoken(rig: Rig) -> None:
+    session_id = _start(rig)
+
+    opening = rig.store.list_turns(session_id)[0]
+
+    assert rig.synthesizer.calls == [(OPENING, 1.0)]
+    assert opening.audio_path == f"reply-{opening.id}.wav"
+    page = rig.client.get(f"/sessions/{session_id}")
+    assert 'data-autoplay="true"' in page.text  # a fresh page plays the opening line
+
+
+def test_add_turn_tts_error_keeps_text_reply_and_message(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.model.queue(ANSWER)
+    rig.synthesizer.queue(ModelError("the voice server is down"))
+
+    response = rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Ein Kaffee"}, headers=HTMX)
+
+    assert response.status_code == 200  # the conversation never blocks on TTS
+    assert "The voice is not available: the voice server is down" in response.text
+    assert ANSWER in response.text
+    partner = rig.store.list_turns(session_id)[-1]
+    assert (partner.text_final, partner.audio_path, partner.tts_ms) == (ANSWER, None, None)
+
+
+def test_add_turn_typed_reply_also_spoken(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.model.queue(ANSWER)
+
+    rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Ein Kaffee"}, headers=ORIGIN)
+
+    assert [call[0] for call in rig.synthesizer.calls] == [OPENING, ANSWER]
+
+
+def test_add_turn_without_synthesizer_stays_text_only(tmp_path: Path) -> None:
+    settings = config.Settings(port=PORT, config_dir=tmp_path / "config", data_dir=tmp_path / "data")
+    store = Store(tmp_path / "data" / "test.db")
+    model = FakeChatModel()
+    client = TestClient(web.create_app(settings, store, model), base_url=LOCAL)
+    model.queue(OPENING)
+
+    response = client.post("/sessions", data={"level": "A2", "scenario": "cafe"}, headers=ORIGIN)
+
+    assert response.status_code == 200
+    assert store.list_turns(1)[0].audio_path is None
+    assert "voice is not available" not in response.text
 
 
 # endregion

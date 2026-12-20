@@ -19,3 +19,10 @@ header a.nav { float: right; font-weight: normal; }
 #ptt-button { touch-action: none; user-select: none; }
 #ptt-button[aria-pressed="true"] { background: #b00020; color: #fff; }
 .recording { color: #b00020; font-weight: 600; }
+
+/* Listening practice: "Hide partner text" hides the words; each reply has its own "Show text" button. */
+.show-text { display: none; }
+.hide-partner-text .turn.partner .partner-text { display: none; }
+.hide-partner-text .turn.partner .show-text { display: inline; }
+.hide-partner-text .turn.partner.text-shown .partner-text { display: inline; }
+.hide-partner-text .turn.partner.text-shown .show-text { display: none; }

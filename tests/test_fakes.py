@@ -1,6 +1,6 @@
 """Tests for the scriptable fakes in ``tests/fakes.py``.
 
-Covers: test infrastructure for the ``ChatModel`` and ``Transcriber`` seams (FR7.1)
+Covers: test infrastructure for the ``ChatModel``, ``Transcriber`` and ``Synthesizer`` seams (FR1, FR7.1)
 """
 
 from __future__ import annotations
@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from fakes import FakeChatModel, FakeTranscriber
+from fakes import FakeChatModel, FakeSynthesizer, FakeTranscriber, silent_wav
 
 from fehlerheft.models import ChatMessage, ModelError, Transcription
 
@@ -79,6 +79,28 @@ def test_fake_transcriber_records_load_and_unload() -> None:
 def test_fake_transcriber_empty_queue_raises(tmp_path: Path) -> None:
     with pytest.raises(ModelError, match="no queued reply"):
         FakeTranscriber().transcribe(tmp_path / "x.wav")
+
+
+# endregion
+
+# region FakeSynthesizer
+
+
+def test_fake_synthesizer_returns_wav_and_records_call() -> None:
+    fake = FakeSynthesizer()
+    result = fake.synthesize("Hallo", length_scale=1.5)
+    assert result.audio == silent_wav()
+    assert result.audio[:4] == b"RIFF"
+    assert result.audio[8:12] == b"WAVE"
+    assert fake.calls == [("Hallo", 1.5)]
+
+
+def test_fake_synthesizer_queued_error_raised_once() -> None:
+    fake = FakeSynthesizer()
+    fake.queue(ModelError("voice down"))
+    with pytest.raises(ModelError, match="voice down"):
+        fake.synthesize("Hallo")
+    assert fake.synthesize("Hallo").elapsed_ms == 1.0
 
 
 # endregion

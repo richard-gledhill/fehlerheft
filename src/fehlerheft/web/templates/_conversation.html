@@ -3,7 +3,25 @@
     {% for turn in turns %}{% include "_turn.html" %}{% endfor %}
   </ol>
   {% if error %}<p role="alert" class="error">{{ error }}</p>{% endif %}
+  {% if notice %}<p role="status" class="notice">{{ notice }}</p>{% endif %}
   {% if help_text %}<p role="status" class="help">{{ help_text }}</p>{% endif %}
+  {% if help_audio %}
+  <audio class="reply" controls preload="auto" data-autoplay="true"
+         src="{{ url_for('turn_audio', turn_id=help_audio[0]) }}?variant={{ help_audio[1] }}"
+         aria-label="Hear the help"></audio>
+  <button type="button" class="replay">Replay</button>
+  {% endif %}
+
+  <p class="text-toggle">
+    <button type="button" id="toggle-partner-text" aria-pressed="false">Hide partner text</button>
+  </p>
+
+  <p class="speed">
+    <label for="playback-speed">Playback speed</label>
+    <input type="range" id="playback-speed" min="0.5" max="1.5" step="0.1" value="{{ profile.playback_speed }}"
+           data-url="{{ url_for('playback_speed') }}" aria-valuetext="{{ profile.playback_speed }} times">
+    <output id="playback-speed-value">{{ profile.playback_speed }}&times;</output>
+  </p>
 
   {% if session.status == 'active' %}
     {% if pending %}
@@ -34,7 +52,7 @@
       <form method="post" action="{{ url_for('help', session_id=session.id, kind=kind) }}"
             hx-post="{{ url_for('help', session_id=session.id, kind=kind) }}" hx-target="#conversation" hx-swap="outerHTML"
           hx-sync="this:drop" hx-disabled-elt="find button">
-        <button type="submit">{{ 'Explain in English' if kind == 'explain' else 'Say it more simply' }}</button>
+        <button type="submit">{{ {'slower': 'Repeat more slowly', 'simpler': 'Say it more simply', 'explain': 'Explain in English'}[kind] }}</button>
       </form>
       {% endfor %}
     </div>
