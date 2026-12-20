@@ -73,7 +73,7 @@ processing unit (GPU) and its video memory (VRAM), spaced repetition system (SRS
 | FR1.5 | The learner should be able to change the playback speed of the partner's speech. | Should |
 | **FR2** | **Transcript fidelity.** The system must show the learner what it heard for each turn, and let them correct the transcript to match what they actually said, before the turn is analysed for mistakes. | Must |
 | FR2.1 | The learner must be able to type a turn instead of speaking it. | Must |
-| FR2.2 | The system should keep each turn's audio for replay during the session, then delete it when the session ends unless the learner has turned on keeping it (QU-2). | Should |
+| FR2.2 | The system should keep each turn's audio for replay during the session and its last edits, then delete it when the review starts unless the learner has turned on keeping it (QU-2). | Should |
 | **FR3** | **Mistake review.** After each session, the system must produce a review listing each mistake with the learner's original wording, a corrected version, a category and a short explanation in English. | Must |
 | FR3.1 | Mistakes must be categorised against a fixed list of categories (such as word order, case, article/gender, verb conjugation, Perfekt auxiliary, vocabulary) that the learner can edit. | Must |
 | FR3.2 | The learner must be able to reject a correction they believe is wrong, so it is not added to the mistake log. | Must |
@@ -139,9 +139,10 @@ All answered by the owner on 2026-12-16.
 
 - [x] QU-1 Build from scratch, or fork or contribute to an existing open-source tutor such as loqui? **Answer:** build
   our own codebase, reading loqui and others for prompt and teaching ideas but not reusing their code.
-- [x] QU-2 Should turn audio be kept (FR2.2), and for how long? **Answer:** kept for the current session only, so the
-  learner can replay a turn while correcting its transcript; deleted when the session ends unless the learner opts in
-  to keeping it.
+- [x] QU-2 Should turn audio be kept (FR2.2), and for how long? **Answer:** kept for the current session and its
+  last edits, so the learner can replay a turn while correcting its transcript; deleted when the review starts unless
+  the learner opts in to keeping it (changed from "when the session ends" on 2026-12-20, because last edits now
+  happen after the session ends).
 - [x] QU-3 Should in-conversation recasts (FR3.3) be on or off by default? **Answer:** on by default, and the learner
   can turn them off.
 - [x] QU-4 Which open-source licence? **Answer:** MIT.
