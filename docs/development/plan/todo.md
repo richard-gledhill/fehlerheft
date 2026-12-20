@@ -89,3 +89,50 @@ Carry-over for Phase 1 and 2:
 - Review prompt: gemma4:12b duplicated "geschrieben" (pa-05), misread vo-01 and changed tense in tw-07; look at these when tuning the prompt.
 - Spot-check of `corrections_de.toml` (Task 9 step 9): not reported by the owner yet. Reviewing the runs found one ambiguous item (ok-10), replaced in PR #7; the owner's spot-check is still open.
 - The SPEC.md open-questions list (QU-6, QU-7, QU-8, QU-9) and any model default in SPEC.md need the owner to update them.
+
+## Phase 1: Text tutor
+
+### Checkpoint 1: Foundations (`feat/phase-1-foundations`)
+
+- [x] Task 1: `config`: settings, `config.toml`, environment overrides, `fehlerheft config [--init [--languages]]`; Phase 0
+  commands default to it (FR7, FR7.1, FR3.1, NFR1, NFR2).
+- [x] Task 2: `store`: schema and migrations, all SQL, mastery, category counts (FR2, FR4, FR4.2, NFR8).
+- [x] Task 3: `scenarios.toml` and user-folder overrides for language data (FR1.3, FR3.1, FR7.3).
+- [x] Task 4: Phase 0 carry-overs: `OllamaChatModel.close()`, hatchling pin, stale RFC README link (FR7).
+- [x] Task 5: Docs for config and language overrides.
+
+### Checkpoint 2: Text tutor (`feat/phase-1-text-tutor`)
+
+- [x] Task 1: Partner prompt and `tutor` (FR1.2, FR1.3, FR1.4, FR3.3, FR4.1).
+- [x] Task 2: Web app foundation and `fehlerheft serve` (FR9, NFR1, NFR2, NFR7).
+- [x] Task 3: Sessions and typed turns end to end, edit, help (FR1.2, FR1.3, FR1.4, FR2, FR2.1, FR3.3, FR9).
+- [x] Task 4: Docs for `serve` and typed sessions.
+
+### Checkpoint 3: Review and memory (`feat/phase-1-review-memory`)
+
+- [x] Task 1: Session review with pattern identity and correct uses (FR3, FR3.1, FR4, FR4.2, NFR5, NFR6).
+- [x] Task 2: `memory`: focus selection (FR4, FR4.1).
+- [x] Task 3: Review flow in the web app, patterns page, focus at session start (FR3, FR3.2, FR4, FR4.1, FR4.2,
+  FR7.1, NFR4, NFR5).
+- [x] Task 4: `eval-corrections` on the shipped prompt, and the NFR6 run with `gemma4:12b` (NFR5, NFR6).
+- [x] Task 5: Docs for review, patterns, focus and mastery.
+- [x] Task 6: **NEEDS YOU**: two real typed sessions. Steps:
+  1. `git pull` on `phase-1`, then `uv sync`.
+  2. `uv run fehlerheft doctor` shows no failures (TTS warnings are expected until Phase 2).
+  3. `uv run fehlerheft serve`; the browser opens at `http://127.0.0.1:8765`.
+  4. Session 1: your level, any scenario, recasts on, about 10 typed turns; try one edit and both help buttons.
+     Check that replies fit your level, the partner keeps the scenario role, and recasts appear. End it, make any
+     last edits, start the review.
+  5. On the review page note how long the review took; accept or reject every mistake; note any wrong correction.
+  6. Session 2 (same day is fine), recasts off: note whether the partner gave you chances to use session 1's
+     patterns, and that it no longer recasts.
+  7. Report the review times, the wrong corrections (if any), and what you saw in steps 4 and 6.
+
+### Outcomes
+
+| Task | Result | PR | Notes |
+|---|---|---|---|
+| Phase 1 Checkpoint 1, Tasks 1–5 | Done: `config`, `store`, scenarios and overrides, carry-overs, docs; 759 tests, 99.95% coverage | #12 | Schema additions to SPEC.md §4 for the owner (see plan Decisions). A re-run review keeps decided mistakes but does not de-duplicate new proposals against them; reachable only if re-review from `reviewed` is ever allowed (today only `review_failed` retries, which store nothing). |
+| Phase 1 Checkpoint 2, Tasks 1–4 | Done: partner prompt and `tutor`, web app with Host/Origin guards and vendored HTMX 2.0.11, typed sessions with edits, help and retry, `fehlerheft serve`; 892 tests, 99.89% coverage | #13 | Smoke run on gemma4:12b (A2, café): in role, natural recast, 0.24–0.3 s replies. Prompt notes: not every mistake is recast; "say it more simply" barely simplifies simple lines. `opentelemetry-api` (Apache-2.0, API only, no exporter) arrives with fastapi; note in the phase PR. deptry ignores `python-multipart` (runtime import by FastAPI). |
+| Phase 1 Checkpoint 3, Tasks 1–5 | Done: whole-session review with pattern identity and correct uses, focus selection, review flow with decisions and the patterns page, `eval-corrections` on the shipped prompt, docs; 993 tests, 99.64% coverage | #14 | NFR6 on gemma4:12b (shipped prompt, `.temp/phase-1-corrections-r2.md`): matched precision 96% (81/84), judged about 98% (vo-01 *zum Arzt gehen* right; pa-08 misses *bin→habe*, tw-07 changes tense: wrong), recall 94% (81/86), 0/20 false positives, median 1.0 s per turn, about 20 s per 20 turns, 0 suggestions dropped for a bad pattern key. Pattern identity changed from the plan's difflib ≥ 0.85 to an exact word multiset (any order, no typo tolerance): the ratio and typo rules merged opposite rules (sein/haben, einen/einem, separable/inseparable). The live model is unloaded at review start, not at session end. |
+| Phase 1 Checkpoint 3, Task 6 | Done by the owner (2026-12-20): two real typed sessions on gemma4:12b | — | Review 1 took 11 s, review 2 (shorter) 6 s, well inside NFR5. Owner found it quick and responsive; no wrong corrections reported. Feature request (in-session review of a turn) recorded in [backlog.md](../backlog.md). |

@@ -65,6 +65,133 @@ uv run python -m pytest tests/test_foo.py -k some_case
 
 To run the tests across every supported Python version (3.12 to 3.15), run `uv run tox`.
 
+### Configure Fehlerheft with `config`
+
+```bash
+uv run fehlerheft config                         # show the effective settings and where the files are
+uv run fehlerheft config --init                  # write a commented config.toml to edit
+uv run fehlerheft config --init --languages      # also copy the category and scenario files to edit
+```
+
+`fehlerheft config` prints the config file path (and whether it exists), the language override folder, the data
+folder, and every effective setting. `--init` writes a `config.toml` in which every setting is commented out at its
+default; it never overwrites a file that exists, and says so when there is nothing to write. `--languages` (only with
+`--init`) also copies the packaged `categories.toml` and `scenarios.toml` for editing.
+
+The config file is `config.toml` in the user config folder (on Windows
+`%LOCALAPPDATA%\fehlerheft\config.toml`, found with `platformdirs`; `fehlerheft config` prints the exact path). A
+missing file means all defaults. A setting is taken from, in order of priority: the command line (where the command has
+the option), the environment variable `FEHLERHEFT_<FIELD>` (for example `FEHLERHEFT_LIVE_MODEL=qwen3.5:9b`), the
+file, the default. An invalid value is reported with the setting's name and the command stops.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `ollama_url` | `http://127.0.0.1:11434` | Where Ollama is listening. |
+| `live_model` | `gemma4:12b` | The conversation partner's model. |
+| `review_model` | `gemma4:12b` | The model that reviews a finished session. |
+| `think` | `false` | Thinking mode for both models: `false`, `true`, or a level (`"low"`, `"medium"`, `"high"`). |
+| `review_threshold` | `0.7` | Minimum confidence (0 to 1) for a proposed mistake to be shown. |
+| `focus_count` | `3` | Focus patterns given to each session. |
+| `mastery_threshold` | `3` | Correct uses since the last mistake that master a pattern. |
+| `recency_half_life_days` | `14` | Half-life, in days, of a mistake's weight when ranking focus patterns. |
+| `port` | `8765` | Port of the local web server. |
+| `database_path` | the user data folder | The SQLite file with your sessions and mistakes. |
+| `language` | `de` | Target language, a folder name under `languages/`. |
+
+The server always binds to `127.0.0.1` (nothing is reachable from the network), so `host` is not changeable: any other
+value is rejected. The model defaults, `gemma4:12b` for both roles with thinking off, come from the Phase 0
+measurements ([ADR-005](https://github.com/richard-gledhill/fehlerheft/blob/main/docs/development/adr/ADR-005-live-and-review-models.md)).
+`doctor`, `eval-live` and `eval-corrections` use these settings for any option you leave out.
+
+### Edit the mistake categories and conversation scenarios
+
+The categories (what kinds of mistake the review files) and the scenarios (what the partner role-plays) are TOML data,
+not code. Run `fehlerheft config --init --languages` to copy the packaged `categories.toml` and `scenarios.toml` into
+`languages/<language>/` in the config folder (for German, `languages/de/`), then edit the copies. A file there
+replaces the packaged file of the same name; delete it to go back to the packaged one. A copy does not follow later
+updates to the packaged file.
+
+- `categories.toml`: one `[[categories]]` table each with `key`, `name` and `description`. The `key` is stored with every
+  mistake, so never rename one you have used; the description tells the review model what belongs in the category.
+- `scenarios.toml`: a `[free_chat]` table with `title`, `setting`, `role` and `levels`: the partner's setup when you pick
+  no scenario (free chat has no key). Then one `[[scenarios]]` table each with `key`, `title`, `setting` (German, given
+  to the partner), `role` (German) and `levels` (any of `"A1"`, `"A2"`, `"B1"`). The `key` is stored with each
+  session, so don't rename it. The order in the file is the order shown.
+
+A file that is not valid TOML, or has a missing field, an unknown level or a repeated key, is reported with its path
+and the problem.
+
+### Start the web app with `serve`
+
+```bash
+uv run fehlerheft serve [--no-browser]
+```
+
+`serve` starts the app on `127.0.0.1` at the configured `port` (default 8765) and opens it in your browser unless
+you pass `--no-browser`. It never listens on the network, and it refuses requests that did not come from its own
+address. Stop it with Ctrl+C. Ollama must be running with the live model pulled (`fehlerheft doctor` checks this).
+
+### Hold a typed session
+
+The conversation is typed for now; speaking arrives in a later phase. Ending a session leads to its review, described
+in the next section.
+
+1. **Start.** On the start page choose your level (A1, A2 or B1), a scenario or free chat, and whether the partner
+   repeats your sentences correctly (recasts, on by default). Press "Start session". The partner opens the
+   conversation in German at your level, in character for the scenario. Only one session can be active at a time;
+   the start page offers to continue it.
+2. **Type your turns.** Write German in "Your turn" and press "Send". The partner answers the text you sent. If the
+   model fails or times out, your turn is kept and an error is shown: press "Try again" to ask for the answer again
+   (the same button appears if the opening line failed).
+3. **Edit a turn.** Each of your turns has its own text box. Correct it and press "Save" if you meant to write
+   something else. An edit never changes the conversation or triggers a new reply: the partner has already answered
+   what you sent. It only changes the text the review will read.
+4. **Ask for help.** After a partner reply, "Explain in English" gives a short English explanation of the reply and
+   "Say it more simply" restates it in easier German. The answer appears under the conversation and is not a turn,
+   so it is not stored in the transcript or reviewed.
+5. **End the session.** "End session" opens the transcript page, where you can make last edits to your turns before
+   starting the review (see below). Once the review has started, turns can no longer be edited, so every proposed
+   mistake still matches the text that was reviewed.
+
+### Review a session
+
+1. **Start the review.** On the transcript page of an ended session press "Start review". The review runs in the
+   background and reads each of your turns (with the partner's turn before it as context) using the review model.
+   It needs Ollama, like the conversation. A review cannot start while another session is active, and you cannot
+   start a new session while a review runs (the two models would compete for GPU memory); the start page says so.
+2. **Wait.** The review page shows that the review is running and updates itself when it is done. When it is done
+   it shows how long the review took.
+3. **Accept or reject.** Each proposed mistake shows what you wrote with the part to change highlighted, the better
+   sentence, its category and a short English explanation. Press "Accept" for a real mistake and "Reject" for a
+   wrong suggestion. You can change a decision at any time; counts follow your latest decision. If the review finds
+   nothing, the page says so. Suggestions below the `review_threshold` confidence (default 0.7) are not shown.
+4. **If the review fails.** If Ollama is down or the model gives unusable answers, the page shows the reason and
+   "Try the review again". A retry replaces the earlier attempt. If you stop the app while a review runs, it is
+   marked failed ("interrupted") the next time the app starts, and you can retry it. Sessions waiting for a review
+   or a retry are listed on the start page.
+
+### See your patterns
+
+"Patterns" in the page header opens your patterns. Only mistakes you accepted count. The first table shows accepted
+mistakes per category. Below it, each pattern (a recurring kind of mistake, such as "uses *haben* instead of *sein*
+in the Perfekt") shows its category, a correct example, how many times you got it wrong, how many times you used it
+correctly, and whether it is mastered.
+
+### How focus and mastery work
+
+- **Focus.** When you start a session, Fehlerheft picks the patterns that currently need most practice: the unmastered
+  ones with the highest weight, where each accepted mistake counts less the longer ago it was (it halves every
+  `recency_half_life_days`, default 14), with ties going to the most recent. The top `focus_count` (default 3) are
+  woven into the partner's conversation, so you get chances to use them. The partner never names them or corrects
+  you for them.
+- **Correct uses.** When the session is reviewed, a turn where you used a focus pattern correctly counts as a
+  correct use of it, once per pattern per session.
+- **Mastery.** A pattern is mastered after `mastery_threshold` correct uses (default 3) since your last accepted
+  mistake in it. A new accepted mistake in it clears mastery, and the pattern comes back into focus. Rejecting a
+  mistake, or changing a decision, updates the counts and mastery accordingly. Correct uses are counted at review
+  time, after the session's mistakes, so a pattern you got wrong early and right later in the same session counts
+  as wrong first, then right.
+
 ### Check your local setup with `doctor`
 
 ```bash
@@ -74,7 +201,7 @@ uv run fehlerheft doctor [--model NAME] [--ollama-url URL] [--tts-url URL]
 Prints one line per check with a fix for anything that is not fine, and exits non-zero if a check fails. Checks:
 Python version and platform (NFR7), Ollama reachable and each `--model` pulled, a TTS server reachable (a warning
 only until Phase 2), and free disk space in the user data folder. `--model` may be repeated; `--ollama-url` defaults
-to `http://127.0.0.1:11434` and `--tts-url` to `http://127.0.0.1:5000`. GPU, CUDA and voice-file checks arrive in
+to the configured `ollama_url` (normally `http://127.0.0.1:11434`) and `--tts-url` to `http://127.0.0.1:5000`. GPU, CUDA and voice-file checks arrive in
 Phase 0 Checkpoint 2.
 
 ### Measure speech-to-text with `eval-stt`

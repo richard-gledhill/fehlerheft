@@ -1,0 +1,301 @@
+"""Tests for the web app foundation and the ``serve`` command.
+
+Covers: FR9, NFR1, NFR2, NFR7
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import threading
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+from fakes import FakeChatModel
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.testclient import TestClient
+
+from fehlerheft import cli, config, web
+from fehlerheft.store import Store, StoreError
+from fehlerheft.web import app as web_app
+
+# region Test helpers
+
+PORT = 8765
+LOCAL = f"http://127.0.0.1:{PORT}"
+MESSAGE = "cannot open"
+
+
+def _settings(tmp_path: Path) -> config.Settings:
+    return config.Settings(port=PORT, config_dir=tmp_path / "config", data_dir=tmp_path / "data")
+
+
+def _app(tmp_path: Path) -> FastAPI:
+    app = web.create_app(_settings(tmp_path), Store(tmp_path / "data" / "test.db"), FakeChatModel())
+
+    @app.post("/probe")
+    async def probe() -> dict[str, bool]:
+        return {"ok": True}
+
+    @app.get("/boom")
+    async def boom() -> None:
+        raise HTTPException(status_code=409)
+
+    @app.get("/crash")
+    async def crash() -> None:
+        msg = "unexpected"
+        raise RuntimeError(msg)
+
+    return app
+
+
+@pytest.fixture
+def client(tmp_path: Path) -> TestClient:
+    return TestClient(_app(tmp_path), base_url=LOCAL, raise_server_exceptions=False)
+
+
+# endregion
+
+# region create_app
+
+
+def test_create_app_start_page_renders(client: TestClient) -> None:
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "<title>Fehlerheft</title>" in response.text
+    assert "/static/htmx.min.js" in response.text
+
+
+def test_create_app_state_holds_injected_parts(tmp_path: Path) -> None:
+    chat = FakeChatModel()
+    store = Store(tmp_path / "x.db")
+    app = web.create_app(_settings(tmp_path), store, chat)
+    assert app.state.store is store
+    assert app.state.chat_model is chat
+
+
+def test_create_app_fails_interrupted_reviews(tmp_path: Path) -> None:
+    store = Store(tmp_path / "x.db")
+    session = store.start_session(level="A2", scenario_key=None, live_model="m")
+    store.end_session(session.id)
+    store.set_session_status(session.id, "reviewing", expected="ended")
+    web.create_app(_settings(tmp_path), store, FakeChatModel())
+    failed = store.get_session(session.id)
+    assert failed.status == "review_failed"
+    assert failed.review_error == "interrupted"
+
+
+def test_create_app_static_htmx_served(client: TestClient) -> None:
+    response = client.get("/static/htmx.min.js")
+    assert response.status_code == 200
+    assert "htmx" in response.text
+
+
+def test_create_app_vendored_htmx_matches_recorded_sha256() -> None:
+    static = Path(web_app.__file__).parent / "static"
+    digest = hashlib.sha256((static / "htmx.min.js").read_bytes()).hexdigest()
+    assert digest in (static / "README.md").read_text(encoding="utf-8")
+
+
+def test_create_app_no_api_docs_exposed(client: TestClient) -> None:
+    assert client.get("/docs").status_code == 404
+    assert client.get("/openapi.json").status_code == 404
+
+
+# endregion
+
+# region Host check
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "localhost"])
+def test_host_check_local_names_with_port_allowed(tmp_path: Path, host: str) -> None:
+    client = TestClient(_app(tmp_path), base_url=f"http://{host}:{PORT}")
+    assert client.get("/").status_code == 200
+
+
+@pytest.mark.parametrize("host", ["evil.example:8765", "127.0.0.1:9999", "127.0.0.1", "localhost.evil.example:8765"])
+def test_host_check_foreign_host_rejected(tmp_path: Path, host: str) -> None:
+    client = TestClient(_app(tmp_path), base_url=LOCAL)
+    response = client.get("/", headers={"Host": host})
+    assert response.status_code == 400
+
+
+# endregion
+
+# region Origin check
+
+
+@pytest.mark.parametrize("origin", ["http://evil.example", "null", "http://127.0.0.1:9999", "https://127.0.0.1:8765"])
+def test_origin_check_foreign_origin_on_post_rejected(client: TestClient, origin: str) -> None:
+    response = client.post("/probe", headers={"Origin": origin})
+    assert response.status_code == 403
+
+
+@pytest.mark.parametrize("origin", [LOCAL, f"http://localhost:{PORT}"])
+def test_origin_check_same_origin_on_post_allowed(client: TestClient, origin: str) -> None:
+    assert client.post("/probe", headers={"Origin": origin}).status_code == 200
+
+
+def test_origin_check_missing_origin_on_post_allowed(client: TestClient) -> None:
+    assert client.post("/probe").status_code == 200
+
+
+@pytest.mark.parametrize("method", ["put", "patch", "delete"])
+def test_origin_check_other_state_changing_methods_rejected(client: TestClient, method: str) -> None:
+    assert client.request(method, "/probe", headers={"Origin": "null"}).status_code == 403
+
+
+def test_origin_check_foreign_origin_on_get_allowed(client: TestClient) -> None:
+    assert client.get("/", headers={"Origin": "http://evil.example"}).status_code == 200
+
+
+# endregion
+
+# region Error pages
+
+
+def test_error_page_unknown_path_renders_404(client: TestClient) -> None:
+    response = client.get("/nope")
+    assert response.status_code == 404
+    assert "That page does not exist." in response.text
+
+
+def test_error_page_http_exception_uses_template(client: TestClient) -> None:
+    response = client.get("/boom")
+    assert response.status_code == 409
+    assert "<h1>409</h1>" in response.text
+
+
+def test_error_page_unhandled_exception_renders_500(client: TestClient) -> None:
+    response = client.get("/crash")
+    assert response.status_code == 500
+    assert "Something went wrong inside Fehlerheft." in response.text
+    assert "unexpected" not in response.text
+
+
+def test_error_page_invalid_request_renders_422(tmp_path: Path) -> None:
+    app = _app(tmp_path)
+
+    @app.get("/number/{value}")
+    async def number(value: int) -> dict[str, int]:
+        return {"value": value}
+
+    response = TestClient(app, base_url=LOCAL).get("/number/abc")
+    assert response.status_code == 422
+    assert "That request was not understood." in response.text
+
+
+def test_error_page_autoescapes_templates(tmp_path: Path) -> None:
+    app = _app(tmp_path)
+    request_page = web_app._error_page
+
+    @app.get("/escape")
+    async def escape(request: Request) -> Response:
+        return request_page(request, 400, "<script>alert(1)</script>")
+
+    text = TestClient(app, base_url=LOCAL).get("/escape").text
+    assert "<script>alert(1)</script>" not in text
+    assert "&lt;script&gt;" in text
+
+
+# endregion
+
+# region serve
+
+
+class _Runner:
+    def __init__(self) -> None:
+        self.args: tuple[str, int] | None = None
+        self.app: FastAPI | None = None
+
+    def __call__(self, app: FastAPI, host: str, port: int, on_started: Callable[[], None]) -> None:
+        self.app, self.args = app, (host, port)
+        on_started()
+
+
+def test_serve_starts_app_and_opens_browser(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    runner = _Runner()
+    opened: list[str] = []
+    settings = _settings(tmp_path)
+    assert web.serve(settings, run_server=runner, open_url=opened.append) == 0
+    assert runner.args == ("127.0.0.1", PORT)
+    assert opened == [f"http://127.0.0.1:{PORT}/"]
+    assert f"http://127.0.0.1:{PORT}/" in capsys.readouterr().out
+    assert (tmp_path / "data" / config.DATABASE_FILE).is_file()
+
+
+def test_serve_no_browser_does_not_open(tmp_path: Path) -> None:
+    opened: list[str] = []
+    web.serve(_settings(tmp_path), open_browser=False, run_server=_Runner(), open_url=opened.append)
+    assert opened == []
+
+
+def test_serve_unopenable_database_raises_store_error(tmp_path: Path) -> None:
+    blocker = tmp_path / "blocker"
+    blocker.write_text("file", encoding="utf-8")
+    settings = config.Settings(database_path=blocker / "sub" / "x.db", config_dir=tmp_path, data_dir=tmp_path)
+    with pytest.raises(StoreError):
+        web.serve(settings, run_server=_Runner(), open_url=lambda url: None)
+
+
+def test_run_uvicorn_calls_on_started_after_server_starts(monkeypatch: pytest.MonkeyPatch) -> None:
+    started = threading.Event()
+    calls: list[str] = []
+
+    class FakeServer:
+        def __init__(self, config: object) -> None:
+            self.started = False
+
+        def run(self) -> None:
+            self.started = True
+            assert started.wait(timeout=5)
+
+    monkeypatch.setattr(web_app.uvicorn, "Server", FakeServer)
+    web_app._run_uvicorn(FastAPI(), "127.0.0.1", PORT, lambda: (calls.append("started"), started.set()))
+    assert calls == ["started"]
+
+
+def test_run_uvicorn_failed_start_never_calls_on_started(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FailingServer:
+        def __init__(self, config: object) -> None:
+            self.started = False
+
+        def run(self) -> None:
+            msg = "port in use"
+            raise OSError(msg)
+
+    monkeypatch.setattr(web_app.uvicorn, "Server", FailingServer)
+    calls: list[str] = []
+    with pytest.raises(OSError, match="port in use"):
+        web_app._run_uvicorn(FastAPI(), "127.0.0.1", PORT, lambda: calls.append("x"))
+    assert calls == []
+
+
+def test_main_serve_passes_no_browser(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    seen: list[bool] = []
+    monkeypatch.setattr(config.platformdirs, "user_config_dir", lambda *a, **k: str(tmp_path))
+    monkeypatch.setattr(web, "serve", lambda settings, *, open_browser: seen.append(open_browser) or 0)
+    assert cli.main(["serve", "--no-browser"]) == 0
+    assert cli.main(["serve"]) == 0
+    assert seen == [False, True]
+
+
+def test_main_serve_database_error_exits_one(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def fail(settings: config.Settings, *, open_browser: bool) -> int:
+        raise StoreError(MESSAGE)
+
+    monkeypatch.setattr(web, "serve", fail)
+    assert cli.main(["serve"]) == 1
+    assert "cannot open" in capsys.readouterr().err
+
+
+def test_templates_use_no_remote_urls() -> None:
+    templates = Path(web_app.__file__).parent / "templates"
+    for path in templates.glob("*.html"):
+        assert not re.search(r"https?://", path.read_text(encoding="utf-8")), path.name
+
+
+# endregion

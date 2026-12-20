@@ -1,0 +1,861 @@
+"""The SQLite store: schema, migrations and every SQL statement (FR2, FR4, FR4.2, NFR8).
+
+Nothing else in the package writes SQL. A :class:`Store` wraps the database path; each public method opens a
+short-lived connection (WAL, foreign keys on) and always closes it, so web requests and the background review never
+share a connection. Every method that changes uses recomputes the affected patterns' counts and ``mastered_at`` in
+the same transaction, so counts, ``pattern_use`` rows and mastery never disagree. Timestamps are UTC ISO 8601 text;
+``now`` parameters default to the current time and exist so tests are deterministic.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Literal
+
+from fehlerheft.languages import LEVELS
+
+__all__ = [
+    "ConflictError",
+    "Mistake",
+    "NewPattern",
+    "NotFoundError",
+    "Pattern",
+    "PatternUse",
+    "Profile",
+    "ProposedMistake",
+    "ReviewResult",
+    "Session",
+    "SessionStatus",
+    "Store",
+    "StoreError",
+    "Turn",
+]
+
+# region Constants and types
+
+SessionStatus = Literal["active", "ended", "reviewing", "reviewed", "review_failed"]
+DEFAULT_MASTERY_THRESHOLD = 3
+_EDITABLE = ("active", "ended", "review_failed")
+_DECISIONS = ("accepted", "rejected")
+
+# Each migration is a tuple of single statements, run in one explicit transaction (no SQL is split on ";").
+_MIGRATIONS: tuple[tuple[str, ...], ...] = (
+    (
+        """
+        CREATE TABLE learner_profile (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            level TEXT NOT NULL DEFAULT 'A2' CHECK (level IN ('A1', 'A2', 'B1')),
+            recasts_enabled INTEGER NOT NULL DEFAULT 1,
+            keep_audio INTEGER NOT NULL DEFAULT 0,
+            playback_speed REAL NOT NULL DEFAULT 1.0
+        )
+        """,
+        """
+        INSERT INTO learner_profile (id) VALUES (1)
+        """,
+        """
+        CREATE TABLE session (
+            id INTEGER PRIMARY KEY,
+            started_at TEXT NOT NULL,
+            ended_at TEXT,
+            level TEXT NOT NULL,
+            scenario_key TEXT,
+            live_model TEXT NOT NULL,
+            review_model TEXT,
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active', 'ended', 'reviewing', 'reviewed', 'review_failed')),
+            review_started_at TEXT,
+            review_ended_at TEXT,
+            review_error TEXT
+        )
+        """,
+        """
+        CREATE TABLE session_focus (
+            session_id INTEGER NOT NULL REFERENCES session (id),
+            pattern_key TEXT NOT NULL,
+            PRIMARY KEY (session_id, pattern_key)
+        )
+        """,
+        """
+        CREATE TABLE turn (
+            id INTEGER PRIMARY KEY,
+            session_id INTEGER NOT NULL REFERENCES session (id),
+            idx INTEGER NOT NULL,
+            role TEXT NOT NULL CHECK (role IN ('learner', 'partner')),
+            text_heard TEXT,
+            text_final TEXT NOT NULL,
+            input_mode TEXT NOT NULL CHECK (input_mode IN ('voice', 'typed')),
+            audio_path TEXT,
+            stt_ms INTEGER,
+            llm_ms INTEGER,
+            tts_ms INTEGER,
+            created_at TEXT NOT NULL,
+            UNIQUE (session_id, idx)
+        )
+        """,
+        """
+        CREATE TABLE pattern (
+            pattern_key TEXT PRIMARY KEY,
+            category_key TEXT NOT NULL,
+            description_en TEXT NOT NULL,
+            example_correct TEXT NOT NULL,
+            times_wrong INTEGER NOT NULL DEFAULT 0,
+            times_right INTEGER NOT NULL DEFAULT 0,
+            last_seen_at TEXT,
+            mastered_at TEXT
+        )
+        """,
+        """
+        CREATE TABLE mistake (
+            id INTEGER PRIMARY KEY,
+            turn_id INTEGER NOT NULL REFERENCES turn (id),
+            original_span TEXT NOT NULL,
+            corrected_span TEXT NOT NULL,
+            corrected_sentence TEXT NOT NULL,
+            category_key TEXT NOT NULL,
+            pattern_key TEXT NOT NULL REFERENCES pattern (pattern_key),
+            explanation_en TEXT NOT NULL,
+            confidence REAL NOT NULL,
+            status TEXT NOT NULL DEFAULT 'proposed' CHECK (status IN ('proposed', 'accepted', 'rejected')),
+            created_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE pattern_use (
+            id INTEGER PRIMARY KEY,
+            session_id INTEGER NOT NULL REFERENCES session (id),
+            pattern_key TEXT NOT NULL REFERENCES pattern (pattern_key),
+            correct INTEGER NOT NULL CHECK (correct IN (0, 1)),
+            mistake_id INTEGER REFERENCES mistake (id),
+            created_at TEXT NOT NULL
+        )
+        """,
+    ),
+)
+
+
+@dataclass(frozen=True)
+class Profile:
+    """The single learner profile row."""
+
+    level: str
+    recasts_enabled: bool
+    keep_audio: bool
+    playback_speed: float
+
+
+@dataclass(frozen=True)
+class Session:
+    """A conversation session."""
+
+    id: int
+    started_at: str
+    ended_at: str | None
+    level: str
+    scenario_key: str | None
+    live_model: str
+    review_model: str | None
+    status: SessionStatus
+    review_started_at: str | None
+    review_ended_at: str | None
+    review_error: str | None
+
+
+@dataclass(frozen=True)
+class Turn:
+    """One turn; ``text_heard`` is the STT or typed text of a learner turn, ``text_final`` the text after any edit."""
+
+    id: int
+    session_id: int
+    idx: int
+    role: Literal["learner", "partner"]
+    text_heard: str | None
+    text_final: str
+    input_mode: Literal["voice", "typed"]
+    audio_path: str | None
+    stt_ms: int | None
+    llm_ms: int | None
+    tts_ms: int | None
+    created_at: str
+
+
+@dataclass(frozen=True)
+class Mistake:
+    """A mistake the review proposed; only ``accepted`` ones count towards a pattern."""
+
+    id: int
+    turn_id: int
+    original_span: str
+    corrected_span: str
+    corrected_sentence: str
+    category_key: str
+    pattern_key: str
+    explanation_en: str
+    confidence: float
+    status: Literal["proposed", "accepted", "rejected"]
+    created_at: str
+
+
+@dataclass(frozen=True)
+class Pattern:
+    """A recurring mistake pattern with its counts."""
+
+    pattern_key: str
+    category_key: str
+    description_en: str
+    example_correct: str
+    times_wrong: int
+    times_right: int
+    last_seen_at: str | None
+    mastered_at: str | None
+
+
+@dataclass(frozen=True)
+class PatternUse:
+    """One incorrect (from an accepted mistake) or correct use of a pattern."""
+
+    id: int
+    session_id: int
+    pattern_key: str
+    correct: bool
+    mistake_id: int | None
+    created_at: str
+
+
+@dataclass(frozen=True)
+class ProposedMistake:
+    """Input to :meth:`Store.record_review`: a mistake the review found in a learner turn."""
+
+    turn_id: int
+    original_span: str
+    corrected_span: str
+    corrected_sentence: str
+    category_key: str
+    pattern_key: str
+    explanation_en: str
+    confidence: float
+
+
+@dataclass(frozen=True)
+class NewPattern:
+    """Input to :meth:`Store.record_review`: a pattern the review proposes; ignored if the key already exists."""
+
+    pattern_key: str
+    category_key: str
+    description_en: str
+    example_correct: str
+
+
+@dataclass(frozen=True)
+class ReviewResult:
+    """Everything a completed review hands to :meth:`Store.record_review`."""
+
+    mistakes: Sequence[ProposedMistake] = ()
+    new_patterns: Sequence[NewPattern] = ()
+    correct_uses: Sequence[str] = ()
+    review_model: str | None = None
+
+
+# endregion
+
+# region Errors
+
+
+class StoreError(Exception):
+    """A readable store failure (bad input, missing row, broken database)."""
+
+
+class NotFoundError(StoreError):
+    """The requested row does not exist."""
+
+
+class ConflictError(StoreError):
+    """The operation is not allowed in the row's current state (a web route answers 409)."""
+
+
+# endregion
+
+# region Public API
+
+
+class Store:
+    """The learner's database. Open it once with the file path; it migrates the schema on construction."""
+
+    def __init__(self, path: Path) -> None:
+        """Create the parent folder if needed and apply any pending migrations.
+
+        Args:
+            path: The SQLite file.
+
+        Raises:
+            StoreError: If the file cannot be opened or is from a newer version.
+        """
+        self.path = path
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            msg = f"Cannot create the database folder for {path}: {error}"
+            raise StoreError(msg) from error
+        self._migrate()
+
+    # region Profile
+
+    def get_profile(self) -> Profile:
+        """Return the learner profile."""
+        with self._tx() as conn:
+            row = conn.execute("SELECT * FROM learner_profile WHERE id = 1").fetchone()
+        return Profile(row["level"], bool(row["recasts_enabled"]), bool(row["keep_audio"]), row["playback_speed"])
+
+    def update_profile(
+        self,
+        *,
+        level: str | None = None,
+        recasts_enabled: bool | None = None,
+        keep_audio: bool | None = None,
+        playback_speed: float | None = None,
+    ) -> Profile:
+        """Change the given profile fields and return the profile.
+
+        Raises:
+            StoreError: If ``level`` is not A1, A2 or B1, or ``playback_speed`` is not positive.
+        """
+        if level is not None and level not in LEVELS:
+            msg = f"Unknown level {level!r}; use one of {', '.join(LEVELS)}."
+            raise StoreError(msg)
+        if playback_speed is not None and playback_speed <= 0:
+            msg = "Playback speed must be positive."
+            raise StoreError(msg)
+        with self._tx() as conn:
+            conn.execute(
+                "UPDATE learner_profile SET level = COALESCE(?, level), "
+                "recasts_enabled = COALESCE(?, recasts_enabled), keep_audio = COALESCE(?, keep_audio), "
+                "playback_speed = COALESCE(?, playback_speed) WHERE id = 1",
+                (
+                    level,
+                    None if recasts_enabled is None else int(recasts_enabled),
+                    None if keep_audio is None else int(keep_audio),
+                    playback_speed,
+                ),
+            )
+        return self.get_profile()
+
+    # endregion
+
+    # region Sessions
+
+    def start_session(
+        self, *, level: str, scenario_key: str | None, live_model: str, now: datetime | None = None
+    ) -> Session:
+        """Create an ``active`` session."""
+        with self._tx() as conn:
+            cursor = conn.execute(
+                "INSERT INTO session (started_at, level, scenario_key, live_model) VALUES (?, ?, ?, ?)",
+                (_iso(now), level, scenario_key, live_model),
+            )
+            return _session(_one(conn, "SELECT * FROM session WHERE id = ?", (cursor.lastrowid,), "session"))
+
+    def get_session(self, session_id: int) -> Session:
+        """Return a session.
+
+        Raises:
+            NotFoundError: If there is no such session.
+        """
+        with self._tx() as conn:
+            return _session(_one(conn, "SELECT * FROM session WHERE id = ?", (session_id,), "session"))
+
+    def list_sessions(self) -> list[Session]:
+        """Return all sessions, newest first."""
+        with self._tx() as conn:
+            return [_session(r) for r in conn.execute("SELECT * FROM session ORDER BY id DESC")]
+
+    def active_session(self) -> Session | None:
+        """Return the session with status ``active``, if any."""
+        return self._first_with_status("active")
+
+    def active_review(self) -> Session | None:
+        """Return the session with status ``reviewing``, if any."""
+        return self._first_with_status("reviewing")
+
+    def set_session_status(
+        self,
+        session_id: int,
+        status: SessionStatus,
+        *,
+        expected: SessionStatus | Iterable[SessionStatus],
+        error: str | None = None,
+        now: datetime | None = None,
+    ) -> Session:
+        """Move a session to ``status`` only if it is currently one of ``expected`` (the guard).
+
+        ``ended`` stamps ``ended_at``; ``reviewing`` stamps ``review_started_at`` and clears the review end and
+        error; ``reviewed`` and ``review_failed`` stamp ``review_ended_at``; ``review_failed`` stores ``error``.
+
+        Raises:
+            NotFoundError: If there is no such session.
+            ConflictError: If the current status is not an expected one.
+        """
+        allowed = (expected,) if isinstance(expected, str) else tuple(expected)
+        stamp = _iso(now)
+        with self._tx() as conn:
+            current = _session(_one(conn, "SELECT * FROM session WHERE id = ?", (session_id,), "session"))
+            if current.status not in allowed:
+                msg = f"Session {session_id} is {current.status}; expected {' or '.join(allowed)}."
+                raise ConflictError(msg)
+            conn.execute(
+                "UPDATE session SET status = ?, "
+                "ended_at = CASE WHEN ? = 'ended' THEN ? ELSE ended_at END, "
+                "review_started_at = CASE WHEN ? = 'reviewing' THEN ? ELSE review_started_at END, "
+                "review_ended_at = CASE WHEN ? = 'reviewing' THEN NULL "
+                "WHEN ? IN ('reviewed', 'review_failed') THEN ? ELSE review_ended_at END, "
+                "review_error = CASE WHEN ? = 'review_failed' THEN ? "
+                "WHEN ? IN ('reviewing', 'reviewed') THEN NULL ELSE review_error END WHERE id = ?",
+                (status, status, stamp, status, stamp, status, status, stamp, status, error, status, session_id),
+            )
+            return _session(_one(conn, "SELECT * FROM session WHERE id = ?", (session_id,), "session"))
+
+    def end_session(self, session_id: int, *, now: datetime | None = None) -> Session:
+        """Move an ``active`` session to ``ended`` and stamp ``ended_at``.
+
+        Raises:
+            NotFoundError: If there is no such session.
+            ConflictError: If the session is not active.
+        """
+        return self.set_session_status(session_id, "ended", expected="active", now=now)
+
+    def fail_interrupted_reviews(self, *, now: datetime | None = None) -> int:
+        """Move every ``reviewing`` session to ``review_failed`` ("interrupted"); return how many."""
+        with self._tx() as conn:
+            return conn.execute(
+                "UPDATE session SET status = 'review_failed', review_ended_at = ?, review_error = 'interrupted' "
+                "WHERE status = 'reviewing'",
+                (_iso(now),),
+            ).rowcount
+
+    def set_session_focus(self, session_id: int, pattern_keys: Iterable[str]) -> None:
+        """Store the focus patterns given to the session at its start (replaces any earlier set).
+
+        Raises:
+            NotFoundError: If there is no such session.
+        """
+        with self._tx() as conn:
+            _one(conn, "SELECT id FROM session WHERE id = ?", (session_id,), "session")
+            conn.execute("DELETE FROM session_focus WHERE session_id = ?", (session_id,))
+            conn.executemany(
+                "INSERT OR IGNORE INTO session_focus (session_id, pattern_key) VALUES (?, ?)",
+                [(session_id, key) for key in pattern_keys],
+            )
+
+    def session_focus(self, session_id: int) -> list[str]:
+        """Return the session's focus pattern keys, sorted."""
+        with self._tx() as conn:
+            rows = conn.execute(
+                "SELECT pattern_key FROM session_focus WHERE session_id = ? ORDER BY pattern_key", (session_id,)
+            )
+            return [r["pattern_key"] for r in rows]
+
+    # endregion
+
+    # region Turns
+
+    def add_turn(
+        self,
+        session_id: int,
+        *,
+        role: Literal["learner", "partner"],
+        text: str,
+        input_mode: Literal["voice", "typed"] = "typed",
+        audio_path: str | None = None,
+        stt_ms: int | None = None,
+        llm_ms: int | None = None,
+        tts_ms: int | None = None,
+        expected_last_role: Literal["learner", "partner", "none"] | None = None,
+        now: datetime | None = None,
+    ) -> Turn:
+        """Append a turn (``idx`` counts from 0, so the opening line is partner turn 0).
+
+        A learner turn stores ``text`` as both ``text_heard`` and ``text_final``; a partner turn has no
+        ``text_heard``. The session must be ``active``, and when ``expected_last_role`` is given the session's last
+        turn must have that role (``"none"``: no turns yet). Together these stop a double submit or an end during a
+        model call from storing two partner turns in a row or a turn on an ended session.
+
+        Raises:
+            NotFoundError: If there is no such session.
+            ConflictError: If the session is not active or the last turn is not the expected one.
+        """
+        with self._tx() as conn:
+            status = _one(conn, "SELECT status FROM session WHERE id = ?", (session_id,), "session")["status"]
+            if status != "active":
+                msg = f"This session is {status}, so it takes no new turns."
+                raise ConflictError(msg)
+            if expected_last_role is not None:
+                last = conn.execute(
+                    "SELECT role FROM turn WHERE session_id = ? ORDER BY idx DESC LIMIT 1", (session_id,)
+                ).fetchone()
+                if (last["role"] if last else "none") != expected_last_role:
+                    msg = "The conversation has moved on, so this turn was not stored."
+                    raise ConflictError(msg)
+            idx = conn.execute("SELECT COALESCE(MAX(idx) + 1, 0) FROM turn WHERE session_id = ?", (session_id,))
+            cursor = conn.execute(
+                "INSERT INTO turn (session_id, idx, role, text_heard, text_final, input_mode, audio_path, "
+                "stt_ms, llm_ms, tts_ms, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    session_id,
+                    idx.fetchone()[0],
+                    role,
+                    text if role == "learner" else None,
+                    text,
+                    input_mode,
+                    audio_path,
+                    stt_ms,
+                    llm_ms,
+                    tts_ms,
+                    _iso(now),
+                ),
+            )
+            return _turn(_one(conn, "SELECT * FROM turn WHERE id = ?", (cursor.lastrowid,), "turn"))
+
+    def get_turn(self, turn_id: int) -> Turn:
+        """Return a turn.
+
+        Raises:
+            NotFoundError: If there is no such turn.
+        """
+        with self._tx() as conn:
+            return _turn(_one(conn, "SELECT * FROM turn WHERE id = ?", (turn_id,), "turn"))
+
+    def list_turns(self, session_id: int) -> list[Turn]:
+        """Return a session's turns in order."""
+        with self._tx() as conn:
+            rows = conn.execute("SELECT * FROM turn WHERE session_id = ? ORDER BY idx", (session_id,))
+            return [_turn(r) for r in rows]
+
+    def edit_turn_text(self, turn_id: int, text: str) -> Turn:
+        """Set a learner turn's ``text_final`` (never ``text_heard``); no reply is triggered.
+
+        Raises:
+            NotFoundError: If there is no such turn.
+            ConflictError: If the turn is a partner turn, or its session is ``reviewing`` or ``reviewed``.
+        """
+        with self._tx() as conn:
+            turn = _turn(_one(conn, "SELECT * FROM turn WHERE id = ?", (turn_id,), "turn"))
+            if turn.role != "learner":
+                msg = "Only the learner's own turns can be edited."
+                raise ConflictError(msg)
+            status = _session(_one(conn, "SELECT * FROM session WHERE id = ?", (turn.session_id,), "session")).status
+            if status not in _EDITABLE:
+                msg = f"Turns cannot be edited while the session is {status}."
+                raise ConflictError(msg)
+            conn.execute("UPDATE turn SET text_final = ? WHERE id = ?", (text, turn_id))
+            return _turn(_one(conn, "SELECT * FROM turn WHERE id = ?", (turn_id,), "turn"))
+
+    # endregion
+
+    # region Review
+
+    def record_review(
+        self,
+        session_id: int,
+        result: ReviewResult,
+        *,
+        mastery_threshold: int = DEFAULT_MASTERY_THRESHOLD,
+        now: datetime | None = None,
+    ) -> list[Mistake]:
+        """Store a finished review in one transaction, mark the session ``reviewed`` and return the mistakes.
+
+        The session must be ``reviewing``. Re-running a review is safe: the session's earlier ``proposed``
+        mistakes and correct-use rows are deleted first (decided mistakes stay), all in the same transaction as the
+        inserts and the status change, so a crash leaves either the old state or the new one.
+
+        New patterns are created with zero counts (an existing key is left alone); each mistake is stored as
+        ``proposed`` and changes no counts. A correct use has no turn of its own, so its ``pattern_use`` row is
+        stamped with the review time ``now``: it counts as after every mistake made before the review. Mastery is
+        recomputed for the patterns touched.
+
+        Raises:
+            NotFoundError: If the session does not exist.
+            ConflictError: If the session is not ``reviewing``.
+            StoreError: If a mistake names a turn outside the session, or a mistake or correct use names a
+                pattern that does not exist.
+        """
+        stamp = _iso(now)
+        with self._tx() as conn:
+            try:
+                status = _session(_one(conn, "SELECT * FROM session WHERE id = ?", (session_id,), "session")).status
+                if status != "reviewing":
+                    msg = f"Session {session_id} is {status}; a review can only be stored while it is reviewing."
+                    raise ConflictError(msg)
+                own_turns = {r[0] for r in conn.execute("SELECT id FROM turn WHERE session_id = ?", (session_id,))}
+                for proposed in result.mistakes:
+                    if proposed.turn_id not in own_turns:
+                        msg = f"Turn {proposed.turn_id} does not belong to session {session_id}."
+                        raise StoreError(msg)
+                earlier = [
+                    r[0]
+                    for r in conn.execute(
+                        "SELECT DISTINCT pattern_key FROM pattern_use WHERE session_id = ? AND correct = 1",
+                        (session_id,),
+                    )
+                ]
+                conn.execute("DELETE FROM pattern_use WHERE session_id = ? AND correct = 1", (session_id,))
+                conn.execute(
+                    "DELETE FROM mistake WHERE status = 'proposed' "
+                    "AND turn_id IN (SELECT id FROM turn WHERE session_id = ?)",
+                    (session_id,),
+                )
+                conn.executemany(
+                    "INSERT OR IGNORE INTO pattern (pattern_key, category_key, description_en, example_correct) "
+                    "VALUES (?, ?, ?, ?)",
+                    [(p.pattern_key, p.category_key, p.description_en, p.example_correct) for p in result.new_patterns],
+                )
+                ids = [_insert_mistake(conn, m, stamp) for m in result.mistakes]
+                conn.executemany(
+                    "INSERT INTO pattern_use (session_id, pattern_key, correct, created_at) VALUES (?, ?, 1, ?)",
+                    [(session_id, key, stamp) for key in result.correct_uses],
+                )
+                for key in {*earlier, *result.correct_uses}:
+                    _refresh_pattern(conn, key, mastery_threshold)
+                conn.execute(
+                    "UPDATE session SET status = 'reviewed', review_ended_at = ?, review_error = NULL, "
+                    "review_model = COALESCE(?, review_model) WHERE id = ?",
+                    (stamp, result.review_model, session_id),
+                )
+                return [_mistake(_one(conn, "SELECT * FROM mistake WHERE id = ?", (i,), "mistake")) for i in ids]
+            except sqlite3.IntegrityError as error:
+                msg = f"The review names an unknown pattern or turn: {error}"
+                raise StoreError(msg) from error
+
+    def list_mistakes(self, session_id: int, *, status: str | None = None) -> list[Mistake]:
+        """Return a session's mistakes in turn order, optionally only those with ``status``."""
+        sql = (
+            "SELECT m.* FROM mistake m JOIN turn t ON t.id = m.turn_id WHERE t.session_id = ? "
+            "AND (? IS NULL OR m.status = ?) ORDER BY t.idx, m.id"
+        )
+        with self._tx() as conn:
+            return [_mistake(r) for r in conn.execute(sql, (session_id, status, status))]
+
+    def get_mistake(self, mistake_id: int) -> Mistake:
+        """Return a mistake.
+
+        Raises:
+            NotFoundError: If there is no such mistake.
+        """
+        with self._tx() as conn:
+            return _mistake(_one(conn, "SELECT * FROM mistake WHERE id = ?", (mistake_id,), "mistake"))
+
+    def set_mistake_status(
+        self,
+        mistake_id: int,
+        status: Literal["accepted", "rejected"],
+        *,
+        mastery_threshold: int = DEFAULT_MASTERY_THRESHOLD,
+    ) -> Mistake:
+        """Accept or reject a mistake (the learner may change a decision) and update its pattern.
+
+        Accepting adds an incorrect ``pattern_use`` row tied to the mistake, stamped with when the mistake was made
+        (its turn's ``created_at``), not when the learner clicked; rejecting removes it. Counts, ``last_seen_at``
+        and mastery are recomputed from the rows in time order in the same transaction, so undoing a decision on an
+        old mistake never disturbs mastery. Repeating the current decision changes nothing.
+
+        Raises:
+            NotFoundError: If there is no such mistake.
+            ConflictError: If the mistake's session is not ``reviewed``.
+            StoreError: If ``status`` is not ``accepted`` or ``rejected``.
+        """
+        if status not in _DECISIONS:
+            msg = f"A decision is one of {', '.join(_DECISIONS)}, not {status!r}."
+            raise StoreError(msg)
+        with self._tx() as conn:
+            mistake = _mistake(_one(conn, "SELECT * FROM mistake WHERE id = ?", (mistake_id,), "mistake"))
+            session_status = _one(
+                conn,
+                "SELECT s.status FROM session s JOIN turn t ON t.session_id = s.id WHERE t.id = ?",
+                (mistake.turn_id,),
+                "session",
+            )["status"]
+            if session_status != "reviewed":
+                msg = f"Mistakes can only be decided once the review is done; the session is {session_status}."
+                raise ConflictError(msg)
+            if mistake.status == status:
+                return mistake
+            conn.execute("UPDATE mistake SET status = ? WHERE id = ?", (status, mistake_id))
+            if status == "accepted":
+                conn.execute(
+                    "INSERT INTO pattern_use (session_id, pattern_key, correct, mistake_id, created_at) "
+                    "SELECT t.session_id, ?, 0, ?, t.created_at FROM turn t WHERE t.id = ?",
+                    (mistake.pattern_key, mistake_id, mistake.turn_id),
+                )
+            else:
+                conn.execute("DELETE FROM pattern_use WHERE mistake_id = ?", (mistake_id,))
+            _refresh_pattern(conn, mistake.pattern_key, mastery_threshold)
+            return _mistake(_one(conn, "SELECT * FROM mistake WHERE id = ?", (mistake_id,), "mistake"))
+
+    # endregion
+
+    # region Patterns
+
+    def list_patterns(self, *, accepted_only: bool = False, category_key: str | None = None) -> list[Pattern]:
+        """Return patterns ordered by key; ``accepted_only`` keeps those with at least one accepted mistake."""
+        sql = (
+            "SELECT * FROM pattern WHERE (? = 0 OR times_wrong > 0) AND (? IS NULL OR category_key = ?) "
+            "ORDER BY pattern_key"
+        )
+        with self._tx() as conn:
+            return [_pattern(r) for r in conn.execute(sql, (int(accepted_only), category_key, category_key))]
+
+    def get_pattern(self, pattern_key: str) -> Pattern | None:
+        """Return a pattern, or ``None`` if the key is unknown."""
+        with self._tx() as conn:
+            row = conn.execute("SELECT * FROM pattern WHERE pattern_key = ?", (pattern_key,)).fetchone()
+        return None if row is None else _pattern(row)
+
+    def pattern_history(self, pattern_key: str) -> list[PatternUse]:
+        """Return a pattern's uses, oldest first."""
+        with self._tx() as conn:
+            rows = conn.execute("SELECT * FROM pattern_use WHERE pattern_key = ? ORDER BY id", (pattern_key,))
+            return [
+                PatternUse(
+                    r["id"], r["session_id"], r["pattern_key"], bool(r["correct"]), r["mistake_id"], r["created_at"]
+                )
+                for r in rows
+            ]
+
+    def category_counts(self) -> dict[str, int]:
+        """Return accepted mistakes per category key (FR4); categories with none are absent."""
+        with self._tx() as conn:
+            rows = conn.execute(
+                "SELECT category_key, COUNT(*) AS n FROM mistake WHERE status = 'accepted' "
+                "GROUP BY category_key ORDER BY category_key"
+            )
+            return {r["category_key"]: r["n"] for r in rows}
+
+    # endregion
+
+    # region Connections
+
+    @contextmanager
+    def _tx(self) -> Iterator[sqlite3.Connection]:
+        """Yield a connection in one transaction (commit or roll back) and always close it.
+
+        Every ``sqlite3.Error``, constraint failures included, leaves as a :class:`StoreError`.
+        """
+        try:
+            with closing(sqlite3.connect(self.path, timeout=10)) as conn:
+                conn.row_factory = sqlite3.Row
+                conn.execute("PRAGMA foreign_keys = ON")
+                conn.execute("PRAGMA journal_mode = WAL")
+                with conn:
+                    yield conn
+        except sqlite3.Error as error:
+            msg = f"Database error in {self.path}: {error}"
+            raise StoreError(msg) from error
+
+    def _migrate(self) -> None:
+        with self._tx() as conn:
+            # Explicit BEGIN: Python opens no transaction before DDL, so a failing migration would half-apply.
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)")
+            current = conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] or 0
+            if current > len(_MIGRATIONS):
+                msg = f"The database is from a newer version (schema {current})."
+                raise StoreError(msg)
+            for version, statements in enumerate(_MIGRATIONS[current:], start=current + 1):
+                for statement in statements:
+                    conn.execute(statement)
+                conn.execute("INSERT INTO schema_version (version) VALUES (?)", (version,))
+
+    def _first_with_status(self, status: SessionStatus) -> Session | None:
+        with self._tx() as conn:
+            row = conn.execute("SELECT * FROM session WHERE status = ? ORDER BY id LIMIT 1", (status,)).fetchone()
+        return None if row is None else _session(row)
+
+    # endregion
+
+
+# endregion
+
+# region Helpers
+
+
+def _iso(now: datetime | None) -> str:
+    return (now or datetime.now(UTC)).astimezone(UTC).isoformat()
+
+
+def _one(conn: sqlite3.Connection, sql: str, params: tuple[object, ...], what: str) -> sqlite3.Row:
+    row: sqlite3.Row | None = conn.execute(sql, params).fetchone()
+    if row is None:
+        msg = f"No such {what}."
+        raise NotFoundError(msg)
+    return row
+
+
+def _session(row: sqlite3.Row) -> Session:
+    return Session(**dict(row))
+
+
+def _turn(row: sqlite3.Row) -> Turn:
+    return Turn(**dict(row))
+
+
+def _mistake(row: sqlite3.Row) -> Mistake:
+    return Mistake(**dict(row))
+
+
+def _pattern(row: sqlite3.Row) -> Pattern:
+    return Pattern(**dict(row))
+
+
+def _insert_mistake(conn: sqlite3.Connection, m: ProposedMistake, stamp: str) -> int:
+    cursor = conn.execute(
+        "INSERT INTO mistake (turn_id, original_span, corrected_span, corrected_sentence, category_key, "
+        "pattern_key, explanation_en, confidence, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            m.turn_id,
+            m.original_span,
+            m.corrected_span,
+            m.corrected_sentence,
+            m.category_key,
+            m.pattern_key,
+            m.explanation_en,
+            m.confidence,
+            stamp,
+        ),
+    )
+    return int(cursor.lastrowid or 0)
+
+
+def _refresh_pattern(conn: sqlite3.Connection, key: str, threshold: int) -> None:
+    """Recompute a pattern's counts, ``last_seen_at`` and ``mastered_at`` from its ``pattern_use`` rows.
+
+    Rows are read in time order (``created_at``, then ``id``). ``last_seen_at`` is the time of the latest incorrect
+    use; ``mastered_at`` is the time of the use that completed the current run of ``threshold`` correct uses after
+    the last incorrect one, so it depends only on the rows, never on when this runs.
+    """
+    uses = conn.execute(
+        "SELECT correct, created_at FROM pattern_use WHERE pattern_key = ? ORDER BY created_at, id", (key,)
+    )
+    wrong = right = run = 0
+    last_wrong: str | None = None
+    mastered_at: str | None = None
+    for use in uses:
+        if use["correct"]:
+            right += 1
+            run += 1
+            if wrong > 0 and run == threshold:
+                mastered_at = use["created_at"]
+        else:
+            wrong += 1
+            run = 0
+            last_wrong = use["created_at"]
+            mastered_at = None
+    conn.execute(
+        "UPDATE pattern SET times_wrong = ?, times_right = ?, last_seen_at = ?, mastered_at = ? WHERE pattern_key = ?",
+        (wrong, right, last_wrong, mastered_at, key),
+    )
+
+
+# endregion

@@ -88,6 +88,42 @@ Install the environment with [uv](https://docs.astral.sh/uv/) from a clone of th
 uv sync
 ```
 
+Show or set up your settings (see the same guide for every field, the `FEHLERHEFT_<FIELD>` environment variables and
+editing the categories and scenarios):
+
+```bash
+uv run fehlerheft config                      # the effective settings and where the files are
+uv run fehlerheft config --init [--languages] # write a commented config.toml; --languages also copies the
+                                              # category and scenario files so you can edit them
+```
+
+Settings come from `config.toml` in your user config folder (`fehlerheft config` prints the path), overridden by
+environment variables named `FEHLERHEFT_<FIELD>` (for example `FEHLERHEFT_LIVE_MODEL`), and by a command's own options.
+Without a file the defaults apply: `gemma4:12b` for both the live and the review model, Ollama at
+`http://127.0.0.1:11434`, the web app on port 8765. `--init` never overwrites an existing file. To change the mistake
+categories or the conversation scenarios (including `[free_chat]`), run `--init --languages` and edit the copies in
+`languages/de/` in the config folder.
+
+Start the local web app (it listens on `127.0.0.1` only; the port is the `port` setting, default 8765):
+
+```bash
+uv run fehlerheft serve [--no-browser]       # --no-browser: don't open the browser
+```
+
+Ollama must be running with the live model pulled. On the start page choose your level, a scenario (or free chat)
+and whether the partner uses recasts, then hold a typed conversation: the partner opens in German at your level, you
+type your turns, and "Try again" retries if the model failed. You can correct any of your turns (this changes only
+what the review will read, never the conversation), and ask for "Explain in English" or "Say it more simply" after a
+partner reply. "End session" shows the transcript, where you can make last edits and press "Start review". The review
+runs in the background; its page then lists each proposed mistake for you to accept or reject (you can change your
+mind), shows how long the review took, and offers a retry if it failed. "Patterns" shows your accepted mistakes per
+category and each pattern's times wrong, times right and whether it is mastered. Your top patterns (`focus_count`,
+ranked by count and recency; `recency_half_life_days`) are woven into your next session without being named, and a
+pattern is mastered after `mastery_threshold` correct uses since your last accepted mistake (correct uses are counted after the session's mistakes, so wrong early and right
+later in one session counts as wrong, then right); `review_threshold` is the
+confidence a proposed mistake needs to be shown. Speaking is Phase 2.
+See [docs/how-to-use.md](https://github.com/richard-gledhill/fehlerheft/blob/main/docs/how-to-use.md) for a walkthrough.
+
 Check your local setup:
 
 ```bash
@@ -102,7 +138,7 @@ disk space for your data.
 | Option | Default | Meaning |
 |---|---|---|
 | `--model NAME` | none | An Ollama model that must be pulled; repeat the option for several models. |
-| `--ollama-url URL` | `http://127.0.0.1:11434` | Where Ollama is listening. |
+| `--ollama-url URL` | the configured `ollama_url` (`http://127.0.0.1:11434`) | Where Ollama is listening. |
 | `--tts-url URL` | `http://127.0.0.1:5000` | Where the text-to-speech server is listening. |
 
 Measure how many deliberate mistakes survive speech-to-text (a folder of `NN.<audio>` and `NN.txt` pairs, with each

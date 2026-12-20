@@ -4,7 +4,7 @@ Serves NFR6 (corrections are right or omitted: precision, recall and false posit
 NFR5 (review time, a proxy: one sentence at a time here) and FR7.1 (the model is swappable, so several candidates are
 compared).
 
-The command runs :func:`~fehlerheft.review.review_sentence` over the German evaluation set
+The command runs :func:`~fehlerheft.review.review_turn` (no context, patterns or focus) over the German evaluation set
 (``tests/data/corrections_de.toml``) once per candidate model and compares each suggestion with the known mistakes.
 A suggestion is *matched* when its ``corrected_span`` equals an accepted corrected span of an expected mistake in
 that sentence, or when its ``corrected_sentence`` equals an accepted corrected sentence and its ``original_span``
@@ -24,6 +24,7 @@ maximum. Each model is unloaded (``keep_alive: 0``) before the next one starts (
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import re
@@ -36,9 +37,9 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from fehlerheft.languages import Category, load_categories
+from fehlerheft.languages import LEVELS, Category, load_categories
 from fehlerheft.models import DEFAULT_OLLAMA_URL, ChatModel, ModelError, OllamaChatModel, Think
-from fehlerheft.review import DEFAULT_CONFIDENCE_THRESHOLD, LEVELS, Mistake, review_sentence
+from fehlerheft.review import DEFAULT_CONFIDENCE_THRESHOLD, Mistake, review_turn
 
 _logger = logging.getLogger(__name__)
 
@@ -106,6 +107,8 @@ class SentenceResult:
     suggestions: list[Suggestion] = field(default_factory=list)
     elapsed_ms: float = 0.0
     error: str | None = None
+    dropped_pattern: int = 0
+    """Suggestions dropped for an empty pattern key; they count neither as suggestions nor as recall."""
 
 
 @dataclass
@@ -132,6 +135,11 @@ class ModelResult:
     def suggestions(self) -> list[Suggestion]:
         """All suggestions, in sentence order."""
         return [x for s in self.sentences for x in s.suggestions]
+
+    @property
+    def dropped_pattern(self) -> int:
+        """Suggestions dropped for an empty pattern key, which lowers recall without being a wrong answer."""
+        return sum(s.dropped_pattern for s in self.sentences)
 
     @property
     def matched(self) -> int:
@@ -216,6 +224,11 @@ class Report:
     def has_results(self) -> bool:
         """Whether any model reviewed at least one sentence without error."""
         return any(m.reviewed for m in self.models)
+
+    @property
+    def dropped_pattern(self) -> int:
+        """Suggestions dropped for an empty pattern key, over all models."""
+        return sum(m.dropped_pattern for m in self.models)
 
 
 # endregion
@@ -333,24 +346,25 @@ def evaluate(
     if not 0.0 <= threshold <= 1.0:
         report.problems.append(f"--threshold must be between 0 and 1, not {threshold}")
         return report
-    chat = seams.chat or OllamaChatModel(ollama_url)
     categories = load_categories()
     expected_by_category = Counter(m.category_key for item in sentences for m in item.mistakes)
-    for model in models:
-        result = ModelResult(model)
-        report.models.append(result)
-        found_by_category: Counter[str] = Counter()
-        try:
-            for item in sentences:
-                result.sentences.append(_review_one(chat, item, categories, threshold, model, seams.clock, think))
-                found_by_category.update(
-                    x.matched_category for x in result.sentences[-1].suggestions if x.matched_category
-                )
-        finally:
-            _unload(chat, model, result)
-        result.categories = {
-            key: (found_by_category[key], total) for key, total in sorted(expected_by_category.items())
-        }
+    with contextlib.ExitStack() as stack:
+        chat = seams.chat or stack.enter_context(OllamaChatModel(ollama_url))
+        for model in models:
+            result = ModelResult(model)
+            report.models.append(result)
+            found_by_category: Counter[str] = Counter()
+            try:
+                for item in sentences:
+                    result.sentences.append(_review_one(chat, item, categories, threshold, model, seams.clock, think))
+                    found_by_category.update(
+                        x.matched_category for x in result.sentences[-1].suggestions if x.matched_category
+                    )
+            finally:
+                _unload(chat, model, result)
+            result.categories = {
+                key: (found_by_category[key], total) for key, total in sorted(expected_by_category.items())
+            }
     return report
 
 
@@ -372,6 +386,7 @@ def format_report(report: Report) -> str:
     for r in report.models:
         lines += ["", f"Model {r.model}"]
         lines.extend(f"  {text}" for text in _summary_lines(r))
+    lines += ["", f"Suggestions dropped for an empty pattern key, all models: {report.dropped_pattern}"]
     if report.problems:
         lines += ["", "Problems:", *(f"  {p}" for p in report.problems)]
     return "\n".join(lines)
@@ -396,6 +411,7 @@ def format_markdown(report: Report, data: Sequence[EvalSentence]) -> str:
     ]
     for r in report.models:
         lines += ["", f"## {_cell(r.model)}", "", *(f"- {text}" for text in _summary_lines(r))]
+    lines += ["", f"Suggestions dropped for an empty pattern key, all models: {report.dropped_pattern}"]
     if report.problems:
         lines += ["", "## Problems", "", *(f"- {_cell(p)}" for p in report.problems)]
     lines += [
@@ -433,6 +449,7 @@ def to_json(report: Report) -> str:
             "expected": r.expected,
             "expected_found": r.expected_found,
             "recall": r.recall,
+            "dropped_pattern": r.dropped_pattern,
             "false_positives": r.false_positives,
             "correct_sentences": r.correct_reviewed,
             "false_positive_rate": r.false_positive_rate,
@@ -527,11 +544,18 @@ def _exact_span_match(sentence: str, expected: ExpectedMistake, suggestion: Mist
 
 
 def _occurrences(sentence: str, span: str) -> list[tuple[int, int]]:
-    """Character ranges ``(start, end)`` where ``span`` occurs in ``sentence``, case-sensitively."""
+    """Character ranges ``(start, end)`` where ``span`` occurs in ``sentence``.
+
+    Case-sensitive; only when the span does not occur that way does it fall back to a case-insensitive search, so a
+    model that changed the case of a span still gets located. Comparisons of the spans' text stay case-sensitive.
+    """
     if not span:
         return []
-    starts = (i for i in range(len(sentence) - len(span) + 1) if sentence.startswith(span, i))
-    return [(i, i + len(span)) for i in starts]
+    for text, wanted in ((sentence, span), (sentence.lower(), span.lower())):
+        starts = [i for i in range(len(text) - len(wanted) + 1) if text.startswith(wanted, i)]
+        if starts:
+            return [(i, i + len(span)) for i in starts]
+    return []
 
 
 def _overlaps(sentence: str, expected: str, suggested: str) -> bool:
@@ -574,14 +598,17 @@ def _review_one(
 ) -> SentenceResult:
     start = clock()
     try:
-        suggestions = review_sentence(chat, item.sentence, item.level, categories, threshold, model=model, think=think)
+        reviewed = review_turn(
+            chat, item.sentence, None, item.level, categories, {}, [], threshold, model=model, think=think
+        )
     except ModelError as exc:
         elapsed = (clock() - start) * _MS_PER_S
         _logger.warning("Review of %s failed: %s", item.id, exc)
         return SentenceResult(item.id, len(item.mistakes), elapsed_ms=elapsed, error=str(exc))
     elapsed = (clock() - start) * _MS_PER_S
-    result = match_suggestions(item, suggestions)
+    result = match_suggestions(item, reviewed.mistakes)
     result.elapsed_ms = elapsed
+    result.dropped_pattern = reviewed.dropped_pattern
     return result
 
 
@@ -602,6 +629,7 @@ def _summary_lines(r: ModelResult) -> list[str]:
         f"suggestions: {len(r.suggestions)}, matched: {r.matched}, matched precision (lower bound): "
         f"{_percent(r.precision)}",
         f"recall: {r.expected_found}/{r.expected} expected mistakes found ({_percent(r.recall)})",
+        f"suggestions dropped for an empty pattern key (lower recall): {r.dropped_pattern}",
         f"false positives on correct sentences: {r.false_positives}/{r.correct_reviewed} "
         f"({_percent(r.false_positive_rate)})",
     ]

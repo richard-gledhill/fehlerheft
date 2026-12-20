@@ -1,0 +1,177 @@
+"""Tests for settings loading and ``config --init``.
+
+Covers: FR7, FR7.1, FR3.1, NFR1, NFR2
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import pytest
+
+from fehlerheft import cli, config
+from fehlerheft.config import ConfigError, Settings, init_config, load_settings
+
+# region Test helpers
+
+
+@pytest.fixture(autouse=True)
+def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
+
+    for name in list(os.environ):
+        if name.startswith("FEHLERHEFT_"):
+            monkeypatch.delenv(name)
+
+
+def _write(folder: Path, text: str) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / config.CONFIG_FILE).write_text(text, encoding="utf-8")
+
+
+# endregion
+
+# region Public API
+
+# region load_settings
+
+
+def test_load_settings_missing_file_uses_defaults(tmp_path: Path) -> None:
+    s = load_settings(tmp_path)
+    assert (s.live_model, s.review_model, s.think) == ("gemma4:12b", "gemma4:12b", False)
+    assert (s.review_threshold, s.focus_count, s.mastery_threshold, s.recency_half_life_days) == (0.7, 3, 3, 14)
+    assert (s.host, s.port, s.language) == ("127.0.0.1", 8765, "de")
+    assert s.config_dir == tmp_path
+    assert s.database_path == s.data_dir / "fehlerheft.db"
+
+
+def test_load_settings_file_values_override_defaults(tmp_path: Path) -> None:
+    _write(tmp_path, 'live_model = "other"\nport = 9000\nthink = "low"\ndatabase_path = "x.db"\n')
+    s = load_settings(tmp_path)
+    assert (s.live_model, s.port, s.think, s.database_path) == ("other", 9000, "low", Path("x.db"))
+
+
+def test_load_settings_environment_overrides_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _write(tmp_path, 'live_model = "from-file"\nport = 9000\n')
+    monkeypatch.setenv("FEHLERHEFT_LIVE_MODEL", "from-env")
+    s = load_settings(tmp_path)
+    assert (s.live_model, s.port) == ("from-env", 9000)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "port = 0\n",
+        "review_threshold = 1.5\n",
+        'language = "Deutsch"\n',
+        "mastery_threshold = 0\n",
+        "unknown_setting = 1\n",
+        "port = \n",
+    ],
+)
+def test_load_settings_bad_values_rejected(tmp_path: Path, text: str) -> None:
+    _write(tmp_path, text)
+    with pytest.raises(ConfigError):
+        load_settings(tmp_path)
+
+
+def test_load_settings_non_localhost_host_rejected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _write(tmp_path, 'host = "0.0.0.0"\n')
+    with pytest.raises(ConfigError):
+        load_settings(tmp_path)
+    monkeypatch.setenv("FEHLERHEFT_HOST", "192.168.1.5")
+    with pytest.raises(ConfigError):
+        load_settings(tmp_path / "none")
+
+
+# endregion
+
+# region init_config
+
+
+def test_init_config_writes_once_and_never_overwrites(tmp_path: Path) -> None:
+    s = load_settings(tmp_path)
+    assert init_config(s) == [tmp_path / "config.toml"]
+    (tmp_path / "config.toml").write_text("port = 1234\n", encoding="utf-8")
+    assert init_config(s) == []
+    assert load_settings(tmp_path).port == 1234
+
+
+def test_init_config_template_is_valid_and_all_defaults(tmp_path: Path) -> None:
+    init_config(load_settings(tmp_path))
+    assert load_settings(tmp_path).model_dump() == Settings(config_dir=tmp_path).model_dump()
+
+
+def test_init_config_languages_copies_existing_packaged_files(tmp_path: Path) -> None:
+    written = init_config(load_settings(tmp_path), languages=True)
+    folder = tmp_path / "languages" / "de"
+    assert folder / "categories.toml" in written
+    assert (
+        (folder / "categories.toml")
+        .read_text(encoding="utf-8")
+        .startswith(
+            (Path(config.__file__).parent / "languages" / "de" / "categories.toml").read_text(encoding="utf-8")[:20]
+        )
+    )
+    (folder / "categories.toml").write_text("edited", encoding="utf-8")
+    init_config(load_settings(tmp_path), languages=True)
+    assert (folder / "categories.toml").read_text(encoding="utf-8") == "edited"
+
+
+def test_init_config_template_ignores_environment_variables(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FEHLERHEFT_LIVE_MODEL", "from-env")
+    monkeypatch.setenv("FEHLERHEFT_OLLAMA_URL", "http://127.0.0.1:9")
+    init_config(load_settings(tmp_path))
+    text = (tmp_path / "config.toml").read_text(encoding="utf-8")
+    assert "from-env" not in text
+    assert "127.0.0.1:9" not in text
+    assert '# live_model = "gemma4:12b"' in text
+
+
+# endregion
+
+# endregion
+
+# region cli config
+
+
+def test_main_config_prints_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(config.platformdirs, "user_config_dir", lambda *a, **k: str(tmp_path))
+    assert cli.main(["config"]) == 0
+    out = capsys.readouterr().out
+    assert "live_model = gemma4:12b" in out
+    assert str(tmp_path) in out
+    assert "not found" in out
+
+
+def test_main_config_init_writes_then_reports_existing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(config.platformdirs, "user_config_dir", lambda *a, **k: str(tmp_path))
+    assert cli.main(["config", "--init", "--languages"]) == 0
+    assert (tmp_path / "config.toml").is_file()
+    assert "Wrote" in capsys.readouterr().out
+    assert cli.main(["config", "--init"]) == 0
+    assert "already exist" in capsys.readouterr().out
+
+
+def test_main_config_languages_without_init_exits_two(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(config.platformdirs, "user_config_dir", lambda *a, **k: str(tmp_path))
+    assert cli.main(["config", "--languages"]) == 2
+    assert "--init" in capsys.readouterr().err
+
+
+def test_main_bad_config_exits_two(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(config.platformdirs, "user_config_dir", lambda *a, **k: str(tmp_path))
+    _write(tmp_path, "port = 0\n")
+    assert cli.main(["config"]) == 2
+    assert "Invalid settings" in capsys.readouterr().err
+
+
+# endregion

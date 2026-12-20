@@ -9,8 +9,11 @@ repos:
       - id: check-json
       - id: pretty-format-json
         args: [--autofix, --no-sort-keys]
+      # The vendored htmx file must stay byte-for-byte as released (its SHA-256 is recorded next to it).
       - id: end-of-file-fixer
+        exclude: ^src/fehlerheft/web/static/htmx\.min\.js$
       - id: trailing-whitespace
+        exclude: ^src/fehlerheft/web/static/htmx\.min\.js$
 
   # Local hooks run the ruff pinned in uv.lock, so its version has a single source.
   - repo: local

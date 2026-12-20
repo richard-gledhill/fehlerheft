@@ -58,8 +58,8 @@ Each becomes an ADR in Phase 0 (ADR-001 to ADR-004). Options were weighed in thi
 5. **The conversation never waits for transcript editing.** The partner replies to the transcript as heard, so
    turn latency (NFR3) excludes human editing time. Edits (FR2) only change what the post-session review analyses.
 6. **Two LLM roles** (FR7.1): a *live* model for conversation (fast, fits in VRAM beside Whisper) and a *review*
-   model for post-session analysis (stronger, slower, may run partly in system RAM). The live model is unloaded
-   before the review model loads.
+   model for post-session analysis (stronger, slower, may run partly in system RAM). When the two differ, the live
+   model is unloaded when the review starts (after the learner's last edits), before the review model loads.
 
 ## 3. Tech stack
 
@@ -88,7 +88,8 @@ learner_profile   id (always 1), level ('A1'|'A2'|'B1'), recasts_enabled (bool, 
                   keep_audio (bool, default false — PRD QU-2), playback_speed (real, default 1.0)
 
 session           id, started_at, ended_at, level, scenario_key (nullable = free chat), live_model,
-                  status ('active'|'ended'|'reviewing'|'reviewed'|'review_failed'), review_model
+                  status ('active'|'ended'|'reviewing'|'reviewed'|'review_failed'), review_model,
+                  review_started_at, review_ended_at (nullable; NFR5 evidence), review_error (nullable)
 
 turn              id, session_id → session, idx, role ('learner'|'partner'),
                   text_heard (STT output, learner turns), text_final (after any edit; = text_heard if unedited),
@@ -102,7 +103,11 @@ mistake           id, turn_id → turn, original_span, corrected_span, corrected
 pattern           pattern_key (slug), category_key, description_en, example_correct,
                   times_wrong, times_right, last_seen_at, mastered_at (nullable)
 
-pattern_use       id, session_id, pattern_key, correct (bool)   -- correct/incorrect uses seen in review (FR4.2)
+pattern_use       id, session_id, pattern_key, correct (bool),  -- correct/incorrect uses seen in review (FR4.2)
+                  mistake_id → mistake (nullable; set for incorrect uses, so rejecting a mistake removes its row),
+                  created_at (incorrect: the mistake's turn time; correct: the review time; orders uses for mastery)
+
+session_focus     session_id → session, pattern_key   -- focus patterns chosen at session start (FR4.1, FR4.2)
 
 schema_version    version
 ```
@@ -112,8 +117,11 @@ Categories and scenarios are **data, not tables**: `src/fehlerheft/languages/de/
 
 **Pattern identity is the hardest data problem.** LLM-invented pattern keys drift ("perfekt-sein-bewegung" vs
 "perfekt-auxiliary-sein"). Rule: the review prompt receives the existing patterns for each category and must
-choose one or propose a new one with a reason. New keys are slugified and checked for near-duplicates (string
-similarity) before insertion. Test this with the fakes and the evaluation set.
+choose one or propose a new one with a reason. New keys are slugified and checked against the category's stored
+patterns and those proposed earlier in the same review: a key or description matches only when it has exactly the
+same words in any order (NFC-normalised, case-folded). String similarity and typo tolerance are not used, because
+opposite rules differ by one word or letter (`perfekt-sein-movement` vs `perfekt-haben-movement`, `einen` vs
+`einem`). The cost is an occasional duplicate pattern. Test this with the fakes and the evaluation set.
 
 ## 5. Components
 
@@ -149,8 +157,9 @@ and plays the reply. Each stage's milliseconds are stored on the turn (NFR3 evid
 **Edit.** The learner edits any learner turn's text during or after the session → `text_final` updated. Edits never
 trigger a new partner reply.
 
-**Session end and review.** Learner ends the session → audio deleted unless kept → live model unloaded → review
-runs in a background task over all learner turns → mistakes stored as `proposed` → review page lists them →
+**Session end and review.** Learner ends the session → audio deleted unless kept → learner makes any last edits and
+starts the review → live model unloaded if the review model differs → review runs in a background task over all
+learner turns → mistakes stored as `proposed` → review page lists them →
 learner accepts or rejects each (FR3.2). Only accepted mistakes update `pattern` counts. Rejected ones are kept
 (status `rejected`) as evaluation data.
 
@@ -326,7 +335,8 @@ documented `uv tool`/Ollama models.
 
 - **STT hides mistakes** (PRD riskiest assumption). Measured in Phase 0; FR2 editing is the mitigation either way.
 - **Wrong corrections** from local models. NFR6 evaluation, confidence threshold, accept/reject (FR3.2).
-- **Pattern key drift** (§4). Existing-pattern list in the prompt plus near-duplicate check.
+- **Pattern key drift** (§4). Existing-pattern list in the prompt plus an exact word-set match; a looser match
+  merged opposite rules, so a duplicate pattern is the accepted cost.
 - **Blackwell/Windows CUDA setup.** `doctor` command and Phase 0 NEEDS YOU step before anything depends on it.
 - **Licence contamination.** No GPL package imported (ADR-003). `deptry` and a licence check of new dependencies
   at each checkpoint (code-reviewer).

@@ -33,6 +33,8 @@ elsewhere.
 - Fix the code, not the check.
 - No `# type: ignore`, `# noqa`, `SKIP=` or `--no-verify`, and no loosening the mypy, deptry, ruff or pre-commit
   config, unless the owner asks for it.
+- Approved exceptions: deptry ignores `python-multipart` for DEP002 (FastAPI imports it at runtime to read form posts;
+  our code never does), and maps `nvidia-cublas-cu12` to the `nvidia` module. Both are in `pyproject.toml`.
 - Never skip, delete or weaken a test.
 - Add or update tests for any behaviour you change.
 

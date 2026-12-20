@@ -176,9 +176,9 @@ def evaluate(
         report.problems.append("--turns must be at least 1")
         return report
     transcriber = seams.transcriber or FasterWhisperTranscriber()
-    chat = seams.chat or OllamaChatModel(ollama_url)
     probe = seams.gpu_probe or probe_nvidia_smi
     with contextlib.ExitStack() as stack:
+        chat = seams.chat or stack.enter_context(OllamaChatModel(ollama_url))
         http = seams.client or stack.enter_context(httpx.Client(timeout=_PS_TIMEOUT_S))
         for model in models:
             result = ModelResult(model)

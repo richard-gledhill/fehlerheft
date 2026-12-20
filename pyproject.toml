@@ -20,11 +20,17 @@ classifiers = [
 ]
 dependencies = [
     "ctranslate2>=4.5 ; python_full_version < '3.15'",
+    "fastapi>=0.168.3",
     "faster-whisper>=1.1 ; python_full_version < '3.15'",
     "httpx>=0.29.0",
+    "jinja2>=3.1.6",
     "nvidia-cublas-cu12>=12.8.4.1,<12.9.3 ; python_full_version < '3.15' and sys_platform == 'win32'",
     "platformdirs>=4.13.0",
     "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.4",
+    "python-multipart>=0.0.37",
+    "starlette>=1.11.1",
+    "uvicorn>=0.58.0",
 ]
 
 [project.scripts]
@@ -62,7 +68,7 @@ default-groups = ["dev", "docs"]
 constraint-dependencies = ["av<19"]
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.33.0"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
@@ -156,3 +162,8 @@ preview = true
 [tool.deptry.package_module_name_map]
 # The wheel is installed only on Windows, so deptry cannot read its module name from metadata on Linux CI.
 nvidia-cublas-cu12 = "nvidia"
+
+[tool.deptry.per_rule_ignores]
+# FastAPI parses form posts with python-multipart, which it imports itself; the web routes (Phase 1 Checkpoint 2
+# Task 3) need it installed, but our own code never imports it.
+DEP002 = ["python-multipart"]

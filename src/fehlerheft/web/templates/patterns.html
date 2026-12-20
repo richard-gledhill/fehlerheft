@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Patterns - Fehlerheft{% endblock %}
+{% block content %}
+<h1>Your patterns</h1>
+<p>Only the mistakes you accepted are counted.</p>
+
+<h2>Mistakes by category</h2>
+{% if totals %}
+<table>
+  <thead><tr><th scope="col">Category</th><th scope="col">Accepted mistakes</th></tr></thead>
+  <tbody>
+    {% for name, count in totals %}<tr><td>{{ name }}</td><td>{{ count }}</td></tr>{% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>Nothing yet. Accept mistakes on a review page and they appear here.</p>
+{% endif %}
+
+{% if patterns %}
+<h2>Patterns</h2>
+<table>
+  <thead>
+    <tr><th scope="col">Pattern</th><th scope="col">Category</th><th scope="col">Example</th>
+      <th scope="col">Times wrong</th><th scope="col">Times right</th><th scope="col">Mastered</th></tr>
+  </thead>
+  <tbody>
+    {% for row in patterns %}
+    <tr>
+      <td>{{ row.pattern.description_en }}</td>
+      <td>{{ row.category_name }}</td>
+      <td>{{ row.pattern.example_correct }}</td>
+      <td>{{ row.pattern.times_wrong }}</td>
+      <td>{{ row.pattern.times_right }}</td>
+      <td>{{ 'Yes' if row.pattern.mastered_at else 'Not yet' }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}
