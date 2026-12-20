@@ -77,7 +77,9 @@ def test_http_synthesizer_strips_markdown_emphasis() -> None:
         return _wav_response(request)
 
     _synth(handler).synthesize("**Hallo** _Welt_ # Titel")
-    assert json.loads(seen[0].content)["text"] == "Hallo Welt  Titel"
+    sent = json.loads(seen[0].content)["text"]
+    assert not set("*_#") & set(sent)
+    assert sent.split() == ["Hallo", "Welt", "Titel"]
 
 
 @pytest.mark.parametrize("body", [b"not audio", b"RIFF\x00\x00\x00\x00AVI LIST", b"RIFF"])

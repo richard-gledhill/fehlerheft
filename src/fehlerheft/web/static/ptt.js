@@ -268,8 +268,14 @@
   // survives the conversation being swapped. A "Show text" button reveals one reply.
   var HIDE_KEY = "fehlerheft.hidePartnerText";
 
+  var hiddenInMemory = null; // the fallback when localStorage is blocked: the choice lasts until reload
+
   function textHidden() {
-    try { return window.localStorage.getItem(HIDE_KEY) === "1"; } catch (e) { return false; }
+    try {
+      var stored = window.localStorage.getItem(HIDE_KEY);
+      if (stored !== null) { return stored === "1"; }
+    } catch (e) { /* storage blocked: use the in-memory choice */ }
+    return hiddenInMemory === true;
   }
 
   function applyTextToggle() {
@@ -286,7 +292,9 @@
     var target = event.target;
     if (!target || !target.classList) { return; }
     if (target.id === "toggle-partner-text") {
-      try { window.localStorage.setItem(HIDE_KEY, textHidden() ? "0" : "1"); } catch (e) { /* storage blocked: it lasts until reload */ }
+      var next = !textHidden();
+      hiddenInMemory = next;
+      try { window.localStorage.setItem(HIDE_KEY, next ? "1" : "0"); } catch (e) { /* storage blocked: kept in memory */ }
       document.documentElement.classList.toggle("hide-partner-text");
       document.querySelectorAll(".turn.text-shown").forEach(function (li) { li.classList.remove("text-shown"); });
       var now = document.documentElement.classList.contains("hide-partner-text");

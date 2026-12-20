@@ -152,7 +152,7 @@ class Settings(BaseSettings):
             msg = "must be a valid URL"
             raise ValueError(msg) from exc
         if parts.scheme not in ("http", "https") or host not in _LOOPBACK_HOSTS:
-            msg = "must be an http URL whose host is 127.0.0.1 or localhost (the partner's text stays on this computer)"
+            msg = "must be an http or https URL whose host is 127.0.0.1 or localhost (the partner's text stays on this computer)"
             raise ValueError(msg)
         return value
 

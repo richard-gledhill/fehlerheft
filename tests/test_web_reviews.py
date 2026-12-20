@@ -618,7 +618,7 @@ def _voice_session(tmp_path: Path, *, keep: bool) -> tuple[Rig, int, Path, Path]
 
 
 @pytest.mark.parametrize("keep", [True, False])
-def test_start_review_keep_on_deletes_partner_audio(tmp_path: Path, keep: bool) -> None:
+def test_start_review_partner_audio_deleted_whatever_keep(tmp_path: Path, keep: bool) -> None:
     # Partner audio is made by the real spoken-reply path and is deleted at review start whatever keep_audio says.
     rig = _rig(tmp_path, synthesizer=FakeSynthesizer())
     session_id = _ended(rig)

@@ -163,15 +163,10 @@ def test_check_tts_error_status_still_reachable() -> None:
     assert doctor.check_tts(_client(transport), "http://x").status is Status.OK
 
 
-def test_check_tts_unreachable_warns_not_fails() -> None:
-    result = doctor.check_tts(_client(httpx.MockTransport(_refuse)), "http://x")
-    assert result.status is Status.WARN
-    assert result.fix
-
-
 def test_check_tts_server_down_warns_serve_starts_it() -> None:
     result = doctor.check_tts(_client(httpx.MockTransport(_refuse)), "http://x")
     assert result.status is Status.WARN
+    assert result.fix
     assert "fehlerheft serve" in result.fix
 
 

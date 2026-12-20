@@ -356,19 +356,27 @@ def start_tts(
     return server
 
 
-def uv_tool_dir() -> Path:
+def uv_tool_dir(
+    *,
+    run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+    which: Callable[[str], str | None] = shutil.which,
+) -> Path:
     """Return the folder ``uv tool dir`` prints, where ``uv tool install`` puts tool environments.
+
+    Args:
+        run: Runs the command (``subprocess.run``); tests pass a fake.
+        which: Finds ``uv`` on ``PATH`` (``shutil.which``); tests pass a fake.
 
     Raises:
         ServiceError: If ``uv`` is missing or fails.
     """
-    exe = shutil.which("uv")
+    exe = which("uv")
     if exe is None:
         msg = "uv was not found on PATH, so Piper cannot be located. Install uv from https://docs.astral.sh/uv/."
         raise ServiceError(msg)
     try:
         # ``executable`` is the absolute path found by which(); every argument is a literal and there is no shell.
-        done = subprocess.run(
+        done = run(
             ["./uv", "tool", "dir"],
             executable=exe,
             capture_output=True,
@@ -489,13 +497,13 @@ def _wait_for_health(
 
 
 def _abort(server: TtsServer, process: ProcessHandle) -> None:
+    if process.poll() is None:  # kill first: a failed start has nothing to shut down gracefully
+        with contextlib.suppress(OSError):
+            process.kill()
     try:
         server.stop()
     except ServiceError:
         _logger.warning("The TTS server could not be stopped after a failed start")
-    if process.poll() is None:
-        with contextlib.suppress(OSError):
-            process.kill()
 
 
 def _write_pid_file(path: Path, platform: str, pids: list[int], probe: ProcessProbe) -> None:
@@ -533,7 +541,10 @@ def _clear_stale(pid_file: Path, url: str, health: Health, probe: ProcessProbe, 
                 probe.signal_group(pgid, _SIGKILL)
         else:
             for pid, _created in reversed(ours):  # the serving interpreter first, then the launcher
-                probe.terminate(pid)
+                try:
+                    probe.terminate(pid)
+                except OSError as error:  # the launcher has usually exited already
+                    _logger.warning("Could not stop process %s of the earlier TTS server: %s", pid, error)
         if not _wait_until_down(health, url, clock, _STOP_WAIT_S):
             _logger.warning("Something still answers at %s after stopping our old server; treating it as external", url)
     pid_file.unlink(missing_ok=True)

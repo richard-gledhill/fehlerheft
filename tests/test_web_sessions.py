@@ -8,7 +8,7 @@ from __future__ import annotations
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import pytest
 from fakes import FakeChatModel, FakeSynthesizer, FakeTranscriber
@@ -16,7 +16,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx import Response
 
-from fehlerheft import config, web
+from fehlerheft import audio, config, web
 from fehlerheft.audio import AudioDirs, AudioError
 from fehlerheft.models import ModelError, Transcription
 from fehlerheft.store import Store
@@ -740,6 +740,15 @@ def test_help_explain_shows_answer_stores_no_turn(rig: Rig) -> None:
     assert OPENING in rig.model.calls[-1].messages[-1]["content"]
 
 
+def test_help_explain_has_no_autoplay(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.model.queue("The partner asks what you want to drink.")
+
+    response = rig.client.post(f"/sessions/{session_id}/help/explain", headers=HTMX)
+
+    assert 'data-autoplay="true"' not in response.text
+
+
 def test_help_simpler_without_htmx_renders_page(rig: Rig) -> None:
     session_id = _start(rig)
     rig.model.queue("Was trinken Sie?")
@@ -799,7 +808,7 @@ def test_help_slower_synthesizes_last_reply_slowly(rig: Rig) -> None:
     assert len(rig.model.calls) == chat_calls  # no chat call
     assert (rig.audio_dir / f"session-{session_id}" / f"reply-{opening.id}-slow.wav").is_file()
     assert f"/turns/{opening.id}/audio?variant=slow" in response.text
-    assert 'data-autoplay="true"' in response.text
+    assert response.text.count('data-autoplay="true"') == 1  # the slow variant only, not the opening line again
     assert len(rig.store.list_turns(session_id)) == 1
 
 
@@ -926,6 +935,55 @@ def test_synthesis_finishing_after_review_started_writes_no_file(rig: Rig) -> No
     assert partner.audio_path is None
     assert list(rig.audio_dir.rglob("reply-*")) == []
     assert not (rig.audio_dir / f"session-{session_id}").exists()
+
+
+def test_help_simpler_has_one_autoplay_element(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.model.queue("Was trinken Sie?")
+
+    response = rig.client.post(f"/sessions/{session_id}/help/simpler", headers=HTMX)
+
+    assert response.text.count('data-autoplay="true"') == 1
+    assert "variant=simpler" in response.text
+
+
+def test_add_turn_422_error_has_no_autoplay(rig: Rig) -> None:
+    session_id = _start(rig)  # only the opening line, which a fragment must not play again
+
+    response = rig.client.post(f"/sessions/{session_id}/turns", data={"text": " "}, headers=HTMX)
+
+    assert response.status_code == 422
+    assert 'data-autoplay="true"' not in response.text
+
+
+def test_add_turn_review_starts_during_save_leaves_no_file(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    session_id = _start(rig)
+    rig.model.queue(ANSWER)
+    original = audio.save_reply
+
+    def save_then_review_starts(*args: Any, **kwargs: Any) -> str:
+        name = original(*args, **kwargs)
+        rig.store.end_session(session_id)
+        rig.store.set_session_status(session_id, "reviewing", expected="ended")
+        return name
+
+    monkeypatch.setattr(audio, "save_reply", save_then_review_starts)
+    rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Ein Kaffee"}, headers=HTMX)
+
+    partner = rig.store.list_turns(session_id)[-1]
+    assert partner.audio_path is None
+    assert list((rig.audio_dir / f"session-{session_id}").glob(f"reply-{partner.id}*")) == []
+
+
+def test_add_turn_store_refuses_audio_file_deleted(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    session_id = _start(rig)
+    rig.model.queue(ANSWER)
+    monkeypatch.setattr(rig.store, "set_turn_audio", lambda *_args: False)  # the review began just before the update
+
+    rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Ein Kaffee"}, headers=HTMX)
+
+    partner = rig.store.list_turns(session_id)[-1]
+    assert not (rig.audio_dir / f"session-{session_id}" / f"reply-{partner.id}.wav").exists()
 
 
 def test_help_audio_finishing_after_review_started_writes_no_file(rig: Rig) -> None:

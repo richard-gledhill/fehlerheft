@@ -34,7 +34,7 @@ _logger = logging.getLogger(__name__)
 
 # region Constants and types
 
-DEFAULT_TTS_TIMEOUT_S = 60.0
+DEFAULT_TTS_TIMEOUT_S = 10.0
 _MS_PER_S = 1000.0
 _MARKDOWN_CHARS = re.compile(r"[*_#]")
 _RIFF_HEADER_BYTES = 12

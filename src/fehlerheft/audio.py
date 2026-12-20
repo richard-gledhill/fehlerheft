@@ -164,6 +164,17 @@ def save_reply(dirs: AudioDirs, session_id: int, turn_id: int, wav: bytes, varia
     return name
 
 
+def discard_reply(dirs: AudioDirs, session_id: int, name: str) -> None:
+    """Delete a reply file from the session's working folder, if it is there.
+
+    Args:
+        dirs: The audio roots.
+        session_id: The session that owns the file.
+        name: The bare file name ``save_reply`` returned.
+    """
+    (_session_folder(dirs.work, session_id) / name).unlink(missing_ok=True)
+
+
 def path_for(dirs: AudioDirs, session: Session, name: str) -> Path:
     """Resolve a stored audio file name to its path: the working folder while the session is active or ended.
 

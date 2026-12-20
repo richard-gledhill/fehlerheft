@@ -320,16 +320,15 @@ def run_checks(
     Returns:
         All results; append new checks here.
     """
-    default_settings = Settings()
     results = [check_python()]
     results.extend(check_ollama(client, ollama_url, models or []))
-    results.append(check_piper_tool(piper_command or (lambda: tts_command(default_settings, uv_tool_dir()))))
+    results.append(check_piper_tool(piper_command or (lambda: tts_command(Settings(), uv_tool_dir()))))
     results.append(check_tts(client, tts_url))
     results.append(check_disk())
     results.append(check_cuda())
     results.append(check_cuda_dlls())
     results.append(check_whisper_model())
-    results.append(check_voice_file(voice_file or default_voice_file(default_settings)))
+    results.append(check_voice_file(voice_file or default_voice_file(Settings())))
     for r in results:
         _logger.debug("check %s: %s (%s)", r.name, r.status.value, r.detail)
     return results

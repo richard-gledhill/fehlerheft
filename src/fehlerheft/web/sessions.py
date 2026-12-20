@@ -363,8 +363,8 @@ def _speak(request: Request, turn: Turn) -> str | None:
     except (ModelError, audio.AudioError, OSError) as error:
         _logger.warning("The partner's line in session %s could not be spoken: %s", turn.session_id, error)
         return f"The voice is not available: {error}"
-    if name is not None:
-        store_of(request).set_turn_audio(turn.id, name, round(synthesis.elapsed_ms))
+    if name is not None and not store_of(request).set_turn_audio(turn.id, name, round(synthesis.elapsed_ms)):
+        _discard_reply(request, turn, name)  # a review started while the voice was working
     return None
 
 
@@ -377,7 +377,16 @@ def _save_reply(request: Request, turn: Turn, wav: bytes, variant: str | None) -
     if store_of(request).get_session(turn.session_id).status not in _SPEAKABLE:
         _logger.info("Dropped audio for turn %s: session %s no longer takes audio", turn.id, turn.session_id)
         return None
-    return audio.save_reply(request.app.state.audio_dirs, turn.session_id, turn.id, wav, variant)
+    name = audio.save_reply(request.app.state.audio_dirs, turn.session_id, turn.id, wav, variant)
+    if store_of(request).get_session(turn.session_id).status not in _SPEAKABLE:  # a review began during the write
+        _discard_reply(request, turn, name)
+        return None
+    return name
+
+
+def _discard_reply(request: Request, turn: Turn, name: str) -> None:
+    """Delete a reply file written just as its session moved on."""
+    audio.discard_reply(request.app.state.audio_dirs, turn.session_id, name)
 
 
 def _speak_variant(
@@ -445,8 +454,8 @@ def _session_page(
     store = store_of(request)
     session = store.get_session(session_id)
     turns = store.list_turns(session_id)
-    if autoplay is None:  # a fresh page plays only the opening line
-        autoplay = len(turns) == 1
+    if autoplay is None:  # only a full page load (never a fragment or an error response) plays the opening line
+        autoplay = request.method == "GET" and not is_htmx(request) and len(turns) == 1
     context = {
         "session": session,
         "turns": turns,

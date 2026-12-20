@@ -74,6 +74,7 @@ class _Process:
         return 0
 
     def kill(self) -> None:
+        self.events.append("kill")
         self.killed = True
         self.exit_code = -9
 
@@ -139,6 +140,7 @@ class _Probe:
         self.signals: list[tuple[int, int]] = []
         self.down_on_signal: int | None = None
         self.down_on_terminate = True
+        self.terminate_error: OSError | None = None
 
     def creation_time(self, pid: int) -> int | None:
         return self.created.get(pid)
@@ -148,6 +150,8 @@ class _Probe:
 
     def terminate(self, pid: int) -> None:
         self.terminated.append(pid)
+        if self.terminate_error is not None:
+            raise self.terminate_error
         if self.down_on_terminate:
             self.health.up = False
 
@@ -261,6 +265,7 @@ def test_start_tts_windows_assign_failure_kills_process(tmp_path: Path) -> None:
     assert "resume" not in rig.events
     assert "close:7" in rig.events  # the job is closed, which kills the tree
     assert rig.popen.process.killed
+    assert rig.events.index("kill") < rig.events.index("close:7")  # killed first, no graceful wait
     assert not rig.pid_file.exists()
 
 
@@ -319,6 +324,17 @@ def test_start_tts_stale_pids_ours_terminated_first(tmp_path: Path) -> None:
     assert rig.probe.terminated == [201, 200]  # interpreter first, then launcher
     assert server.started_by_us  # the port was free afterwards, so a new one was started
     assert rig.popen.calls
+
+
+def test_start_tts_stale_terminate_oserror_still_starts(tmp_path: Path) -> None:
+    rig = _Rig(tmp_path, _WIN)
+    rig.health.up = True
+    rig.probe.created.update({200: 5, 201: 6})
+    rig.probe.terminate_error = OSError("the launcher has already exited")
+    _write_pid(rig, pgid=None, processes=[(200, 5), (201, 6)])
+    rig.start()  # raises nothing: both processes were tried
+    assert rig.probe.terminated == [201, 200]
+    assert not rig.pid_file.exists()
 
 
 def test_start_tts_stale_pid_reused_by_other_process_untouched(tmp_path: Path) -> None:
@@ -449,7 +465,15 @@ def test_tts_server_stop_still_answering_raises_and_keeps_pid_file(tmp_path: Pat
 
 
 def _spawn_sleeper(**kwargs: Any) -> subprocess.Popen[bytes]:
-    return subprocess.Popen(["./python", "-c", "import time; time.sleep(60)"], executable=sys.executable, **kwargs)
+    return subprocess.Popen(
+        [
+            "./python",
+            "-c",
+            "import os, time; m = os.environ.get('FEHLERHEFT_MARKER'); m and open(m, 'w').close(); time.sleep(60)",
+        ],
+        executable=sys.executable,
+        **kwargs,
+    )
 
 
 def test_system_probe_creation_time_of_self_stable_and_dead_process_none() -> None:
@@ -507,14 +531,20 @@ def test_real_win32_job_kills_process_when_closed() -> None:
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="NtResumeProcess exists only on Windows")
-def test_real_win32_resume_process_starts_suspended_process() -> None:
+def test_real_win32_resume_process_starts_suspended_process(tmp_path: Path) -> None:
+    marker = tmp_path / "ran.txt"
     api = services.RealWin32()
-    process = _spawn_sleeper(creationflags=_CREATE_SUSPENDED)
+    process = _spawn_sleeper(creationflags=_CREATE_SUSPENDED, env={**os.environ, "FEHLERHEFT_MARKER": str(marker)})
     try:
+        time.sleep(1.0)
+        assert not marker.exists()  # suspended: nothing has run yet
         handle = api.open_process(process.pid)
         api.resume_process(handle)
         api.close_handle(handle)
-        assert process.poll() is None
+        deadline = time.monotonic() + 15
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        assert marker.exists()  # the resumed process really ran
     finally:
         process.kill()
         process.wait()
@@ -532,11 +562,26 @@ def test_system_probe_signal_group_stops_new_session() -> None:
         process.wait()
 
 
+def _uv_runner(stdout: str, returncode: int = 0, stderr: str = "") -> Callable[..., subprocess.CompletedProcess[str]]:
+    def run(*_args: Any, **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(["uv"], returncode, stdout, stderr)
+
+    return run
+
+
 def test_uv_tool_dir_reads_uv_output() -> None:
-    if not os.environ.get("PATH"):
-        pytest.skip("no PATH")
-    folder = services.uv_tool_dir()
-    assert folder.name == "tools"
+    folder = services.uv_tool_dir(run=_uv_runner("C:/uv/tools\n"), which=lambda _name: "uv.exe")
+    assert folder == Path("C:/uv/tools")
+
+
+def test_uv_tool_dir_uv_missing_raises() -> None:
+    with pytest.raises(ServiceError, match="uv was not found"):
+        services.uv_tool_dir(run=_uv_runner(""), which=lambda _name: None)
+
+
+def test_uv_tool_dir_uv_fails_raises() -> None:
+    with pytest.raises(ServiceError, match="failed: boom"):
+        services.uv_tool_dir(run=_uv_runner("", 2, "boom"), which=lambda _name: "uv")
 
 
 # endregion
