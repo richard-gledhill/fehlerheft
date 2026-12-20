@@ -492,7 +492,9 @@ def test_system_probe_child_pids_and_creation_time_of_child() -> None:
         [
             "./python",
             "-c",
-            "import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); time.sleep(60)",
+            # The child's own sys.executable is derived from argv[0] ("./python"), so pass the real path in.
+            f"import subprocess, time; subprocess.Popen([{sys.executable!r}, '-c', 'import time; time.sleep(60)']); "
+            "time.sleep(60)",
         ],
         executable=sys.executable,
     )
