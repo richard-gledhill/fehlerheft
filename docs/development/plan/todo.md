@@ -136,3 +136,125 @@ Carry-over for Phase 1 and 2:
 | Phase 1 Checkpoint 2, Tasks 1–4 | Done: partner prompt and `tutor`, web app with Host/Origin guards and vendored HTMX 2.0.11, typed sessions with edits, help and retry, `fehlerheft serve`; 892 tests, 99.89% coverage | #13 | Smoke run on gemma4:12b (A2, café): in role, natural recast, 0.24–0.3 s replies. Prompt notes: not every mistake is recast; "say it more simply" barely simplifies simple lines. `opentelemetry-api` (Apache-2.0, API only, no exporter) arrives with fastapi; note in the phase PR. deptry ignores `python-multipart` (runtime import by FastAPI). |
 | Phase 1 Checkpoint 3, Tasks 1–5 | Done: whole-session review with pattern identity and correct uses, focus selection, review flow with decisions and the patterns page, `eval-corrections` on the shipped prompt, docs; 993 tests, 99.64% coverage | #14 | NFR6 on gemma4:12b (shipped prompt, `.temp/phase-1-corrections-r2.md`): matched precision 96% (81/84), judged about 98% (vo-01 *zum Arzt gehen* right; pa-08 misses *bin→habe*, tw-07 changes tense: wrong), recall 94% (81/86), 0/20 false positives, median 1.0 s per turn, about 20 s per 20 turns, 0 suggestions dropped for a bad pattern key. Pattern identity changed from the plan's difflib ≥ 0.85 to an exact word multiset (any order, no typo tolerance): the ratio and typo rules merged opposite rules (sein/haben, einen/einem, separable/inseparable). The live model is unloaded at review start, not at session end. |
 | Phase 1 Checkpoint 3, Task 6 | Done by the owner (2026-12-20): two real typed sessions on gemma4:12b | — | Review 1 took 11 s, review 2 (shorter) 6 s, well inside NFR5. Owner found it quick and responsive; no wrong corrections reported. Feature request (in-session review of a turn) recorded in [backlog.md](../backlog.md). |
+
+## Phase 2: Voice
+
+Owner decisions (2026-12-20; plan.md "Proposals for the owner"): all four approved.
+- Audio is kept until the review starts, then deleted unless `keep_audio` is on. Applied to SPEC.md §5.1 and §5.2
+  and to PRD FR2.2 and QU-2 (d931ae3).
+- SPEC.md is updated for the rest: `turn.reply_ms` (§4), kept recordings beside the database (§2.4), Ogg and MP4
+  uploads (§3), the cache working folder (§5.1), and Whisper unloaded at review start when the models differ (§2.6).
+- Piper is installed: piper-tts 1.9.2 with `uv tool`, and the voice `de_DE-thorsten-high` is in
+  `C:\Users\rich_\AppData\Local\fehlerheft\voices` (Checkpoint 2 Task 7).
+
+### Checkpoint 1: Voice turns (`feat/phase-2-voice-turns`)
+
+- [ ] Task 1: `audio` module: session folders (cache dir with `appauthor=False`), upload sniffing and size cap, safe
+  paths, cleanup at review start, orphans; `Store.clear_audio_paths` (FR2.2, NFR1, NFR8).
+- [ ] Task 2: `Transcriber.load`/`unload`, a lock in `FasterWhisperTranscriber`, `whisper_*` settings; `gpu` test for
+  PyAV-encoded browser formats (FR1, FR7, NFR4). After Task 1: both change `config.py`.
+- [ ] Task 3: Voice upload route and the multipart size guard for every multipart request; STT success and failure
+  (FR1, FR2, NFR1).
+- [ ] Task 4: Replay route, audio deleted at review start unless kept, orphans, keep-audio checkbox, "Heard: …"
+  (FR2, FR2.2, NFR1).
+- [ ] Task 5: Push-to-talk in the browser, `static/ptt.js` (FR1, FR1.1, FR2.1).
+- [ ] Task 6: Docs for speaking, replay, correcting what was heard and keeping audio.
+- [ ] After merge: the orchestrator runs `uv run pytest -m gpu -k browser_formats` if this machine has the GPU stack;
+  otherwise it joins Checkpoint 3 Task 5.
+
+### Checkpoint 2: Spoken replies (`feat/phase-2-spoken-replies`)
+
+- [ ] Task 1: `Synthesizer` seam: `HttpSynthesizer`, `FakeSynthesizer`, `tts_*` settings (FR1, FR7, NFR1, NFR2).
+- [ ] Task 2: `services`: start, check and stop the Piper server. The whole process tree is covered: on Windows a
+  suspended start, assigned to a kill-on-close Job object, then resumed; on Linux a process group. A pid file lists
+  the launcher and the interpreter, for a hard-killed `serve` (FR1, FR7, NFR1, NFR2, NFR7).
+- [ ] Task 3: `doctor` TTS checks: Piper tool, voice file, TTS server (FR1, FR7, NFR2, NFR7).
+- [ ] Task 4: Spoken replies, partner replay and playback speed (FR1, FR1.5, FR2.2).
+- [ ] Task 5: Spoken help: repeat more slowly, spoken "simpler", hide or show partner text (FR1.4).
+- [ ] Task 6: Docs for installing Piper and the voice, spoken replies, playback speed and help.
+- [x] Task 7: Piper and the German voice installed by the owner (2026-12-20). `uv tool install "piper-tts[http]"` gave
+  piper-tts 1.9.2, and `de_DE-thorsten-high` (114 MB) is in `C:\Users\rich_\AppData\Local\fehlerheft\voices`, the
+  default `voice_dir`.
+- [ ] After merge: the orchestrator runs `uv run pytest -m tts` on this machine, including the tests that check the
+  server stops (after `stop()` and after a hard-killed parent), and records whether the uv launcher already kills
+  its child without our Job object (the **[Inf]** in plan.md). Then `uv run fehlerheft doctor` should show the Piper
+  and voice lines as ok.
+
+### Checkpoint 3: Latency, VRAM and `serve` (`feat/phase-2-latency-serve`)
+
+- [ ] Task 1: Latency instrumentation: `turn.reply_ms` (migration 2), the browser timing post, the Timing section
+  (NFR3, NFR5).
+- [ ] Task 2: VRAM handover in `services`: warm-up (cancelled and joined inside the background review job before
+  unloading), `keep_alive`, unloading around the review; the NFR4 test also checks `size_vram == size` (NFR3, NFR4,
+  FR7.1). After Task 1, because both change `web/sessions.py`.
+- [ ] Task 3: `fehlerheft serve` starts and stops everything; `--no-tts` (NFR3, NFR4, FR9, NFR7).
+- [ ] Task 4: Docs for `serve`, timing, GPU memory and the review handover.
+- [ ] Task 5: **NEEDS YOU**: hardware tests and one 15-minute voice session. Steps (PowerShell, in the repository):
+  1. `git pull` on `phase-2`, then `uv sync`.
+  2. `uv run fehlerheft doctor` shows no failures. The TTS server line may warn ("`fehlerheft serve` starts it").
+  3. Hardware tests (skip any the orchestrator reports as already passed). The tests that need a recording or a
+     second model skip with a reason if the variable is unset or the file is missing.
+     `$env:FEHLERHEFT_TEST_AUDIO = "C:\Users\rich_\local\fehlerheft-eval-stt\01.m4a"` then
+     `$env:FEHLERHEFT_TEST_MODEL = "gemma4:12b"` then
+     `uv run pytest -m "gpu or ollama or tts" -rs` (`-rs` lists any skips and their reasons). To also test the review
+     handover, first set `$env:FEHLERHEFT_TEST_REVIEW_MODEL = "gemma4:26b"` (only if that model is pulled).
+  4. `uv run fehlerheft serve`. The console says the TTS server started; the browser opens at
+     `http://127.0.0.1:8765`. Allow the microphone when the browser asks.
+  5. In a second PowerShell window, run `nvidia-smi` once the first reply has played, and note the memory used
+     (NFR4: at most 16 GB).
+  6. On the start page, tick "Keep my recordings after the review starts". Start a session at your level with a
+     scenario and recasts on. Speak for about 15 minutes (aim for 20 or more turns) by holding "Hold to talk" (or
+     Space). Along the way, try each of these once:
+     - replay one of your turns, and correct one heard text;
+     - change the playback speed;
+     - "Repeat more slowly", "Say it more simply" and "Explain in English";
+     - hide the partner text, then show one reply;
+     - send one typed turn.
+  7. Open the Timing section on the session page. Note the end-to-end median and maximum (NFR3: median at most 3 s
+     from releasing the button to the start of the spoken reply) and the STT, LLM and TTS medians.
+  8. Press "End session". On the transcript page, replay one of your turns (audio is kept until the review starts),
+     make any last edits, press "Start review", and note the review time the review page shows (NFR5: at most
+     2 minutes). Accept or reject every mistake.
+  9. Check the audio folders. `C:\Users\rich_\AppData\Local\fehlerheft\Cache` is `user_cache_dir("fehlerheft",
+     appauthor=False)`, and `...\Local\fehlerheft` is the data folder.
+     - `Get-ChildItem "$env:LOCALAPPDATA\fehlerheft\Cache\audio" -Recurse` lists nothing for that session (the working
+       folder is gone).
+     - `Get-ChildItem "$env:LOCALAPPDATA\fehlerheft\audio" -Recurse` lists only `rec-*` files for that session (your
+       recordings, kept; no `reply-*` files). Note their extension (`.webm`, `.ogg` or `.mp4`).
+  10. Decode one kept browser recording with faster-whisper. This is the evidence that real `MediaRecorder` output
+      decodes (SPEC.md §3). Put one file's full path in the first line, then run the second:
+      `$rec = (Get-ChildItem "$env:LOCALAPPDATA\fehlerheft\audio" -Recurse -Filter "rec-*" | Select-Object -First 1).FullName`
+      `uv run python -c "import sys; from faster_whisper import decode_audio; a = decode_audio(sys.argv[1]); print(len(a) / 16000, 's decoded')" $rec`
+      It should print a length in seconds and no error.
+  11. Stop `serve` with Ctrl+C. Check that the TTS server stopped. It has stopped if either of these holds:
+      - `Invoke-WebRequest http://127.0.0.1:5000/health -TimeoutSec 3` fails (cannot connect);
+      - `Get-NetTCPConnection -LocalPort 5000 -State Listen -ErrorAction SilentlyContinue` prints nothing.
+
+      If the server is still answering, note it: the Piper process tree was orphaned.
+  12. Optional: turn "Keep my recordings" off again on the start page, and delete the kept folder if you don't want
+      the recordings: `Remove-Item "$env:LOCALAPPDATA\fehlerheft\audio" -Recurse`.
+  13. Tell the orchestrator:
+      - the hardware test result, and any skips;
+      - the end-to-end median and maximum, and the three stage medians;
+      - the `nvidia-smi` figure and the review time;
+      - whether the voice is good enough (keep Piper, or try Kokoro, per ADR-003);
+      - the kept recordings' extension and whether step 10 decoded;
+      - whether the TTS server stopped in step 11;
+      - anything in the browser that did not work (push-to-talk, autoplay, replay, speed, help).
+  14. Review the phase PR from `phase-2` to `main` when it is opened.
+- [ ] Task 6: Record the outcomes (NFR3, NFR4, NFR5). Waits on Task 5. Then the acceptance-verifier and the phase PR
+  to `main`.
+- [ ] **NEEDS YOU, later, owner-approved (not part of this phase's run):** once the phase PR is merged and the MVP is
+  accepted, approve archiving this spec per [`plan/README.md`](README.md): move `SPEC.md`, `plan.md` and `todo.md`
+  together into `plan/archive/<YYYY-MM>-mvp/`, set SPEC.md's status to `Done` and fill its Delivery section, and set
+  the PRD's Status to `Done` and fill its Delivery section (the PRD is edited only with your approval).
+
+### Outcomes
+
+| Task | Result | PR | Notes |
+|---|---|---|---|
+| Phase 2 Checkpoint 1, Tasks 1–6 | Not started | — | — |
+| Phase 2 Checkpoint 2, Tasks 1–6 | Not started | — | Record whether the uv launcher kills its child without our Job object (`tts` tests). |
+| Phase 2 Checkpoint 2, Task 7 | Done by the owner (2026-12-20): piper-tts 1.9.2 (`uv tool`), voice `de_DE-thorsten-high` in the default `voice_dir` | — | — |
+| Phase 2 Checkpoint 3, Tasks 1–4 | Not started | — | — |
+| Phase 2 Checkpoint 3, Tasks 5–6 | Not started | — | End-to-end median, stage medians, GPU memory, review time and voice verdict go here. |

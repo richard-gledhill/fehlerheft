@@ -219,3 +219,399 @@ Branch `feat/phase-1-review-memory`. One PR into `phase-1`.
   unattended run, after the Checkpoint 3 PR is merged.
 - Then the acceptance-verifier, the PR from `phase-1` to `main` (it fails the advisory branch-naming check, as in
   Phase 0), and stop.
+
+## Phase 2: Voice
+
+Goal (SPEC.md §8): the learner holds the Phase 1 conversation by voice. They hold push-to-talk, see and correct what
+was heard, replay their turn, and hear the partner's reply at the speed they choose, with spoken help. Each turn's
+stage times are stored and summarised. The live and review models never share VRAM, and `fehlerheft serve` starts
+everything. Exit = MVP: the acceptance-verifier passes all MVP requirements (SPEC.md §1). **NEEDS YOU**: one 15-minute
+voice session confirming latency, voice quality and review time, then review the phase PR. Archiving the spec comes
+later and needs the owner's approval.
+
+What exists to build on (checked on `phase-2` at planning time):
+
+- **Schema.** `turn.input_mode`, `audio_path`, `stt_ms`, `llm_ms` and `tts_ms`, plus `learner_profile.keep_audio`
+  and `playback_speed`, are all in migration 1. `Store.add_turn` already takes them, and `update_profile` already
+  validates `playback_speed > 0`.
+- **Transcriber.** `models.stt` has the `Transcriber` Protocol, `FasterWhisperTranscriber` (lazy model,
+  `unload()`, cuBLAS DLL registration on Windows) and `FakeTranscriber` in `tests/fakes.py`.
+- **Phase 0 measurements.** STT is 131 ms warm and 2.3 s cold. STT plus `gemma4:12b` has a median of 316 ms and uses
+  12.8 / 15.9 GB of GPU memory per `nvidia-smi` (`phase-0-spike-results.md`). **No TTS has been measured:**
+  `eval-live` times only STT and the LLM, and `doctor` only checks that something answers at `127.0.0.1:5000`. So
+  the NFR3 budget left for TTS, upload and the start of playback is about 2.7 s.
+- **Model unloading.** `web.reviews` unloads the live model when a review starts and the review model when it
+  finishes, but only when the two differ. Every request passes through the guard middleware in `web.app`, which
+  checks Host on all requests and Origin on state-changing ones.
+- **Help.** Phase 1 has two help commands, `explain` and `simpler` (`tutor.HELP_KINDS`), shown as buttons that
+  answer in text. Live calls pass no `keep_alive` (`tutor._ask`), so Ollama's 5-minute default applies.
+
+### Decisions for this phase
+
+- **Audio capture: `MediaRecorder`, not WAV** (SPEC.md §3). `static/ptt.js` (our own small script, no new vendored
+  JS) records with `MediaRecorder`. It picks the first type `MediaRecorder.isTypeSupported` accepts from
+  `audio/webm;codecs=opus` (Chrome, Edge), `audio/ogg;codecs=opus` (Firefox) and `audio/mp4` (Safari), and uploads
+  one file per turn.
+  - **Why not WAV:** a WAV encoder in JavaScript needs an AudioWorklet and sends uploads about 10× larger. The
+    faster-whisper decoder (PyAV, already installed) reads all three containers. Phase 0 proved `.m4a` and `.wav`
+    on the owner's machine. WebM and Ogg are **[Inf]** for now. The `gpu`-marked decode test in Checkpoint 1
+    Task 2 only shows that the decoder reads PyAV-encoded files of those types. Files from a real browser's
+    `MediaRecorder` may differ, for example WebM without a duration. The **[Test]** evidence is therefore the owner's
+    session (Checkpoint 3 Task 5): with keep-audio on, the kept browser recordings are decoded again with
+    faster-whisper and their container type is noted.
+  - **Upload:** `multipart/form-data`, field `audio`, sent to the existing `POST /sessions/{id}/turns` (SPEC.md §5.3:
+    "typed or audio"). A request with both `text` and `audio` gets 422.
+  - **Recording limits:** recording stops by itself at `max_recording_seconds` (default 60). A press shorter than
+    0.3 s is dropped in the browser and never uploaded.
+  - **Microphone access:** `getUserMedia` needs a secure context. `http://127.0.0.1` and `http://localhost` count as
+    secure ("potentially trustworthy" origins in the W3C Secure Contexts spec), so the microphone works without TLS.
+    `serve` always opens `127.0.0.1`, because the browser remembers microphone permission per origin. If the context
+    is not secure, or permission is denied, the page says why and the typed path still works (FR2.1).
+- **Push-to-talk (FR1.1).**
+  - A "Hold to talk" button records while pressed (pointer down to pointer up, pointer capture) and has
+    `aria-pressed`. Holding Space does the same when focus is not in a text field. Nothing ever records without a
+    press.
+  - While an upload is in flight the button is disabled, so a second turn cannot overlap.
+  - The upload is sent by `fetch` with `HX-Request: true`. The response is the `#conversation` fragment, which the
+    script swaps in and passes to `htmx.process`.
+- **Where audio files live (FR2.2, PRD QU-2; SPEC.md §2.4, §5.1 and §5.2 as updated by the owner).** Audio stays
+  until the review starts, so the learner can replay turns while making last edits on the transcript page. Then it is
+  deleted unless `keep_audio` is on. The `audio` module uses:
+  - **Working folder:** `<user cache dir>/audio/session-<id>/`, from
+    `platformdirs.user_cache_dir("fehlerheft", appauthor=False)`, as `config` already does for the data and config
+    folders. On Windows that is `C:\Users\<you>\AppData\Local\fehlerheft\Cache\audio\`. It stays the same across
+    restarts, so orphans can be found.
+  - **Kept folder:** `<data dir>/audio/session-<id>/`, used when `keep_audio` is on. On Windows that is
+    `C:\Users\<you>\AppData\Local\fehlerheft\audio\`.
+  - **Replay:** recordings (and partner audio) can be replayed while the session is `active` or `ended`.
+  - **Review start:** `start_review` (`web.reviews`) calls `audio.finish_session(session_id, keep)` once the session
+    has moved to `reviewing`. This happens before the review runs, and on a retry from `review_failed` there is
+    nothing left to delete. With `keep_audio` off it deletes the working folder. With it on, it moves the learner
+    recordings to the kept folder and deletes the rest, because partner audio can be made again. `end_session`
+    deletes nothing.
+  - **Database:** a new `Store.clear_audio_paths(session_id, keep_learner)` sets the deleted turns' `audio_path` to
+    NULL, so the database never points at a missing file.
+  - **Orphans:** `create_app` calls `audio.clean_orphans(store, keep)`. It runs `finish_session` on every working
+    folder whose session is neither `active` nor `ended`: that is, sessions in review or reviewed (the server
+    stopped between the review starting and the cleanup), and folders of unknown sessions. Active and ended sessions
+    keep their audio across a restart, because the learner can still continue or edit them.
+  - **Keep-audio toggle:** a checkbox on the start page, "Keep my recordings after the review starts", saved to the
+    profile like the recast setting. The value used is the one in force when the review starts.
+- **Audio file names and path safety.**
+  - **Names come from the server, never the client.** Recordings are `rec-<16 hex>.<ext>`
+    (`secrets.token_hex(8)`), with `<ext>` from the sniffed type. Partner audio is `reply-<turn id>.wav`, and its
+    help variants are `reply-<turn id>-slow.wav` and `reply-<turn id>-simpler.wav`.
+  - **What is stored:** `turn.audio_path` holds the bare file name, and `audio.path_for(session, name)` resolves it.
+    It accepts only names matching `^(rec-[0-9a-f]{16}|reply-\d+(-slow|-simpler)?)\.(webm|ogg|mp4|wav)$`, checks
+    that the resolved path is inside that session's folder (`Path.resolve().is_relative_to`), and otherwise raises
+    `AudioError`, which the route turns into 404.
+  - **Serving:** `GET /turns/{id}/audio` (SPEC.md §5.3) serves the turn's own files only, with an explicit media
+    type (from the extension) and `X-Content-Type-Options: nosniff`. The variant is a fixed query value (`slow` or
+    `simpler`), never a path.
+- **Upload validation (security).**
+  - **Origin and Host:** the guard middleware already covers the upload route. New tests confirm that a foreign
+    `Origin`, `Origin: null` and a foreign `Host` are refused on it.
+  - **Size, checked before the body is read:** a new check in the guard middleware applies to **every** request with
+    a `multipart/form-data` body, whatever its route. Any route with a form parameter makes FastAPI parse the
+    multipart body. It refuses a `Content-Length` over `audio.MAX_UPLOAD_BYTES` with 413, and a missing
+    `Content-Length` with 411. The limit is 8 MiB: about 4 minutes at 256 kbit/s, far above the 60 s cap. Browsers
+    always send a length for `FormData`. The check must happen before parsing because Starlette spools the whole
+    multipart body to disk before the route runs. `audio.save_upload` also stops reading at the limit, as a second
+    line of defence.
+  - **Type:** sniffed from magic bytes. WebM/Matroska starts with `1A 45 DF A3`, Ogg with `OggS`, MP4 has `ftyp` at
+    offset 4 and WAV is `RIFF....WAVE`. Anything else gets 415. The client's content type and file name are ignored.
+  - **Failed transcription:** a recording whose transcription fails, or comes back empty, is deleted and no turn is
+    stored. The learner sees "Nothing was heard, try again or type your turn".
+- **The voice turn (SPEC.md §5.2, FR1, FR2).**
+  1. Save and validate the upload.
+  2. Run `Transcriber.transcribe`, which gives `stt_ms`.
+  3. Store the learner turn with `input_mode='voice'`, `text_heard = text_final =` the transcript, `stt_ms` and
+     `audio_path`.
+  4. Get the partner's reply from `tutor.reply` (unchanged; it already sends `text_heard`), which gives `llm_ms`.
+  5. Synthesize the reply (Checkpoint 2), which gives `tts_ms` and the partner turn's `audio_path`.
+  6. Return the fragment.
+
+  The partner replies to the heard text and never waits for an edit (SPEC.md §2.5). The heard text is shown and
+  editable at once, through the existing `PATCH /turns/{id}`. Once edited, the turn also shows "Heard: …" so the
+  learner sees both versions (FR2). Typed turns stay as in Phase 1, and their replies are spoken too (FR1).
+  `FasterWhisperTranscriber.transcribe` takes a `threading.Lock`, because Starlette runs routes in a thread pool and
+  one CTranslate2 model should not be entered twice.
+- **`Synthesizer` seam (ADR-002, ADR-003).**
+  - **Protocol:** `Synthesizer.synthesize(text, *, length_scale=1.0) -> Synthesis(audio: bytes, elapsed_ms: float)`,
+    always WAV.
+  - **Adapter:** `HttpSynthesizer` (in `models/tts.py`, over `httpx`) sends `POST {tts_url}/synthesize` with JSON
+    `{"text", "voice", "length_scale"}`.
+  - **Piper's API, [Doc] per its docs fetched 2026-12-20** (`OHF-Voice/piper1-gpl`, `docs/API_HTTP.md`):
+    `POST /synthesize` returns WAV and `GET /health` returns `{"status": "healthy"}`. The module is
+    `piper_tts.http_server`, the default port is 5000 and the package is `piper-tts` 1.9.2, GPL-3.0-or-later, with
+    Windows wheels. The docs do not say which way `length_scale` works ("speaking speed; defaults to 1"), so
+    "larger = slower" is **[Inf]**. The `tts` test checks it by comparing WAV lengths, and the module docstring
+    records the evidence, as `models/chat.py` does for Ollama.
+  - **Errors:** connection, timeout, non-200 and a body that is not `RIFF…WAVE` all raise `ModelError` with a
+    readable message, the same error type the other seams use.
+  - **Text sent:** the text is cleaned of Markdown emphasis characters (`*`, `_`, `#`) before it is sent, because
+    gemma sometimes adds them.
+  - **Fake:** `FakeSynthesizer` in `tests/fakes.py` returns a minimal valid WAV and records `(text, length_scale)`.
+  - **No new Python dependency:** `httpx` is already used.
+- **Piper runs as a separate process on the CPU (ADR-003, NFR4).**
+  - **Not imported:** Fehlerheft never imports `piper_tts`.
+  - **Installed (owner, 2026-12-20):** `uv tool install "piper-tts[http]"` gave piper-tts 1.9.2. The voice
+    `de_DE-thorsten-high` (CC0, PRD constraints; 114 MB) is in `C:\Users\rich_\AppData\Local\fehlerheft\voices`, which
+    is the default `voice_dir` (`<data dir>/voices`). So the `tts` tests can run on this machine from Checkpoint 2 on.
+  - **No GPU:** Piper runs without `--cuda`, so it uses no VRAM and NFR4 involves only Whisper and the live model.
+  - **If NFR3 fails because of TTS:** the first remedy is the config value `tts_voice = "de_DE-thorsten-medium"`,
+    which is smaller and faster.
+- **Playback speed (FR1.5).**
+  - **How it works:** the browser applies it with `HTMLMediaElement.playbackRate` and `preservesPitch` (on by
+    default), so a change takes effect at once on every reply, including replays, without asking Piper again.
+  - **Range:** a slider from 0.5 to 1.5 in steps of 0.1 on the conversation page. It posts to `POST
+    /profile/playback-speed`, which validates the range (422 outside it) and saves `learner_profile.playback_speed`.
+  - **Why not Piper's `length_scale`:** that would re-synthesize every reply and add latency each time a speed is
+    set.
+- **Spoken help (FR1.4).** Phase 1's buttons stay, in this order: Repeat more slowly, Say it more simply, Explain in
+  English.
+  - **"Repeat more slowly"** is a new help kind, `slower`. It synthesizes the last partner turn again with
+    `length_scale = 1.5`, caches the result as `reply-<turn id>-slow.wav` and plays it. It is not a turn and calls
+    no language model. Piper's slower speech sounds more natural than a browser time-stretch below 0.75×.
+  - **"Say it more simply"** answers in German, so the answer is spoken as well as shown
+    (`reply-<turn id>-simpler.wav`).
+  - **"Explain in English"** is text only, because the Thorsten voice is German.
+  - **"Show the reply as text":** partner text is shown by default, as in Phase 1. A "Hide partner text" toggle
+    (stored in the browser's `localStorage`) hides it for listening practice, and each reply then has a "Show text"
+    button. This needs no schema change.
+  - **Autoplay:** browsers allow it after the learner has interacted with the page, which the push-to-talk press is.
+    If `audio.play()` is still refused (for example the opening line on a fresh page load), a Play button appears.
+  - **If TTS fails:** the reply is stored and shown as text, with "The voice is not available: …". The conversation
+    never stops because TTS is down.
+- **Latency instrumentation (NFR3).**
+  - **Server stages:** each stage's time is stored on its turn: `stt_ms` on the learner turn, `llm_ms` and `tts_ms`
+    on the partner turn. One INFO log line per turn gives all three.
+  - **End to end:** NFR3 is measured from releasing push-to-talk to the start of the spoken reply, which only the
+    browser can see. `ptt.js` measures it from the release (`pointerup` or `keyup`, `performance.now()`) to the
+    reply's `<audio>` `playing` event. It sends the result to `POST /turns/{id}/timing` (form field `reply_ms`, an
+    integer from 1 to 120000, partner turns that answered a voice turn, set once).
+  - **New column:** migration 2 adds `turn.reply_ms INTEGER` (nullable), as SPEC.md §4 now lists it.
+  - **Timing summary (SPEC.md §8):** a collapsible "Timing" section on `/sessions/{id}`, during and after the
+    session. It shows the number of voice turns and the median and maximum of STT, LLM and TTS. It shows the median
+    and maximum of end to end against the 3 s target (NFR3), and the time not covered by the stages (upload, decode,
+    playback start). Once reviewed, it also shows the review duration against 2 minutes (NFR5). The numbers come from
+    a small pure function, `web.media.timing_summary(turns, session)`, using `statistics.median`.
+- **VRAM handover (NFR4, FR7.1).** The `services` module takes over model loading and unloading from `web.reviews`.
+  - **Live phase:** at session start a background thread warms up Whisper (`Transcriber.load()`) and the live
+    model (`ChatModel.load(model, keep_alive)`, an empty `/api/chat` with `keep_alive`). This keeps the 2.3 s cold
+    STT and the LLM load out of the first turn. Live calls pass `keep_alive = live_keep_alive` (default `"30m"`, new
+    setting), so a long pause, such as one spent editing, does not unload the model at Ollama's 5-minute default and
+    make the next turn cold. Measured together they use 12.8 GB, under 16 GB.
+  - **Warm-up race:** a learner can end a session and start the review while the warm-up thread is still loading.
+    A late load would then put the live model back beside the review model. Two guards prevent this:
+    - `services` keeps the warm-up thread and a cancel `threading.Event`. `before_review` sets the event, then joins
+      the thread (timeout 60 s; on timeout it logs a warning and unloads anyway) before it unloads anything.
+      `before_review` runs at the start of the background review job (`web.reviews._run_review`), not in the
+      `start_review` request, so the request answers at once and the review page shows "reviewing" while it waits.
+    - The warm-up checks the event, and that the session is still `active`, before each load. It also checks
+      afterwards: if the session stopped being active during a load, it unloads what it just loaded.
+  - **Review start, when the review model differs:** unload the live model (as now) **and Whisper**
+    (`Transcriber.unload()`), so the review model, for example the `gemma4:26b` upgrade path in ADR-005, gets all
+    16 GB. When the models are the same (the default), nothing is unloaded: one model plus Whisper already fits.
+  - **After the review:** the review model is unloaded if it differs (as now). Whisper loads again at the next
+    session's warm-up.
+  - **Stop:** `serve` unloads the live model when it exits.
+  - **Protocol changes:** `Transcriber` gains `load()` and `unload()` (the adapter already has `unload`), and
+    `ChatModel` gains `load(model, keep_alive)`. The fakes record both.
+  - **Evidence:** `services.loaded_models(client, ollama_url)` reads `GET /api/ps` (reusing the parsing in
+    `eval_live`). A `gpu`- and `ollama`-marked test checks that after warm-up `nvidia-smi` shows at most 16 GB in use,
+    and that `/api/ps` reports `size_vram == size` for the live model. The second check matters because when Ollama
+    offloads part of a model to the CPU, `nvidia-smi` stays under 16 GB even though the model does not fit, as with
+    gemma4:26b in Phase 0. With a different review model configured, it also checks that after `before_review` the
+    live model is no longer in `/api/ps`.
+- **How `fehlerheft serve` starts everything (SPEC.md §5.4).** In order:
+  1. Load settings and open the store.
+  2. Check Ollama with `GET /api/tags`. If it is not answering, print the fix and carry on: Ollama runs as its own
+     app or service on Windows, and SPEC.md §5.4 asks `serve` to start only TTS and the web app.
+  3. `services.start_tts(settings)`:
+     1. **Clear a stale server of ours.** If `<cache dir>/tts.pid` exists, a previous `serve` did not stop cleanly,
+        for example because it was hard-killed. The file is JSON. It lists each process of the tree with its PID and
+        creation time (Windows `GetProcessTimes` via `ctypes`; Linux `/proc/<pid>/stat` start time):
+        - on Windows, the launcher and the interpreter serving the port;
+        - on Linux, the interpreter, plus its process group ID.
+
+        The stale-server stop is defined under "Stopping the whole Piper process tree" below. A PID that now belongs
+        to another process has a different creation time, so it never matches and is never touched. Then delete the
+        file.
+     2. **Reuse an external server.** If `GET {tts_url}/health` answers, use that server and never stop it.
+     3. **Otherwise start one.** Start the command: `tts_command` from config if set, else
+        `<uv tool dir>/piper-tts/{Scripts/python.exe|bin/python} -m piper_tts.http_server -m <tts_voice> --data-dir
+        <voice_dir> --host 127.0.0.1 --port <tts port>`. The tool folder comes from `uv tool dir`. The layout is
+        confirmed on the owner's machine (piper-tts 1.9.2 installed with `uv tool`), and the `tts` test checks it.
+        Always pass `--host 127.0.0.1` (NFR1): Piper's default host is not documented. Run it with
+        `subprocess.Popen`: an argument list, no shell, and the executable as an absolute path (the
+        `eval_live.probe_nvidia_smi` pattern, so `ruff` S603/S607 pass without `noqa`). Output goes to
+        `<data dir>/logs/tts.log`. Windows needs a suspended start, described below.
+     4. **Wait for it.** Poll `/health` until `tts_start_timeout_s` (default 30). Then write the pid file (step 1's
+        format). On Windows, the serving interpreter is found as the launcher's child, via a `CreateToolhelp32Snapshot`
+        process list whose parent PID is the launcher. If the launcher has no child, it is the interpreter itself.
+     5. **If Piper is missing or does not start,** print the reason and the `doctor` fix, and run without voice:
+        replies are text only, with a banner.
+  4. Build the app with `FasterWhisperTranscriber` (from the `whisper_*` settings) and `HttpSynthesizer`.
+  5. Run Uvicorn and open the browser.
+  6. On exit (a normal stop, Ctrl+C, or an error): `try/finally` stops a TTS server that `serve` started and deletes
+     the pid file, then unloads the live model.
+
+  `--no-tts` skips step 3. Process start, `uv tool dir`, the pid file, the process probes and health polling are
+  injected, so tests need no Piper.
+- **Stopping the whole Piper process tree.** On Windows, a `uv tool` `Scripts\python.exe` is a launcher that starts
+  the real interpreter as a child. `Popen.terminate()` ends only the launcher and can leave the server running on port
+  5000. So:
+  - **Windows: put the launcher in a kill-on-close Job object before it can start its child.** Assigning the job
+    after a normal `Popen` is too late, because the launcher may already have started the interpreter outside the
+    job. So `start_tts`:
+    1. creates the job: `CreateJobObjectW`, plus `SetInformationJobObject` with
+       `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`;
+    2. starts the launcher with `Popen(..., creationflags=CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP)`;
+    3. calls `AssignProcessToJobObject(job, process handle)`;
+    4. resumes it with `NtResumeProcess(process handle)` from `ntdll`. `subprocess` closes the main thread handle,
+       so `ResumeThread` is not available.
+
+    The child inherits the job. All calls are via `ctypes`, which is standard library; the platform code is guarded
+    by `sys.platform == "win32"` as constraints.md requires. If a call fails, the process is killed and
+    `ServiceError` is raised. If `NtResumeProcess` proves unusable, the alternative is to call `CreateProcessW`
+    directly via `ctypes` (suspended, assign, `ResumeThread` on its thread handle). `stop()` closes the job handle,
+    which kills the whole tree. If `serve` is hard-killed, Windows closes the handle and the tree dies too.
+  - **A stale server on Windows**, from a previous `serve` whose job did not kill the tree: a new `serve` cannot
+    reach the old job handle. So the stale-server step stops each process listed in the pid file that is alive with
+    a matching creation time. It goes interpreter first, then the launcher, with `OpenProcess(PROCESS_TERMINATE)` and
+    `TerminateProcess`, then waits up to 5 s for `/health` to stop answering. If `/health` still answers, the server
+    is not ours: it is logged and reused as an external server (step 3.2).
+  - **Linux:** start with `start_new_session=True` and stop with `os.killpg` on the recorded process group (SIGTERM,
+    wait 5 s, SIGKILL), both for our own `stop()` and for a stale server. `bin/python` in a uv tool environment is a
+    symlink, not a launcher, so the group holds the interpreter.
+  - **[Inf]: the job may not be needed.** CPython's venv launcher and uv's trampoline may already put their child in
+    a kill-on-close job of their own, which would make `terminate()` enough on its own. The Job object stays either
+    way, because it also covers a hard-killed `serve`. The `tts` tests decide whether the launchers do this, and the
+    implementer records the result in the `services` docstring and in the checkpoint's Outcomes row.
+  - **Proof:** `stop()` counts only when `/health` stops answering. The `tts` tests assert this after `stop()` and
+    after hard-killing a parent process. If they still show orphaning on Windows, the fallback is to start the real
+    interpreter the launcher would start (the `home` interpreter named in the tool environment's `pyvenv.cfg`, with
+    that environment's `site-packages`) instead of the launcher. The implementer reports which one was needed.
+- **Settings added** (to `config.Settings`, `_TEMPLATE` and the docs):
+  - **Checkpoint 1:** `whisper_model` (`large-v3-turbo`), `whisper_device` (`cuda`; `cpu` for Linux without a GPU,
+    NFR7), `whisper_compute_type` (`float16`), `max_recording_seconds` (60, 5–300), and the `cache_dir` folder.
+  - **Checkpoint 2:** `tts_url` (`http://127.0.0.1:5000`, host must be `127.0.0.1` or `localhost`, NFR1: partner
+    text goes to it), `tts_voice` (`de_DE-thorsten-high`), `voice_dir` (default `<data dir>/voices`), `tts_command`
+    (optional list of strings), `tts_start_timeout_s` (30).
+  - **Checkpoint 3:** `live_keep_alive` (`"30m"`).
+
+  `doctor`'s `--tts-url` and `--voice-file` options default to these settings, and `doctor.DEFAULT_TTS_URL` moves
+  into `config`.
+- **`doctor` in Phase 2.** TTS is now part of FR1 (Must), so these change:
+  - The voice file: missing goes from warn to **fail**.
+  - New: the Piper tool installed, **fail** if not.
+  - The TTS server not answering stays a warning, because `serve` starts it.
+  - Each fix prints the exact install or download command.
+- **New dependencies: none planned.**
+  - Python: `httpx` (TTS), PyAV via faster-whisper (decoding) and `python-multipart` (FastAPI's form parser, already
+    present) cover it. deptry's `python-multipart` exception still applies, because our code never imports it.
+  - JavaScript: `ptt.js` is our own MIT code, and HTMX stays as vendored.
+  - Piper (GPL-3.0-or-later, with espeak-ng embedded) is a separate `uv tool` install, never a project dependency
+    (ADR-003).
+  - If a task finds it needs a dependency, the implementer checks its licence (no GPL), Windows wheels and Python
+    3.15, as in Phase 1. The code-reviewer checks licences at each checkpoint (SPEC.md §10).
+- **The default `make test` stays hardware-free** (SPEC.md §7).
+  - **Fakes:** routes and flows use `FakeTranscriber`, `FakeChatModel` and `FakeSynthesizer`. Uploads in tests are
+    small byte strings with the right magic header, so no decoding happens.
+  - **Adapters:** `HttpSynthesizer` and `services` are tested with `httpx.MockTransport` and an injected
+    process-start function, and `audio` with `tmp_path`.
+  - **Hardware tests:** these are marked `gpu`, `ollama` or `tts` and excluded by `addopts`:
+    - decoding browser formats and transcribing them (`gpu`);
+    - Piper synthesis and `length_scale` direction (`tts`);
+    - starting and stopping the real Piper server (`tts`);
+    - the VRAM handover (`gpu` and `ollama`).
+  - **Who runs them:** the orchestrator runs them after a checkpoint merges when the local machine has the service
+    (as Phase 1 ran `eval-corrections` against the local Ollama). Piper and the voice are installed, so the `tts`
+    tests run after Checkpoint 2 merges. Anything the machine cannot run moves into the owner's run (Checkpoint 3
+    Task 5). Tests that need the owner's recording (`FEHLERHEFT_TEST_AUDIO`, for example
+    `C:\Users\rich_\local\fehlerheft-eval-stt\01.m4a`) or a second model (`FEHLERHEFT_TEST_REVIEW_MODEL`) skip with a
+    clear reason when the variable is unset or the file is missing. This follows the Phase 0 `gpu` test, and the
+    report lists the skips.
+  - **JavaScript:** there is no Node, so `ptt.js` is not unit-tested. Its contract (element ids, data attributes,
+    endpoints) is checked by template tests, and its behaviour by the owner's session. The script stays small, and
+    all decisions stay on the server.
+  - **Python 3.15:** CI keeps working, because nothing new imports faster-whisper at module level.
+- **Branches.** Phase branch `phase-2`. Checkpoints: `feat/phase-2-voice-turns`, `feat/phase-2-spoken-replies`,
+  `feat/phase-2-latency-serve`. The `phase-2` to `main` PR fails the advisory branch-naming check, as in Phases 0
+  and 1.
+
+### Proposals for the owner (all four approved 2026-12-20)
+
+Raised while writing this plan. The owner approved all four and applied them to SPEC.md and the PRD on `phase-2`
+(d931ae3).
+
+1. **Keep turn audio until the review starts, not until the session ends. Approved; this plan follows it.**
+   - **Why:** PRD QU-2 keeps audio "so the learner can replay a turn while correcting its transcript", and since
+     Phase 1 most correcting happens on the transcript page after "End session" (approved deviation D3).
+   - **Applied:** SPEC.md §5.1 and §5.2, and PRD FR2.2 and QU-2 (d931ae3).
+2. **Schema addition `turn.reply_ms`** (end-to-end NFR3 time measured in the browser, migration 2). **Approved and
+   applied** in SPEC.md §4.
+3. **Kept recordings live outside the one database file** (an NFR8 exception, opt-in). **Approved and applied** in
+   SPEC.md §2.4.
+4. **SPEC.md wording. Approved and applied:**
+   - §3: Ogg and MP4 uploads are accepted alongside WebM/Opus.
+   - §5.1: the working folder is under the user cache folder, and kept recordings move to the data folder.
+   - §2.6: Whisper is also unloaded when the review model differs.
+
+### Checkpoint 1: Voice turns
+
+Branch `feat/phase-2-voice-turns`. One PR into `phase-2`.
+
+| Task | What | Requirements | Check |
+|---|---|---|---|
+| 1 | **`audio` module.** `src/fehlerheft/audio.py`: `MAX_UPLOAD_BYTES`, `AudioError`, `sniff(head: bytes) -> str` (extension, or `AudioError`), `save_upload(stream, dirs, session_id) -> str` (reads in chunks, stops at the limit, sniffs, writes `rec-<hex>.<ext>` atomically, returns the name), `path_for(dirs, session, name)` (name regex plus containment check; the working folder while `active` or `ended`, the kept folder after), `finish_session(dirs, session_id, keep)` and `clean_orphans(dirs, store, keep)` per Decisions. Folders come from a small `AudioDirs(work, kept)` value built from settings: add `cache_dir`, the properties `audio_work_dir` and `audio_keep_dir`, and `max_recording_seconds` to `config.Settings`. `Store.clear_audio_paths(session_id, *, keep_learner)`. | FR2.2, NFR1, NFR8 | `tests/test_audio.py`: `test_sniff_known_containers_return_extension` (parametrized webm, ogg, mp4, wav), `test_sniff_unknown_bytes_raise`, `test_save_upload_over_limit_raises_leaves_no_file`, `test_path_for_unsafe_name_raises` (parametrized `../x.wav`, an absolute path, `rec-x.exe`, another session's file), `test_finish_session_keep_off_deletes_folder`, `test_finish_session_keep_on_moves_recordings_only`, `test_clean_orphans_spares_active_and_ended` (and finishes a `reviewing`, `reviewed` or unknown session's folder); a `tests/test_store.py` test for `clear_audio_paths`; `tests/test_config.py` tests for the new fields |
+| 2 | **Transcriber for live use.** The `Transcriber` Protocol gains `load()` and `unload()`. `FasterWhisperTranscriber` gains `load()` (builds the model now, for warm-up) and a `threading.Lock` around model creation and `transcribe`, and is built from the new `whisper_model`, `whisper_device` and `whisper_compute_type` settings (add them). `FakeTranscriber` records `load` and `unload`. A `gpu`-marked test, `test_faster_whisper_decodes_browser_formats`, encodes one second of a tone to `.webm` (Opus), `.ogg` (Opus) and `.mp4` (AAC) in `tmp_path` with PyAV and transcribes each without error. This shows the decoder handles the containers, but it is not evidence for real `MediaRecorder` output; that evidence comes from the owner's session (Checkpoint 3 Task 5). Runs after Task 1, because both tasks change `config.py` and `tests/test_config.py`. | FR1, FR7, NFR4 | `tests/test_models_stt.py` with an injected stand-in model: `test_faster_whisper_load_lazy_and_idempotent`, `test_faster_whisper_unload_then_transcribe_reloads`, `test_faster_whisper_concurrent_transcribe_serialised` (two threads; the stand-in records overlap); `uv run pytest -m gpu -k browser_formats`, run by the orchestrator if the machine has the GPU stack, otherwise in the owner's run |
+| 3 | **Voice upload route and guard.** `create_app(…, transcriber, audio_dirs)` (injected). `POST /sessions/{id}/turns` accepts `audio: UploadFile` or `text` (both → 422) and follows the voice turn in Decisions up to the partner's text reply. The guard middleware gets the multipart size check (413, 411) for **every** multipart request, before the body is read. An unknown type answers 415. On STT success the learner turn is stored with `input_mode='voice'`, `stt_ms` and `audio_path`; an empty transcript or an STT error deletes the file, stores no turn and shows a message. `serve` builds `FasterWhisperTranscriber` from settings. | FR1, FR2, NFR1 | `tests/test_web_sessions.py`: `test_add_turn_voice_stores_heard_text_stt_ms_audio`, `test_add_turn_voice_partner_replies_to_heard_text`, `test_add_turn_voice_and_text_together_rejected`, `test_add_turn_voice_unknown_type_refused` (415), `test_add_turn_voice_empty_transcript_stores_nothing`, `test_add_turn_voice_stt_error_deletes_file`, `test_add_turn_voice_foreign_origin_refused` (parametrized: foreign Origin, `null`, foreign Host); `tests/test_web.py`: `test_guard_multipart_oversize_refused_before_read` (413, on the turns route and on another form route; the route and transcriber are never called), `test_guard_multipart_missing_length_refused` (411), `test_guard_urlencoded_form_not_size_checked` |
+| 4 | **Replay and audio lifetime.** New `web/media.py`: `GET /turns/{id}/audio` (own files only, `nosniff`, 404 once deleted). `start_review` (`web.reviews`) calls `audio.finish_session` and `clear_audio_paths` after the session moves to `reviewing`; `end_session` deletes nothing. `create_app` calls `audio.clean_orphans`. The start page gets the keep-audio checkbox, saved like recasts. `_turn.html`: a learner voice turn shows `<audio controls preload="none">` while its file exists, on the conversation page and on the transcript page after "End session", and "Heard: …" once `text_final` differs from `text_heard`. | FR2, FR2.2, NFR1 | New `tests/test_web_media.py`: `test_turn_audio_serves_own_file_with_nosniff`, `test_turn_audio_replayable_after_end`, `test_turn_audio_after_review_start_not_found` (keep-audio off), `test_turn_audio_other_session_file_not_found`; `tests/test_web_reviews.py`: `test_start_review_keep_off_deletes_recordings`, `test_start_review_keep_on_keeps_recordings`, `test_end_session_keeps_audio`; `tests/test_web.py`: `test_create_app_cleans_orphan_audio`; `tests/test_web_sessions.py`: `test_start_session_saves_keep_audio`, `test_edit_voice_turn_shows_heard_and_final` |
+| 5 | **Push-to-talk in the browser.** `static/ptt.js` per Decisions: the MediaRecorder type choice, the hold button and Space key, auto-stop at `max_recording_seconds` (from a `data-` attribute), dropping presses under 0.3 s, the button disabled while uploading, `fetch` then swap then `htmx.process`, and messages for an insecure context, a denied microphone and an upload error. The conversation template gets a "Hold to talk" button (with `aria-pressed` and a recording indicator) beside the typed form, with the session's turn URL and limits in `data-` attributes. The script is loaded on the session page only. | FR1, FR1.1, FR2.1 | Template tests: `test_session_page_active_renders_push_to_talk` (button, `data-` attributes, script tag), `test_session_page_ended_has_no_push_to_talk`, the typed form still present; `static/ptt.js` is served and is in the wheel (`make build`). Its behaviour is checked in the owner's session (Checkpoint 3 Task 5) |
+| 6 | **Docs.** `docs/how-to-use.md` and the README Usage section: speaking a turn (hold the button or Space), allowing the microphone, correcting what was heard, replaying a turn (also on the transcript page until the review starts), the keep-audio option and where kept recordings go, and the new `whisper_*` and `max_recording_seconds` settings. `AGENTS.md`: `audio` exists now. `CONTEXT.md`: add **push-to-talk** and **recording** if they are new terms. | — | Docs only: `make docs-test` |
+
+### Checkpoint 2: Spoken replies
+
+Branch `feat/phase-2-spoken-replies`. One PR into `phase-2`.
+
+| Task | What | Requirements | Check |
+|---|---|---|---|
+| 1 | **`Synthesizer` seam.** `src/fehlerheft/models/tts.py`: `Synthesis`, the `Synthesizer` Protocol and `HttpSynthesizer` per Decisions (it closes a client it created, like `OllamaChatModel`, and is a context manager), exported from `fehlerheft.models`; `FakeSynthesizer` in `tests/fakes.py` (with `tests/test_fakes.py`). Settings `tts_url` (loopback only), `tts_voice`, `voice_dir`, `tts_command` and `tts_start_timeout_s`; `doctor.DEFAULT_TTS_URL` moves to `config`. The module docstring records the Piper API evidence (**[Doc]** 2026-12-20; the `length_scale` direction **[Inf]** until the `tts` test passes). | FR1, FR7, NFR1, NFR2 | `tests/test_models_tts.py` with `httpx.MockTransport`: `test_http_synthesizer_posts_text_voice_length_scale`, `test_http_synthesizer_strips_markdown_emphasis`, `test_http_synthesizer_non_wav_body_raises`, `test_http_synthesizer_unreachable_raises`, `test_http_synthesizer_timeout_raises`, `test_http_synthesizer_non_200_raises`; `tests/test_config.py`: `test_settings_non_loopback_tts_url_rejected`; `tts`-marked `test_http_synthesizer_real_server_returns_wav` and `test_http_synthesizer_larger_length_scale_longer` |
+| 2 | **`services`: the TTS server process.** `src/fehlerheft/services.py`: `tts_command(settings, uv_tool_dir)` (the config override, else the `uv tool` layout for the OS), `start_tts(settings, *, health, popen, win32, tool_dir, process_probe, pid_file, clock) -> TtsServer` per Decisions. It first stops a stale server of ours listed in `<cache dir>/tts.pid` (each PID matched by creation time; Windows `TerminateProcess` on the interpreter then the launcher; Linux `killpg`), then reuses a healthy external server. Otherwise it starts the process: on Windows suspended, assigned to a kill-on-close Job object, then resumed with `NtResumeProcess`; on Linux in a new session. It polls `/health`, writes the pid file (launcher and serving interpreter on Windows, found with a Toolhelp snapshot), and raises `ServiceError` naming the log file on timeout or early exit. `TtsServer.stop()` acts only on a process it started: it stops the whole tree (closes the job on Windows; `killpg` with SIGTERM then SIGKILL on Linux), deletes the pid file, and counts as done only once `/health` stops answering. The Windows API calls (`kernel32`, `ntdll`) sit behind a small injected `win32` object, so the order of the calls is unit-tested on any OS. The `services` docstring records whether the `tts` tests showed the uv launcher already kills its child on its own (**[Inf]** until then). | FR1, FR7, NFR1, NFR2, NFR7 | `tests/test_services.py` with injected `popen`, `win32` stand-in, health, process probe, pid file and clock: `test_start_tts_windows_assigns_job_before_resume` (the stand-in records `CREATE_SUSPENDED` in the creation flags, then the job created with kill-on-close, then assign, then resume, in that order), `test_start_tts_windows_assign_failure_kills_process`, `test_start_tts_reuses_healthy_server_never_stops_it`, `test_start_tts_starts_process_with_loopback_host`, `test_start_tts_writes_pid_file_with_launcher_and_child`, `test_start_tts_stale_pids_ours_terminated_first` (interpreter, then launcher), `test_start_tts_stale_pid_reused_by_other_process_untouched` (same PID, other creation time), `test_start_tts_stale_server_still_healthy_reused_as_external`, `test_start_tts_timeout_raises_and_stops_process`, `test_start_tts_early_exit_raises_with_log_path`, `test_tts_command_windows_and_linux_layout`, `test_tts_command_config_override`, `test_tts_server_stop_kills_tree_after_timeout`, `test_tts_server_stop_removes_pid_file`; `tts`-marked (Piper is installed on this machine): `test_start_tts_real_piper_stop_ends_health` (`/health` stops answering after `stop()`), `test_start_tts_hard_killed_parent_leaves_no_server` (a child Python process starts Piper and is killed; `/health` must stop answering within 10 s, or be stopped by the next `start_tts` through the pid file), `test_uv_launcher_terminate_alone_ends_server` (records the **[Inf]** result: whether `terminate()` without the job is enough) |
+| 3 | **`doctor` TTS checks.** `doctor`: the Piper tool installed (fail if not, with the `uv tool install` command), the voice file `voice_dir/<tts_voice>.onnx` (fail if missing, with the download command), the TTS server (warn when not answering: "`fehlerheft serve` starts it"). It uses `services.tts_command` to find the tool, so `doctor` and `serve` agree. The option defaults come from settings (`--tts-url`, `--voice-file`). | FR1, FR7, NFR2, NFR7 | `tests/test_doctor.py`: `test_check_piper_tool_installed_ok`, `test_check_piper_tool_missing_fails_with_install_fix`, `test_check_voice_file_missing_fails_with_download_fix`, `test_check_tts_server_down_warns_serve_starts_it`, `test_doctor_tts_options_default_from_settings`; after the merge, `uv run fehlerheft doctor` on this machine shows the Piper and voice lines as ok |
+| 4 | **Spoken replies and playback speed in the web app.** `create_app(…, synthesizer)`. Every partner line (the opening line, a reply, a retry) is synthesized once it is stored: `audio` writes `reply-<turn id>.wav`, and `Store.set_turn_audio(turn_id, audio_path, tts_ms)` records it (the turn id names the file, so this happens after the insert). A TTS error keeps the text and shows the message. `GET /turns/{id}/audio` serves partner audio too. `ptt.js` plays the newest partner reply at the profile's speed (`playbackRate`, `preservesPitch`), with a Play button when autoplay is refused, and each partner turn gets a replay button. `POST /profile/playback-speed` (0.5–1.5, else 422) and a slider on the conversation page. | FR1, FR1.5, FR2.2 | `test_add_turn_reply_synthesized_with_tts_ms_audio`, `test_start_session_opening_line_spoken`, `test_add_turn_tts_error_keeps_text_reply_and_message`, `test_add_turn_typed_reply_also_spoken`, `test_turn_audio_serves_partner_wav`, `test_playback_speed_saved_to_profile`, `test_playback_speed_out_of_range_rejected` (parametrized 0.4, 1.6, `fast`), `test_session_page_renders_playback_speed`, `test_start_review_keep_on_deletes_partner_audio`; a store test for `set_turn_audio` |
+| 5 | **Spoken help.** `tutor.HELP_KINDS` gains `slower`, which calls no model. `POST /sessions/{id}/help/slower` synthesizes the last partner turn with `length_scale=1.5` into `reply-<id>-slow.wav` (cached; served by `GET /turns/{id}/audio?variant=slow`) and returns the fragment with that audio set to play. The `simpler` answer is spoken too (`reply-<id>-simpler.wav`, `variant=simpler`, made again on each request because the answer changes); `explain` stays text only. The "Hide partner text" toggle with a "Show text" button per reply (`localStorage`). The button order follows Decisions. | FR1.4 | `test_help_slower_synthesizes_last_reply_slowly` (the fake records `length_scale=1.5`; no chat call), `test_help_slower_cached_on_second_request`, `test_help_slower_tts_down_shows_message`, `test_help_slower_without_reply_refused`, `test_help_simpler_answer_spoken`, `test_help_explain_not_spoken`, `test_turn_audio_unknown_variant_not_found`; template test for the hide-text toggle and the per-reply show button |
+| 6 | **Docs.** how-to-use and README Usage: installing Piper and the Thorsten voice (`uv tool install "piper-tts[http]"` and the download command into `voice_dir`), the `tts_*` and `voice_dir` settings, hearing replies, playback speed, "Repeat more slowly", hiding partner text, and the new `doctor` lines. `AGENTS.md`: `Synthesizer` and `HttpSynthesizer` exist, and `services` (the TTS part) exists. | — | Docs only: `make docs-test` |
+| 7 | **Done by the owner (2026-12-20): Piper and the voice installed.** `uv tool install "piper-tts[http]"` gave piper-tts 1.9.2, and `de_DE-thorsten-high` (114 MB) is in `C:\Users\rich_\AppData\Local\fehlerheft\voices`. After this checkpoint merges, the orchestrator runs `uv run pytest -m tts` on this machine. | FR1, NFR2 | After Task 3: `uv run fehlerheft doctor` shows the Piper and voice lines as ok |
+
+### Checkpoint 3: Latency, VRAM and `serve`
+
+Branch `feat/phase-2-latency-serve`. One PR into `phase-2`.
+
+| Task | What | Requirements | Check |
+|---|---|---|---|
+| 1 | **Latency instrumentation and the timing summary.** `store` migration 2: `turn.reply_ms`; `Store.set_reply_ms(turn_id, ms)` (only a partner turn that answered a voice turn, and only once). `POST /turns/{id}/timing` (form `reply_ms`, 1–120000, else 422; 409 if it is already set or the turn does not qualify). `ptt.js` measures from the release to `playing` and posts it. One INFO log line per voice turn with `stt_ms`, `llm_ms` and `tts_ms`. `web.media.timing_summary(turns, session)` (pure: counts; median and maximum per stage; end to end against 3 s; the unexplained remainder; the review duration against 2 minutes) and a "Timing" section on `/sessions/{id}`. | NFR3, NFR5 | `tests/test_store.py`: `test_migrate_v1_database_adds_reply_ms` (a Phase 1 database keeps its rows), `set_reply_ms` normal and refused paths; `tests/test_web_media.py`: `test_timing_summary_medians_and_max_per_stage`, `test_timing_summary_no_voice_turns_says_so`, `test_timing_summary_flags_median_over_3_s`, `test_timing_summary_includes_review_duration`, `test_turn_timing_stored_once`, `test_turn_timing_out_of_range_rejected`, `test_turn_timing_learner_turn_refused`; a template test for the Timing section |
+| 2 | **VRAM handover in `services`.** `ChatModel.load(model, keep_alive)` (the Protocol, `OllamaChatModel` and the fake). `tutor`'s live calls pass `keep_alive=settings.live_keep_alive` (new setting). `services.warm_up(transcriber, chat_model, settings, session_is_active)` (run on a background thread at session start, which `services` keeps with a cancel event; it checks the event and the session before and after each load, per Decisions; a failure is only logged), `services.before_review(…)` (sets the cancel event and joins the warm-up thread, then, if the review model differs, unloads the live model and Whisper; called at the start of the background review job `_run_review`, never in the `start_review` request, so the request does not block on the join), `services.after_review(…)` (unload the review model if it differs) and `services.loaded_models(client, ollama_url)` (`/api/ps`). `web.reviews` calls these instead of its own `_unload`. | NFR3, NFR4, FR7.1 | `tests/test_services.py`: `test_warm_up_loads_whisper_and_live_model`, `test_warm_up_failure_only_logged`, `test_before_review_waits_for_running_warm_up` (a stand-in load blocks on an event; the review's unloads come after the warm-up's loads), `tests/test_web_reviews.py`: `test_start_review_returns_before_warm_up_finishes` (the join runs in the review job, not the request), `test_warm_up_cancelled_skips_remaining_loads`, `test_warm_up_session_ended_during_load_unloads`, `test_before_review_other_model_unloads_live_and_whisper`, `test_before_review_same_model_unloads_nothing`, `test_after_review_unloads_review_model_when_different`, `test_loaded_models_parses_api_ps`; `tests/test_web_reviews.py` updated to check through the fakes; `tests/test_tutor.py`: the keep-alive is passed; `tests/test_models_chat.py`: `load` over `httpx.MockTransport`; `gpu`- and `ollama`-marked `test_live_phase_fits_16_gb_review_frees_live` (asserts `nvidia-smi` ≤ 16 GB **and** `size_vram == size` in `/api/ps` for the live model; with `FEHLERHEFT_TEST_REVIEW_MODEL` set to a model other than the live one it also checks the handover; without it, only the 16 GB part) |
+| 3 | **`fehlerheft serve` starts everything.** `web.serve` per Decisions: the Ollama check (a message, then carry on), `services.start_tts` unless `--no-tts` (on failure: a message, and text-only replies with a banner), building `FasterWhisperTranscriber` and `HttpSynthesizer`, running Uvicorn and opening the browser; `try/finally` stops a TTS process it started (the whole tree; pid file removed) and unloads the live model. Every starter is injected. | NFR3, NFR4, FR9, NFR7 | `tests/test_web.py`: `test_serve_starts_tts_then_server_stops_tts_on_exit`, `test_serve_server_error_still_stops_tts`, `test_serve_reuses_running_tts_leaves_it_running`, `test_serve_tts_start_failure_runs_text_only`, `test_serve_no_tts_skips_start`, `test_serve_ollama_down_prints_fix_continues`, `test_serve_unloads_live_model_on_exit`; `tests/test_cli.py` for `--no-tts` |
+| 4 | **Docs.** how-to-use and README Usage: what `serve` starts and stops, `--no-tts`, the Timing section and how to read it against NFR3, `live_keep_alive`, GPU memory use and the review handover. `AGENTS.md`: `services` and the `web` extensions (audio, push-to-talk, timing) exist now, and the Phase 2 entries leave the planned list. `docs/development/architecture/` if it describes the flows. | — | Docs only: `make docs-test` |
+| 5 | **NEEDS YOU: hardware tests and one 15-minute voice session.** Steps in `todo.md`. The owner runs the hardware tests the orchestrator could not, then a 15-minute voice session with keep-audio on, and reports: the end-to-end median and the per-stage medians from the Timing section (NFR3); GPU memory (NFR4) and the review time (NFR5); the voice quality (ADR-003: keep Piper or switch to Kokoro); the container type of the kept browser recordings and whether faster-whisper decodes them again, which is the **[Test]** evidence for the SPEC.md §3 decoding claim; that the TTS server stopped with `serve`; and anything that did not work in the browser. | FR1, FR1.1, FR1.4, FR1.5, FR2, FR2.2, NFR3, NFR4, NFR5 | The owner reports |
+| 6 | **Record the outcomes** (after Task 5). The owner's numbers go in `todo.md` Outcomes. If NFR3 fails and TTS takes most of the time, propose `tts_voice = "de_DE-thorsten-medium"` (a default change) or sentence-by-sentence synthesis as a follow-up; neither is built in this phase. Then the acceptance-verifier over all MVP requirements, and the phase PR to `main`. | NFR3, NFR4, NFR5 | Docs only |
+
+### Order and dependencies
+
+- Checkpoint 1: Task 1, then Task 2. They are sequential because both change `config.py` and `tests/test_config.py`.
+  Task 3 needs both; Task 4 needs Task 3; Task 5 needs Task 4 (both change the session templates); Task 6 last.
+  After the merge, the orchestrator runs the `gpu` decode test if the machine allows it.
+- Checkpoint 2: Task 1 first; Task 2 after Task 1 (settings); Task 3 after Task 2 (it uses `services.tts_command`);
+  Task 4 needs Task 1 and Checkpoint 1; Task 5 needs Task 4; Task 6 last. Task 7 is already done (Piper installed),
+  so after the merge the orchestrator runs `uv run pytest -m tts` on this machine.
+- Checkpoint 3: Task 1, then Task 2. They are sequential because both change `web/sessions.py` (the timing post,
+  and the warm-up at session start) and probably `create_app`. Task 3 needs Task 2 and Checkpoint 2 Task 2; Task 4
+  last. Task 5 stops the unattended run, after the Checkpoint 3 PR is merged; Task 6
+  follows the owner's report.
+- Then the acceptance-verifier (all MVP requirements, SPEC.md §1), the PR from `phase-2` to `main` (it fails the
+  advisory branch-naming check, as before), and stop. Archiving `SPEC.md`, `plan.md` and `todo.md` into
+  `plan/archive/` and setting the PRD's Status to `Done` come only after the owner has merged the phase PR and
+  approved them (the PRD is owner-edited).
