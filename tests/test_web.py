@@ -17,7 +17,7 @@ from fakes import FakeChatModel, FakeTranscriber
 from fastapi import FastAPI, Form, HTTPException, Request, Response, UploadFile
 from fastapi.testclient import TestClient
 
-from fehlerheft import audio, cli, config, web
+from fehlerheft import audio, cli, config, doctor, services, web
 from fehlerheft.store import Store, StoreError
 from fehlerheft.web import app as web_app
 
@@ -312,11 +312,51 @@ class _Runner:
         on_started()
 
 
+class _Tts:
+    """A stand-in TtsServer handle that records stop calls."""
+
+    def __init__(self, *, ours: bool) -> None:
+        self.started_by_us = ours
+        self.stops = 0
+
+    def stop(self) -> None:
+        if self.started_by_us:
+            self.stops += 1
+
+
+def _ollama_up(settings: config.Settings) -> list[doctor.CheckResult]:
+    return [doctor.CheckResult("Ollama", doctor.Status.OK, "up")]
+
+
+def _serve(
+    tmp_path: Path,
+    *,
+    chat: FakeChatModel | None = None,
+    start_tts: Callable[[config.Settings], object] | None = None,
+    runner: Callable[..., None] | None = None,
+    check_ollama: Callable[[config.Settings], list[doctor.CheckResult]] = _ollama_up,
+    no_tts: bool = False,
+    opened: list[str] | None = None,
+) -> int:
+    def no_start(settings: config.Settings) -> object:
+        msg = "start_tts must not be called"
+        raise AssertionError(msg)
+
+    return web.serve(
+        _settings(tmp_path),
+        no_tts=no_tts,
+        run_server=runner or _Runner(),
+        open_url=(opened if opened is not None else []).append,
+        start_tts=start_tts or no_start,
+        check_ollama=check_ollama,
+        chat_model=chat or FakeChatModel(),
+    )
+
+
 def test_serve_starts_app_and_opens_browser(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     runner = _Runner()
     opened: list[str] = []
-    settings = _settings(tmp_path)
-    assert web.serve(settings, run_server=runner, open_url=opened.append) == 0
+    assert _serve(tmp_path, runner=runner, no_tts=True, opened=opened) == 0
     assert runner.args == ("127.0.0.1", PORT)
     assert opened == [f"http://127.0.0.1:{PORT}/"]
     assert f"http://127.0.0.1:{PORT}/" in capsys.readouterr().out
@@ -325,7 +365,15 @@ def test_serve_starts_app_and_opens_browser(tmp_path: Path, capsys: pytest.Captu
 
 def test_serve_no_browser_does_not_open(tmp_path: Path) -> None:
     opened: list[str] = []
-    web.serve(_settings(tmp_path), open_browser=False, run_server=_Runner(), open_url=opened.append)
+    web.serve(
+        _settings(tmp_path),
+        open_browser=False,
+        no_tts=True,
+        run_server=_Runner(),
+        open_url=opened.append,
+        check_ollama=_ollama_up,
+        chat_model=FakeChatModel(),
+    )
     assert opened == []
 
 
@@ -335,6 +383,100 @@ def test_serve_unopenable_database_raises_store_error(tmp_path: Path) -> None:
     settings = config.Settings(database_path=blocker / "sub" / "x.db", config_dir=tmp_path, data_dir=tmp_path)
     with pytest.raises(StoreError):
         web.serve(settings, run_server=_Runner(), open_url=lambda url: None)
+
+
+def test_serve_starts_tts_then_server_stops_tts_on_exit(tmp_path: Path) -> None:
+    tts = _Tts(ours=True)
+    runner = _Runner()
+    stops_seen: list[int] = []
+
+    def run(app: FastAPI, host: str, port: int, on_started: Callable[[], None]) -> None:
+        stops_seen.append(tts.stops)
+        runner(app, host, port, on_started)
+
+    _serve(tmp_path, start_tts=lambda settings: tts, runner=run)
+    assert stops_seen == [0]
+    assert tts.stops == 1
+    assert runner.app is not None
+    assert runner.app.state.synthesizer is not None
+    assert runner.app.state.transcriber is not None
+    assert runner.app.state.notice is None
+
+
+def test_serve_server_error_still_stops_tts(tmp_path: Path) -> None:
+    tts = _Tts(ours=True)
+    chat = FakeChatModel()
+
+    def broken(app: FastAPI, host: str, port: int, on_started: Callable[[], None]) -> None:
+        msg = "port in use"
+        raise OSError(msg)
+
+    with pytest.raises(OSError, match="port in use"):
+        _serve(tmp_path, chat=chat, start_tts=lambda settings: tts, runner=broken)
+    assert tts.stops == 1
+    assert chat.unloaded == [config.Settings().live_model]
+
+
+def test_serve_reuses_running_tts_leaves_it_running(tmp_path: Path) -> None:
+    tts = _Tts(ours=False)
+    runner = _Runner()
+    _serve(tmp_path, start_tts=lambda settings: tts, runner=runner)
+    assert tts.stops == 0
+    assert runner.app is not None
+    assert runner.app.state.synthesizer is not None
+
+
+def test_serve_tts_start_failure_runs_text_only(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    def fail(settings: config.Settings) -> object:
+        msg = "Piper is not installed"
+        raise services.ServiceError(msg)
+
+    runner = _Runner()
+    assert _serve(tmp_path, start_tts=fail, runner=runner) == 0
+    assert "Piper is not installed" in capsys.readouterr().out
+    assert runner.app is not None
+    assert runner.app.state.synthesizer is None
+    page = TestClient(runner.app, base_url=LOCAL).get("/").text
+    assert web_app.TEXT_ONLY_NOTICE in page
+
+
+def test_serve_no_tts_skips_start(tmp_path: Path) -> None:
+    runner = _Runner()
+    _serve(tmp_path, no_tts=True, runner=runner)  # start_tts raises if called
+    assert runner.app is not None
+    assert runner.app.state.synthesizer is None
+    assert web_app.TEXT_ONLY_NOTICE in TestClient(runner.app, base_url=LOCAL).get("/").text
+
+
+def test_serve_ollama_down_prints_fix_continues(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    def down(settings: config.Settings) -> list[doctor.CheckResult]:
+        return [doctor.CheckResult("Ollama", doctor.Status.FAIL, "not reachable", "Start Ollama.")]
+
+    runner = _Runner()
+    assert _serve(tmp_path, no_tts=True, check_ollama=down, runner=runner) == 0
+    assert "Start Ollama." in capsys.readouterr().out
+    assert runner.app is not None
+
+
+def test_serve_unloads_live_model_on_exit(tmp_path: Path) -> None:
+    chat = FakeChatModel()
+    _serve(tmp_path, chat=chat, no_tts=True)
+    assert chat.unloaded == [config.Settings().live_model]
+
+
+def test_serve_unload_failure_is_only_logged(tmp_path: Path) -> None:
+    class Failing(FakeChatModel):
+        def unload(self, model: str) -> None:
+            msg = "gone"
+            raise RuntimeError(msg)
+
+    assert _serve(tmp_path, chat=Failing(), no_tts=True) == 0
+
+
+def test_default_ollama_check_reports_unreachable_server(tmp_path: Path) -> None:
+    settings = config.Settings(ollama_url="http://127.0.0.1:9", config_dir=tmp_path, data_dir=tmp_path)
+    results = web_app._check_ollama(settings)
+    assert results[0].status is doctor.Status.FAIL
 
 
 def test_run_uvicorn_calls_on_started_after_server_starts(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -371,18 +513,20 @@ def test_run_uvicorn_failed_start_never_calls_on_started(monkeypatch: pytest.Mon
 
 
 def test_main_serve_passes_no_browser(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    seen: list[bool] = []
+    seen: list[tuple[bool, bool]] = []
     monkeypatch.setattr(config.platformdirs, "user_config_dir", lambda *a, **k: str(tmp_path))
-    monkeypatch.setattr(web, "serve", lambda settings, *, open_browser: seen.append(open_browser) or 0)
+    monkeypatch.setattr(
+        web, "serve", lambda settings, *, open_browser, no_tts: seen.append((open_browser, no_tts)) or 0
+    )
     assert cli.main(["serve", "--no-browser"]) == 0
-    assert cli.main(["serve"]) == 0
-    assert seen == [False, True]
+    assert cli.main(["serve", "--no-tts"]) == 0
+    assert seen == [(False, False), (True, True)]
 
 
 def test_main_serve_database_error_exits_one(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    def fail(settings: config.Settings, *, open_browser: bool) -> int:
+    def fail(settings: config.Settings, *, open_browser: bool, no_tts: bool) -> int:
         raise StoreError(MESSAGE)
 
     monkeypatch.setattr(web, "serve", fail)

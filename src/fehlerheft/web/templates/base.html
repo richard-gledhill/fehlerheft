@@ -12,6 +12,7 @@
   <header><a href="{{ url_for('start_page') }}">Fehlerheft</a>
     <a href="{{ url_for('show_patterns') }}" class="nav">Patterns</a></header>
   <main>
+    {% if request.app.state.notice %}<p class="notice" role="status">{{ request.app.state.notice }}</p>{% endif %}
     <div id="flash" aria-live="polite"></div>
     {% block content %}{% endblock %}
   </main>
