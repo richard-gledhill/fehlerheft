@@ -7,16 +7,18 @@ from __future__ import annotations
 
 import re
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
 import pytest
 
-from fehlerheft import doctor
+from fehlerheft import cli, config, doctor
 from fehlerheft.doctor import CheckResult, Status
 from fehlerheft.models.chat import ModelError
 from fehlerheft.models.stt import DEFAULT_WHISPER_MODEL
+from fehlerheft.services import ServiceError
 
 # region Test helpers
 
@@ -27,6 +29,11 @@ _GPU_NAMES = [
     f"Whisper model {DEFAULT_WHISPER_MODEL}",
     "Piper voice file",
 ]
+_PIPER_NAMES = ["Piper tool"]
+
+
+def _piper(exe: Path) -> Callable[[], list[str]]:
+    return lambda: [str(exe), "-m", "piper_tts.http_server"]
 
 
 def _client(
@@ -160,6 +167,44 @@ def test_check_tts_unreachable_warns_not_fails() -> None:
     result = doctor.check_tts(_client(httpx.MockTransport(_refuse)), "http://x")
     assert result.status is Status.WARN
     assert result.fix
+
+
+def test_check_tts_server_down_warns_serve_starts_it() -> None:
+    result = doctor.check_tts(_client(httpx.MockTransport(_refuse)), "http://x")
+    assert result.status is Status.WARN
+    assert "fehlerheft serve" in result.fix
+
+
+# endregion
+
+# region check_piper_tool
+
+
+def test_check_piper_tool_installed_ok(tmp_path: Path) -> None:
+    exe = tmp_path / "python.exe"
+    exe.write_bytes(b"x")
+    assert doctor.check_piper_tool(_piper(exe)).status is Status.OK
+
+
+def test_check_piper_tool_missing_fails_with_install_fix(tmp_path: Path) -> None:
+    result = doctor.check_piper_tool(_piper(tmp_path / "missing.exe"))
+    assert result.status is Status.FAIL
+    assert 'uv tool install "piper-tts[http]"' in result.fix
+
+
+def test_check_piper_tool_uv_missing_fails_with_install_fix() -> None:
+    def no_uv() -> list[str]:
+        msg = "uv was not found"
+        raise ServiceError(msg)
+
+    result = doctor.check_piper_tool(no_uv)
+    assert result.status is Status.FAIL
+    assert "uv was not found" in result.detail
+    assert "uv tool install" in result.fix
+
+
+def test_check_piper_tool_command_on_path_ok() -> None:
+    assert doctor.check_piper_tool(lambda: [sys.executable]).status is Status.OK
 
 
 # endregion
@@ -362,14 +407,16 @@ def test_check_voice_file_present_ok(tmp_path: Path) -> None:
     assert doctor.check_voice_file(voice).status is Status.OK
 
 
-def test_check_voice_file_missing_warns(tmp_path: Path) -> None:
-    assert doctor.check_voice_file(tmp_path / "de.onnx").status is Status.WARN
+def test_check_voice_file_missing_fails_with_download_fix(tmp_path: Path) -> None:
+    result = doctor.check_voice_file(tmp_path / "de_DE-x.onnx")
+    assert result.status is Status.FAIL
+    assert "piper_tts.download_voices de_DE-x" in result.fix
+    assert str(tmp_path) in result.fix
 
 
-def test_check_voice_file_not_configured_warns() -> None:
-    result = doctor.check_voice_file(None)
-    assert result.status is Status.WARN
-    assert "not configured" in result.detail
+def test_default_voice_file_joins_voice_dir_and_voice(tmp_path: Path) -> None:
+    settings = config.Settings(voice_dir=tmp_path, tts_voice="v")
+    assert doctor.default_voice_file(settings) == tmp_path / "v.onnx"
 
 
 # endregion
@@ -378,14 +425,24 @@ def test_check_voice_file_not_configured_warns() -> None:
 
 
 def test_run_checks_lists_every_check_in_order() -> None:
-    results = doctor.run_checks(_client(tags=["m:1"]), "http://o", "http://t", ["m:1"])
+    results = doctor.run_checks(
+        _client(tags=["m:1"]), "http://o", "http://t", ["m:1"], piper_command=_piper(Path("none"))
+    )
     names = [r.name for r in results]
-    assert names == ["Python and platform", "Ollama", "Model m:1", "TTS server", "Disk space", *_GPU_NAMES]
+    assert names == [
+        "Python and platform",
+        "Ollama",
+        "Model m:1",
+        *_PIPER_NAMES,
+        "TTS server",
+        "Disk space",
+        *_GPU_NAMES,
+    ]
 
 
 def test_run_checks_no_models_checks_only_reachability() -> None:
-    names = [r.name for r in doctor.run_checks(_client())]
-    assert names == ["Python and platform", "Ollama", "TTS server", "Disk space", *_GPU_NAMES]
+    names = [r.name for r in doctor.run_checks(_client(), piper_command=_piper(Path("none")))]
+    assert names == ["Python and platform", "Ollama", *_PIPER_NAMES, "TTS server", "Disk space", *_GPU_NAMES]
 
 
 # endregion
@@ -445,6 +502,30 @@ def test_load_dll_non_windows_raises_os_error(monkeypatch: pytest.MonkeyPatch) -
 def test_load_dll_unknown_name_raises_os_error() -> None:
     with pytest.raises(OSError):
         doctor._load_dll("fehlerheft_no_such_library.dll")
+
+
+# endregion
+
+
+# region doctor options
+
+
+def test_doctor_tts_options_default_from_settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    (tmp_path / "config.toml").write_text(
+        'tts_url = "http://127.0.0.1:6000"\ntts_voice = "v1"\nvoice_dir = "' + tmp_path.as_posix() + '/vx"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(config.platformdirs, "user_config_dir", lambda *a, **k: str(tmp_path))
+    seen: list[tuple[object, ...]] = []
+
+    def fake_run(client: httpx.Client, *args: object) -> list[CheckResult]:
+        seen.append(args)
+        return []
+
+    monkeypatch.setattr(doctor, "run_checks", fake_run)
+    cli.main(["doctor"])
+    assert seen[0][1] == "http://127.0.0.1:6000"
+    assert seen[0][3] == tmp_path / "vx" / "v1.onnx"
 
 
 # endregion

@@ -12,7 +12,7 @@ import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from fehlerheft import config, doctor, eval_corrections, eval_live, eval_stt, store, web
+from fehlerheft import config, doctor, eval_corrections, eval_live, eval_stt, services, store, web
 from fehlerheft.models import FasterWhisperTranscriber, Think
 
 _THINK_CHOICES = ("off", "on", "low", "medium", "high")
@@ -71,14 +71,16 @@ def _build_parser() -> argparse.ArgumentParser:
 def _add_doctor(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p = sub.add_parser("doctor", help="check the local setup and print fixes")
     p.add_argument("--ollama-url", default=None, help="Ollama base URL (default: from config)")
-    p.add_argument("--tts-url", default=config.DEFAULT_TTS_URL, help="TTS server base URL (default: %(default)s)")
+    p.add_argument("--tts-url", default=None, help="TTS server base URL (default: from config)")
     p.add_argument(
         "--model",
         action="append",
         default=[],
         help="Ollama model that must be pulled (repeatable; default: the configured live and review models)",
     )
-    p.add_argument("--voice-file", type=Path, default=None, help="Piper voice file (.onnx) to look for")
+    p.add_argument(
+        "--voice-file", type=Path, default=None, help="Piper voice file (.onnx) to look for (default: from config)"
+    )
     p.set_defaults(func=_run_doctor)
 
 
@@ -87,7 +89,12 @@ def _run_doctor(args: argparse.Namespace) -> int:
     models = args.model or list(dict.fromkeys([settings.live_model, settings.review_model]))
     with doctor.make_client() as client:
         results = doctor.run_checks(
-            client, args.ollama_url or settings.ollama_url, args.tts_url, models, args.voice_file
+            client,
+            args.ollama_url or settings.ollama_url,
+            args.tts_url or settings.tts_url,
+            models,
+            args.voice_file or doctor.default_voice_file(settings),
+            lambda: services.tts_command(settings, services.uv_tool_dir()),
         )
     print(doctor.format_report(results))
     return 1 if doctor.has_failure(results) else 0
