@@ -84,7 +84,12 @@ def start_review(request: Request, session_id: int) -> Response:
             raise Refusal(409, msg)
         store.set_session_status(session_id, "reviewing", expected=_REVIEWABLE)  # a ConflictError answers 409
     if first_attempt:  # a retry has nothing left to delete
-        _finish_audio(request, session_id)
+        try:
+            _finish_audio(request, session_id)
+        except Exception:
+            _logger.exception("The audio of session %s could not be finished", session_id)
+            _fail(store, session_id, "the recordings could not be cleaned up; see the log")
+            return _go_to_review(request, session_id)
     if settings.review_model != settings.live_model:
         _unload(chat_model, settings.live_model)
     runner: ReviewRunner = request.app.state.review_runner

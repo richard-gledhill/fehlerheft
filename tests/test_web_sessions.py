@@ -1,6 +1,6 @@
 """Tests for the session routes: start, converse, edit, help, end.
 
-Covers: FR1, FR1.2, FR1.3, FR1.4, FR2, FR2.1, FR3.3, FR9, NFR1
+Covers: FR1, FR1.1, FR1.2, FR1.3, FR1.4, FR2, FR2.1, FR2.2, FR3.3, FR9, NFR1
 """
 
 from __future__ import annotations
@@ -297,7 +297,7 @@ def test_session_page_ended_has_no_push_to_talk(rig: Rig) -> None:
     assert "ptt.js" not in page
 
 
-def test_static_ptt_script_served_without_remote_urls(rig: Rig) -> None:
+def test_static_ptt_script_source_has_no_remote_urls_and_mime_order(rig: Rig) -> None:
     response = rig.client.get("/static/ptt.js")
 
     assert response.status_code == 200
@@ -497,6 +497,7 @@ def test_add_turn_voice_and_text_together_rejected(rig: Rig) -> None:
     assert response.status_code == 422
     assert rig.transcriber.paths == []
     assert len(rig.store.list_turns(session_id)) == 1
+    assert _recordings(rig) == []
     assert _recordings(rig) == []
 
 

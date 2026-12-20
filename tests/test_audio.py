@@ -155,6 +155,7 @@ def test_finish_session_keep_on_moves_recordings_only(tmp_path: Path) -> None:
     audio.finish_session(dirs, 1, keep=True)
     assert not (dirs.work / "session-1").exists()
     assert [p.name for p in (dirs.kept / "session-1").iterdir()] == [REC]
+    assert (dirs.kept / "session-1" / REC).read_bytes() == b"x"
 
 
 # endregion
@@ -190,6 +191,39 @@ def test_clean_orphans_finishes_reviewing_reviewed_and_unknown(tmp_path: Path) -
     assert (dirs.work / "other-folder").exists()
     turns = store.list_turns(reviewing.id)
     assert [t.audio_path for t in turns] == [None, learner.audio_path]
+
+
+def test_clean_orphans_keep_off_spares_paths_of_kept_recordings(tmp_path: Path) -> None:
+    dirs, store = _dirs(tmp_path), _store(tmp_path)
+    session = store.start_session(level="A2", scenario_key=None, live_model="m")
+    store.add_turn(session.id, role="learner", text="Hi", input_mode="voice", audio_path=REC)
+    store.end_session(session.id)
+    store.set_session_status(session.id, "reviewing", expected="ended")
+    _put(dirs.work / f"session-{session.id}", "reply-1.wav")
+    _put(dirs.kept / f"session-{session.id}", REC)
+    assert audio.clean_orphans(dirs, store, keep=False) == [session.id]
+    assert [t.audio_path for t in store.list_turns(session.id)] == [REC]
+    assert (dirs.kept / f"session-{session.id}" / REC).is_file()
+
+
+def test_clean_orphans_os_error_logged_and_other_folders_cleaned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    dirs, store = _dirs(tmp_path), _store(tmp_path)
+    _put(dirs.work / "session-998", REC)
+    _put(dirs.work / "session-999", REC)
+    real = audio.finish_session
+
+    def locked(dirs_: AudioDirs, session_id: int, keep: bool) -> None:
+        if session_id == 998:
+            msg = "locked"
+            raise PermissionError(msg)
+        real(dirs_, session_id, keep)
+
+    monkeypatch.setattr(audio, "finish_session", locked)
+    assert audio.clean_orphans(dirs, store, keep=False) == [999]
+    assert (dirs.work / "session-998").exists()
+    assert "Could not clean up the audio of session 998" in caplog.text
 
 
 def test_clean_orphans_missing_work_folder_returns_empty(tmp_path: Path) -> None:

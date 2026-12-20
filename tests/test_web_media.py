@@ -71,6 +71,7 @@ def test_turn_audio_serves_own_file_with_nosniff(rig: Rig) -> None:
     assert response.content == WAV
     assert response.headers["content-type"] == "audio/wav"
     assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["cross-origin-resource-policy"] == "same-origin"
 
 
 def test_turn_audio_replayable_after_end(rig: Rig) -> None:

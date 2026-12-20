@@ -212,18 +212,19 @@ class FasterWhisperTranscriber:
         if not audio_path.is_file():
             msg = f"Audio file not found: {audio_path}"
             raise ModelError(msg)
-        start = time.perf_counter()
         try:
             with self._lock:  # segments are produced lazily, so the text is joined inside the lock
+                start = time.perf_counter()  # after the wait for the lock, so a queued call is not billed for it
                 model = self._ensure_model()
                 segments, _info = model.transcribe(str(audio_path), language=self._language)
                 text = "".join(segment.text for segment in segments).strip()
+                elapsed_ms = (time.perf_counter() - start) * _MS_PER_S
         except ModelError:
             raise
         except Exception as exc:  # faster-whisper and CTranslate2 raise many unrelated types.
             msg = f"Transcription of {audio_path} failed: {exc}"
             raise ModelError(msg) from exc
-        return Transcription(text=text, elapsed_ms=(time.perf_counter() - start) * _MS_PER_S)
+        return Transcription(text=text, elapsed_ms=elapsed_ms)
 
     def unload(self) -> None:
         """Drop the model so its GPU memory can be freed (NFR4); waits for a running transcription to finish."""

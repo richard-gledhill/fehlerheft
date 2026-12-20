@@ -1,6 +1,6 @@
 """Tests for the review routes: run, decide, patterns, and the focus carried into the next session.
 
-Covers: FR3, FR3.2, FR4, FR4.1, FR4.2, FR7.1, NFR4, NFR5
+Covers: FR2.2, FR3, FR3.2, FR4, FR4.1, FR4.2, FR7.1, NFR1, NFR4, NFR5
 """
 
 from __future__ import annotations
@@ -636,6 +636,21 @@ def test_start_review_keep_on_keeps_recordings(tmp_path: Path) -> None:
     assert [t.audio_path for t in turns if t.role == "learner"] == ["rec-0123456789abcdef.wav"]
     assert [t.audio_path for t in turns if t.role == "partner"] == [None, None]
     assert rig.client.get(f"/turns/{turns[1].id}/audio").status_code == 200  # replayable from the kept folder
+
+
+def test_start_review_audio_cleanup_crash_marks_failed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    rig, session_id, _, _ = _voice_session(tmp_path, keep=False)
+
+    def boom(*args: object, **kwargs: object) -> None:
+        msg = "boom"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr("fehlerheft.web.reviews.audio.finish_session", boom)
+    _review(rig, session_id, _reply())
+
+    session = rig.store.get_session(session_id)
+    assert session.status == "review_failed"
+    assert "boom" not in (session.review_error or "")
 
 
 def test_end_session_keeps_audio(tmp_path: Path) -> None:

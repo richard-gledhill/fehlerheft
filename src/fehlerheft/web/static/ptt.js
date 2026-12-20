@@ -82,7 +82,6 @@
       recorder.start();
       var seconds = Number(button().dataset.pttMaxSeconds) || 60;
       pending.timer = window.setTimeout(stop, seconds * 1000);
-      if (pending.stopRequested) { stop(); }
     }).catch(function (error) {
       if (state === pending) { state = null; }
       setRecording(false);

@@ -29,7 +29,7 @@ router = APIRouter()
 
 @router.get("/turns/{turn_id}/audio", name="turn_audio")
 def turn_audio(request: Request, turn_id: int) -> Response:
-    """Serve the turn's own audio file with an explicit media type and ``nosniff``.
+    """Serve the turn's own audio file with an explicit media type, ``nosniff`` and a same-origin resource policy.
 
     Raises:
         Refusal: The turn has no audio, its name is not a valid audio name, or the file is gone (404).
@@ -45,7 +45,8 @@ def turn_audio(request: Request, turn_id: int) -> Response:
         raise Refusal(404, _NOT_FOUND) from error
     if not path.is_file():
         raise Refusal(404, _NOT_FOUND)
-    return FileResponse(path, media_type=_MEDIA_TYPES[path.suffix], headers={"X-Content-Type-Options": "nosniff"})
+    headers = {"X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin"}
+    return FileResponse(path, media_type=_MEDIA_TYPES[path.suffix], headers=headers)
 
 
 # endregion

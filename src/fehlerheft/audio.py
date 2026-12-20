@@ -180,6 +180,9 @@ def finish_session(dirs: AudioDirs, session_id: int, keep: bool) -> None:
 def clean_orphans(dirs: AudioDirs, store: Store, keep: bool) -> list[int]:
     """Finish every working folder whose session is neither active nor ended (or unknown) and clear its paths.
 
+    A folder that cannot be finished (for example a locked file on Windows) is logged and left for the next start.
+    Learner paths stay when their recordings are in the kept folder, even if ``keep`` is off now.
+
     Args:
         dirs: The audio roots.
         store: The database, to look up each session's status.
@@ -204,9 +207,15 @@ def clean_orphans(dirs: AudioDirs, store: Store, keep: bool) -> list[int]:
             known = False
         if in_use:
             continue
-        finish_session(dirs, session_id, keep)
+        try:
+            finish_session(dirs, session_id, keep)
+        except OSError:  # a locked file must not stop the app from starting
+            _logger.exception("Could not clean up the audio of session %d", session_id)
+            continue
         if known:
-            store.clear_audio_paths(session_id, keep_learner=keep)
+            # Recordings already in the kept folder stay on disk, so their paths must stay too (NFR8).
+            kept_exists = _session_folder(dirs.kept, session_id).is_dir()
+            store.clear_audio_paths(session_id, keep_learner=keep or kept_exists)
         _logger.info("Cleaned up audio of session %d", session_id)
         cleaned.append(session_id)
     return cleaned

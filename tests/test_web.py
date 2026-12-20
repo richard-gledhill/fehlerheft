@@ -1,6 +1,6 @@
 """Tests for the web app foundation and the ``serve`` command.
 
-Covers: FR9, NFR1, NFR2, NFR7
+Covers: FR2.2, FR9, NFR1, NFR2, NFR7
 """
 
 from __future__ import annotations
