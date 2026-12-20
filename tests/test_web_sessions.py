@@ -968,11 +968,14 @@ def test_add_turn_review_starts_during_save_leaves_no_file(rig: Rig, monkeypatch
         return name
 
     monkeypatch.setattr(audio, "save_reply", save_then_review_starts)
+    folder = rig.audio_dir / f"session-{session_id}"
+    for opening_audio in folder.glob("*"):  # so the discarded reply is the only file the folder ever holds
+        opening_audio.unlink()
     rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Ein Kaffee"}, headers=HTMX)
 
     partner = rig.store.list_turns(session_id)[-1]
     assert partner.audio_path is None
-    assert list((rig.audio_dir / f"session-{session_id}").glob(f"reply-{partner.id}*")) == []
+    assert not folder.exists()
 
 
 def test_add_turn_store_refuses_audio_file_deleted(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -101,7 +101,7 @@ def test_store_reopen_is_idempotent_and_keeps_data(tmp_path: Path) -> None:
     reopened = Store(store.path)
     assert reopened.get_profile().level == "B1"
     with sqlite3.connect(store.path) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == len(store_module._MIGRATIONS)
 
 
 def test_store_newer_schema_raises(tmp_path: Path) -> None:
@@ -144,7 +144,7 @@ def test_store_failing_migration_leaves_no_partial_schema(tmp_path: Path, monkey
     with sqlite3.connect(store.path) as conn:
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         assert "half_done" not in tables
-        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 1
+        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 2
 
 
 def test_store_constraint_violation_raises_store_error(tmp_path: Path) -> None:
@@ -277,6 +277,85 @@ def test_set_turn_audio_records_name_and_tts_ms(tmp_path: Path) -> None:
     assert (updated.audio_path, updated.tts_ms) == (f"reply-{turn.id}.wav", 350)
     with pytest.raises(NotFoundError):
         store.set_turn_audio(404, "reply-404.wav", 1)
+
+
+def test_migrate_v1_database_adds_reply_ms(tmp_path: Path) -> None:
+    path = tmp_path / "data" / "old.db"
+    path.parent.mkdir()
+    with sqlite3.connect(path) as conn:
+        conn.execute("CREATE TABLE schema_version (version INTEGER NOT NULL)")
+        for statement in store_module._MIGRATIONS[0]:
+            conn.execute(statement)
+        conn.execute("INSERT INTO schema_version (version) VALUES (1)")
+        conn.execute(
+            "INSERT INTO session (level, live_model, status, started_at) VALUES ('A2', 'm', 'active', '2026-01-01')"
+        )
+        conn.execute(
+            "INSERT INTO turn (session_id, idx, role, text_final, input_mode, created_at) "
+            "VALUES (1, 0, 'partner', 'Hallo', 'typed', '2026-01-01')"
+        )
+
+    store = Store(path)
+
+    assert [t.text_final for t in store.list_turns(1)] == ["Hallo"]
+    assert store.list_turns(1)[0].reply_ms is None
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == len(store_module._MIGRATIONS)
+
+
+def _voice_exchange(store: Store) -> tuple[int, int]:
+    """Return the ids of a spoken learner turn and the partner reply to it."""
+    session = store.start_session(level="A2", scenario_key=None, live_model="m")
+    store.add_turn(session.id, role="partner", text="Hallo")
+    learner = store.add_turn(session.id, role="learner", text="Ich bin Anna", input_mode="voice")
+    reply = store.add_turn(session.id, role="partner", text="Schön")
+    return learner.id, reply.id
+
+
+def test_set_reply_ms_records_reply_to_voice_turn(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _learner, reply = _voice_exchange(store)
+
+    store.set_reply_ms(reply, 1800)
+
+    assert store.get_turn(reply).reply_ms == 1800
+
+
+def test_set_reply_ms_second_value_refused_first_kept(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _learner, reply = _voice_exchange(store)
+    store.set_reply_ms(reply, 1800)
+
+    with pytest.raises(ConflictError, match="already"):
+        store.set_reply_ms(reply, 900)
+
+    assert store.get_turn(reply).reply_ms == 1800
+
+
+def test_set_reply_ms_learner_turn_and_opening_refused(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    learner, reply = _voice_exchange(store)
+
+    with pytest.raises(ConflictError):
+        store.set_reply_ms(learner, 1000)
+    with pytest.raises(ConflictError):
+        store.set_reply_ms(reply - 2, 1000)  # the opening line answers no turn
+
+
+def test_set_reply_ms_reply_to_typed_turn_refused(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    session = store.start_session(level="A2", scenario_key=None, live_model="m")
+    store.add_turn(session.id, role="partner", text="Hallo")
+    store.add_turn(session.id, role="learner", text="Hallo", input_mode="typed")
+    reply = store.add_turn(session.id, role="partner", text="Schön")
+
+    with pytest.raises(ConflictError):
+        store.set_reply_ms(reply.id, 1000)
+
+
+def test_set_reply_ms_unknown_turn_not_found(tmp_path: Path) -> None:
+    with pytest.raises(NotFoundError):
+        _store(tmp_path).set_reply_ms(404, 1000)
 
 
 def test_set_turn_audio_session_reviewing_refuses(tmp_path: Path) -> None:

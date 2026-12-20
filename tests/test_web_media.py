@@ -1,6 +1,6 @@
 """Tests for the replay route: ``GET /turns/{id}/audio``.
 
-Covers: FR1.5, FR2, FR2.2, NFR1
+Covers: FR1.5, FR2, FR2.2, NFR1, NFR3, NFR5
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from fehlerheft import config, web
 from fehlerheft.audio import AudioDirs
 from fehlerheft.store import Session, Store, Turn
+from fehlerheft.web.media import timing_summary
 
 # region Test helpers
 
@@ -55,6 +56,21 @@ def rig(tmp_path: Path) -> Rig:
 
 def _session(rig: Rig) -> Session:
     return rig.store.start_session(level="A2", scenario_key=None, live_model="m")
+
+
+def _exchange(
+    rig: Rig, session: Session, *, stt: int | None, llm: int | None, tts: int | None, reply: int | None = None
+) -> Turn:
+    """Store a spoken learner turn and the partner's reply to it; return the reply."""
+    rig.store.add_turn(session.id, role="learner", text="Hallo", input_mode="voice", stt_ms=stt)
+    partner = rig.store.add_turn(session.id, role="partner", text="Hallo!", llm_ms=llm, tts_ms=tts)
+    if reply is not None:
+        rig.store.set_reply_ms(partner.id, reply)
+    return rig.store.get_turn(partner.id)
+
+
+def _summary(rig: Rig, session: Session):
+    return timing_summary(rig.store.list_turns(session.id), rig.store.get_session(session.id))
 
 
 # endregion
@@ -203,6 +219,125 @@ def test_session_page_renders_playback_speed(rig: Rig) -> None:
     assert 'min="0.5" max="1.5"' in page.text
     assert 'value="0.7"' in page.text
     assert "/profile/playback-speed" in page.text
+
+
+# endregion
+
+# region timing_summary
+
+
+def test_timing_summary_medians_and_max_per_stage(rig: Rig) -> None:
+    session = _session(rig)
+    _exchange(rig, session, stt=400, llm=1000, tts=500, reply=2500)
+    _exchange(rig, session, stt=600, llm=3000, tts=700, reply=4500)
+
+    summary = _summary(rig, session)
+
+    assert summary.voice_turns == 2
+    assert (summary.stt.median_ms, summary.stt.max_ms) == (500, 600)
+    assert (summary.llm.median_ms, summary.llm.max_ms) == (2000, 3000)
+    assert (summary.tts.median_ms, summary.tts.max_ms) == (600, 700)
+    assert (summary.end_to_end.median_ms, summary.end_to_end.max_ms) == (3500, 4500)
+    assert (summary.unexplained.median_ms, summary.unexplained.max_ms) == (400, 600)  # 600 and 200
+
+
+def test_timing_summary_no_voice_turns_says_so(rig: Rig) -> None:
+    session = _session(rig)
+    rig.store.add_turn(session.id, role="partner", text="Hallo", llm_ms=900)
+    rig.store.add_turn(session.id, role="learner", text="Hallo", input_mode="typed")
+
+    summary = _summary(rig, session)
+
+    assert summary.voice_turns == 0
+    assert summary.stt is summary.end_to_end is summary.unexplained is None
+    assert summary.end_to_end_over_target is False
+    assert "Timing" not in rig.client.get(f"/sessions/{session.id}").text
+
+
+def test_timing_summary_flags_median_over_3_s(rig: Rig) -> None:
+    session = _session(rig)
+    _exchange(rig, session, stt=1, llm=1, tts=1, reply=3001)
+    assert _summary(rig, session).end_to_end_over_target is True
+
+    other = _session(rig)
+    _exchange(rig, other, stt=1, llm=1, tts=1, reply=3000)
+    assert _summary(rig, other).end_to_end_over_target is False
+
+
+def test_timing_summary_includes_review_duration(rig: Rig) -> None:
+    session = _session(rig)
+    rig.store.end_session(session.id)
+    rig.store.set_session_status(session.id, "reviewing", expected="ended")
+    started = rig.store.get_session(session.id).review_started_at
+    assert started is not None
+    assert _summary(rig, session).review_ms is None  # still running
+
+    rig.store.set_session_status(session.id, "reviewed", expected="reviewing")
+    summary = _summary(rig, session)
+
+    assert summary.review_ms is not None
+    assert summary.review_over_target is False
+
+
+# endregion
+
+# region POST /turns/{id}/timing
+
+
+def test_turn_timing_stored_once(rig: Rig) -> None:
+    reply = _exchange(rig, _session(rig), stt=1, llm=1, tts=1)
+
+    first = rig.client.post(f"/turns/{reply.id}/timing", data={"reply_ms": "1800"}, headers=ORIGIN)
+    second = rig.client.post(f"/turns/{reply.id}/timing", data={"reply_ms": "900"}, headers=ORIGIN)
+
+    assert (first.status_code, second.status_code) == (204, 409)
+    assert rig.store.get_turn(reply.id).reply_ms == 1800
+
+
+@pytest.mark.parametrize("value", ["0", "-5", "120001", "soon", ""])
+def test_turn_timing_out_of_range_rejected(rig: Rig, value: str) -> None:
+    reply = _exchange(rig, _session(rig), stt=1, llm=1, tts=1)
+
+    response = rig.client.post(f"/turns/{reply.id}/timing", data={"reply_ms": value}, headers=ORIGIN)
+
+    assert response.status_code == 422
+    assert rig.store.get_turn(reply.id).reply_ms is None
+
+
+def test_turn_timing_learner_turn_refused(rig: Rig) -> None:
+    turn = rig.voice_turn(_session(rig))
+
+    response = rig.client.post(f"/turns/{turn.id}/timing", data={"reply_ms": "1000"}, headers=ORIGIN)
+
+    assert response.status_code == 409
+    assert rig.store.get_turn(turn.id).reply_ms is None
+
+
+def test_turn_timing_unknown_turn_not_found(rig: Rig) -> None:
+    assert rig.client.post("/turns/404/timing", data={"reply_ms": "1000"}, headers=ORIGIN).status_code == 404
+
+
+def test_turn_timing_foreign_origin_refused(rig: Rig) -> None:
+    reply = _exchange(rig, _session(rig), stt=1, llm=1, tts=1)
+
+    response = rig.client.post(
+        f"/turns/{reply.id}/timing", data={"reply_ms": "1000"}, headers={"Origin": "http://evil.example"}
+    )
+
+    assert response.status_code == 403
+    assert rig.store.get_turn(reply.id).reply_ms is None
+
+
+def test_session_page_renders_timing_section(rig: Rig) -> None:
+    session = _session(rig)
+    _exchange(rig, session, stt=400, llm=1000, tts=500, reply=3500)
+
+    page = rig.client.get(f"/sessions/{session.id}").text
+
+    assert '<details class="timing">' in page
+    assert "1 spoken turn." in page
+    assert "End to end median is 3.5 s against the 3 s target" in page
+    assert "over the target" in page
 
 
 # endregion
