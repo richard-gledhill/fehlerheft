@@ -10,8 +10,9 @@ from pathlib import Path
 import httpx
 import pytest
 
-from fehlerheft import cli, config, doctor
+from fehlerheft import cli, config, doctor, eval_live, eval_stt
 from fehlerheft.doctor import CheckResult, Status
+from fehlerheft.models import FasterWhisperTranscriber
 
 # region Test helpers
 
@@ -111,6 +112,50 @@ def test_main_doctor_help_lists_options(capsys: pytest.CaptureFixture[str]) -> N
     assert "--ollama-url" in out
     assert "--model" in out
     assert "--voice-file" in out
+
+
+def _record_from_settings(monkeypatch: pytest.MonkeyPatch) -> list[config.Settings]:
+    """Make ``from_settings`` record the settings it was given and return a real, unloaded adapter."""
+    seen: list[config.Settings] = []
+    real = FasterWhisperTranscriber.from_settings
+
+    def record(settings: config.Settings) -> FasterWhisperTranscriber:
+        seen.append(settings)
+        return real(settings)
+
+    monkeypatch.setattr(FasterWhisperTranscriber, "from_settings", staticmethod(record))
+    return seen
+
+
+def test_main_eval_stt_transcriber_from_whisper_settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("FEHLERHEFT_WHISPER_MODEL", "tiny")
+    seen = _record_from_settings(monkeypatch)
+    received: list[object] = []
+
+    def fake_evaluate(folder: Path, transcriber: object = None) -> eval_stt.Report:
+        received.append(transcriber)
+        return eval_stt.Report()
+
+    monkeypatch.setattr(eval_stt, "evaluate", fake_evaluate)
+    cli.main(["eval-stt", str(tmp_path)])
+    assert [s.whisper_model for s in seen] == ["tiny"]
+    assert isinstance(received[0], FasterWhisperTranscriber)
+
+
+def test_main_eval_live_transcriber_from_whisper_settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("FEHLERHEFT_WHISPER_MODEL", "tiny")
+    seen = _record_from_settings(monkeypatch)
+    received: list[eval_live.Seams | None] = []
+
+    def fake_evaluate(*args: object, seams: eval_live.Seams | None = None, **kwargs: object) -> eval_live.Report:
+        received.append(seams)
+        return eval_live.Report()
+
+    monkeypatch.setattr(eval_live, "evaluate", fake_evaluate)
+    cli.main(["eval-live", str(tmp_path)])
+    assert [s.whisper_model for s in seen] == ["tiny"]
+    assert received[0] is not None
+    assert isinstance(received[0].transcriber, FasterWhisperTranscriber)
 
 
 # endregion

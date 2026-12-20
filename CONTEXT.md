@@ -34,6 +34,14 @@ _Avoid_: Chat, lesson, call
 One utterance in a session, spoken or typed, by either the learner or the partner.
 _Avoid_: Message, line, exchange (an exchange is a learner turn plus the partner's reply)
 
+**Push-to-talk**:
+How the learner speaks a turn: they hold a button (or Space) while they speak and release it to send the recording.
+_Avoid_: Dictation, voice mode
+
+**Recording**:
+The audio of one spoken learner turn, kept in the session's working folder until the review starts, then deleted unless the learner keeps their recordings.
+_Avoid_: Clip, upload (the upload is how it arrives)
+
 **Heard text**:
 What speech-to-text produced from a learner's spoken turn, kept unchanged.
 _Avoid_: Transcript (when the edited version is meant), raw text

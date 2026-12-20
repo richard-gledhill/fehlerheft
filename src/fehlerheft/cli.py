@@ -13,7 +13,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from fehlerheft import config, doctor, eval_corrections, eval_live, eval_stt, store, web
-from fehlerheft.models import Think
+from fehlerheft.models import FasterWhisperTranscriber, Think
 
 _THINK_CHOICES = ("off", "on", "low", "medium", "high")
 
@@ -101,7 +101,8 @@ def _add_eval_stt(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
 
 
 def _run_eval_stt(args: argparse.Namespace) -> int:
-    report = eval_stt.evaluate(args.folder)
+    transcriber = FasterWhisperTranscriber.from_settings(_settings())
+    report = eval_stt.evaluate(args.folder, transcriber)
     print(eval_stt.format_report(report))
     if args.json is not None:
         args.json.write_text(eval_stt.to_json(report), encoding="utf-8")
@@ -129,6 +130,7 @@ def _run_eval_live(args: argparse.Namespace) -> int:
         turns=args.turns,
         ollama_url=args.ollama_url or settings.ollama_url,
         think=_think_value(args.think, settings.think),
+        seams=eval_live.Seams(transcriber=FasterWhisperTranscriber.from_settings(settings)),
     )
     print(eval_live.format_report(report, args.turns))
     if args.json is not None:

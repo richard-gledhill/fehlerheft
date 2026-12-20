@@ -97,11 +97,17 @@ file, the default. An invalid value is reported with the setting's name and the 
 | `port` | `8765` | Port of the local web server. |
 | `database_path` | the user data folder | The SQLite file with your sessions and mistakes. |
 | `language` | `de` | Target language, a folder name under `languages/`. |
+| `whisper_model` | `large-v3-turbo` | The faster-whisper model that turns your speech into text (downloaded on first use). |
+| `whisper_device` | `cuda` | `cuda` (NVIDIA GPU) or `cpu`. Use `cpu` where there is no NVIDIA GPU; it is slower. |
+| `whisper_compute_type` | `float16` | The CTranslate2 compute type, for example `float16` on a GPU or `int8` on a CPU. |
+| `max_recording_seconds` | `60` | The longest push-to-talk recording, 5 to 300 seconds; the browser stops it by itself. |
+| `cache_dir` | the user cache folder | Where recordings wait until the review starts (in its `audio` folder). Safe to delete. |
 
 The server always binds to `127.0.0.1` (nothing is reachable from the network), so `host` is not changeable: any other
 value is rejected. The model defaults, `gemma4:12b` for both roles with thinking off, come from the Phase 0
 measurements ([ADR-005](https://github.com/richard-gledhill/fehlerheft/blob/main/docs/development/adr/ADR-005-live-and-review-models.md)).
-`doctor`, `eval-live` and `eval-corrections` use these settings for any option you leave out.
+`doctor`, `eval-stt`, `eval-live` and `eval-corrections` use these settings for any option you leave out
+(`eval-stt` and `eval-live` build their speech-to-text model from the `whisper_*` settings).
 
 ### Edit the mistake categories and conversation scenarios
 
@@ -131,27 +137,47 @@ uv run fehlerheft serve [--no-browser]
 you pass `--no-browser`. It never listens on the network, and it refuses requests that did not come from its own
 address. Stop it with Ctrl+C. Ollama must be running with the live model pulled (`fehlerheft doctor` checks this).
 
-### Hold a typed session
+### Hold a session
 
-The conversation is typed for now; speaking arrives in a later phase. Ending a session leads to its review, described
-in the next section.
+You can speak your turns or type them. Ending a session leads to its review, described in the next section.
 
-1. **Start.** On the start page choose your level (A1, A2 or B1), a scenario or free chat, and whether the partner
-   repeats your sentences correctly (recasts, on by default). Press "Start session". The partner opens the
+1. **Start.** On the start page choose your level (A1, A2 or B1), a scenario or free chat, whether the partner
+   repeats your sentences correctly (recasts, on by default), and whether to keep your recordings (see
+   [Keep or delete your recordings](#keep-or-delete-your-recordings)). Press "Start session". The partner opens the
    conversation in German at your level, in character for the scenario. Only one session can be active at a time;
    the start page offers to continue it.
-2. **Type your turns.** Write German in "Your turn" and press "Send". The partner answers the text you sent. If the
-   model fails or times out, your turn is kept and an error is shown: press "Try again" to ask for the answer again
-   (the same button appears if the opening line failed).
-3. **Edit a turn.** Each of your turns has its own text box. Correct it and press "Save" if you meant to write
-   something else. An edit never changes the conversation or triggers a new reply: the partner has already answered
-   what you sent. It only changes the text the review will read.
-4. **Ask for help.** After a partner reply, "Explain in English" gives a short English explanation of the reply and
+2. **Speak your turns.** Hold the "Hold to talk" button, or hold Space, while you speak, and let go when you are
+   done. The first time, your browser asks to use the microphone: allow it for this page (`http://127.0.0.1` counts
+   as a secure page, so the browser offers the choice). The recording stops by itself after `max_recording_seconds`.
+   A press shorter than a third of a second is ignored. Your recording is turned into text on your computer, and
+   the partner answers the text it heard. If the microphone is blocked or unavailable, a message says so; you can
+   always type instead.
+3. **Or type.** Write German in "Your turn" and press "Send". If the model fails or times out, your turn is kept and
+   an error is shown: press "Try again" to ask for the answer again (the same button appears if the opening line
+   failed).
+4. **Check and correct what was heard.** Each of your turns has its own text box. Speech-to-text can hear something
+   other than what you said; correct the text and press "Save" if so (or if you meant to write something else). The
+   turn then shows "Heard: ..." with what the computer first heard, next to your corrected text. An edit never
+   changes the conversation or triggers a new reply: the partner has already answered what was heard. It only
+   changes the text the review will read, so correct the text to what you actually said.
+5. **Replay a turn.** A spoken turn has a player ("Replay your turn") on the conversation page and on the
+   transcript page, until the review starts (or for good, if you keep your recordings). A typed turn has no audio.
+6. **Ask for help.** After a partner reply, "Explain in English" gives a short English explanation of the reply and
    "Say it more simply" restates it in easier German. The answer appears under the conversation and is not a turn,
    so it is not stored in the transcript or reviewed.
-5. **End the session.** "End session" opens the transcript page, where you can make last edits to your turns before
+7. **End the session.** "End session" opens the transcript page, where you can make last edits to your turns before
    starting the review (see below). Once the review has started, turns can no longer be edited, so every proposed
    mistake still matches the text that was reviewed.
+
+### Keep or delete your recordings
+
+While a session runs, and after you end it, your recordings wait in the `audio` folder inside `cache_dir`, one folder
+per session. When you press "Start review", that folder is deleted, so the replay players disappear, unless
+"Keep my recordings after the review starts" was ticked on the start page. Then your recordings (not the partner's
+audio) are moved to an `audio` folder in the user data folder (`fehlerheft config` prints it), one folder per session,
+and stay replayable from the transcript. The choice is remembered for the next session. Ending a session deletes
+nothing. A recording from a session that was never ended is cleaned up the next time the app starts. Nothing is ever
+uploaded: recordings stay on your computer.
 
 ### Review a session
 
