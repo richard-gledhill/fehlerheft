@@ -164,18 +164,18 @@ Owner decisions (2026-12-20; plan.md "Proposals for the owner"): all four approv
 
 ### Checkpoint 2: Spoken replies (`feat/phase-2-spoken-replies`)
 
-- [ ] Task 1: `Synthesizer` seam: `HttpSynthesizer`, `FakeSynthesizer`, `tts_*` settings (FR1, FR7, NFR1, NFR2).
-- [ ] Task 2: `services`: start, check and stop the Piper server. The whole process tree is covered: on Windows a
+- [x] Task 1: `Synthesizer` seam: `HttpSynthesizer`, `FakeSynthesizer`, `tts_*` settings (FR1, FR7, NFR1, NFR2).
+- [x] Task 2: `services`: start, check and stop the Piper server. The whole process tree is covered: on Windows a
   suspended start, assigned to a kill-on-close Job object, then resumed; on Linux a process group. A pid file lists
   the launcher and the interpreter, for a hard-killed `serve` (FR1, FR7, NFR1, NFR2, NFR7).
-- [ ] Task 3: `doctor` TTS checks: Piper tool, voice file, TTS server (FR1, FR7, NFR2, NFR7).
-- [ ] Task 4: Spoken replies, partner replay and playback speed (FR1, FR1.5, FR2.2).
-- [ ] Task 5: Spoken help: repeat more slowly, spoken "simpler", hide or show partner text (FR1.4).
-- [ ] Task 6: Docs for installing Piper and the voice, spoken replies, playback speed and help.
+- [x] Task 3: `doctor` TTS checks: Piper tool, voice file, TTS server (FR1, FR7, NFR2, NFR7).
+- [x] Task 4: Spoken replies, partner replay and playback speed (FR1, FR1.5, FR2.2).
+- [x] Task 5: Spoken help: repeat more slowly, spoken "simpler", hide or show partner text (FR1.4).
+- [x] Task 6: Docs for installing Piper and the voice, spoken replies, playback speed and help.
 - [x] Task 7: Piper and the German voice installed by the owner (2026-12-20). `uv tool install "piper-tts[http]"` gave
   piper-tts 1.9.2, and `de_DE-thorsten-high` (114 MB) is in `C:\Users\rich_\AppData\Local\fehlerheft\voices`, the
   default `voice_dir`.
-- [ ] After merge: the orchestrator runs `uv run pytest -m tts` on this machine, including the tests that check the
+- [x] After merge: the orchestrator runs `uv run pytest -m tts` on this machine, including the tests that check the
   server stops (after `stop()` and after a hard-killed parent), and records whether the uv launcher already kills
   its child without our Job object (the **[Inf]** in plan.md). Then `uv run fehlerheft doctor` should show the Piper
   and voice lines as ok.
@@ -254,7 +254,7 @@ Owner decisions (2026-12-20; plan.md "Proposals for the owner"): all four approv
 | Task | Result | PR | Notes |
 |---|---|---|---|
 | Phase 2 Checkpoint 1, Tasks 1–6 | Done: `audio` module, transcriber load/unload and whisper settings, voice upload with the multipart size guard, replay and recordings deleted at review start unless kept, push-to-talk (`ptt.js`), docs; 1078 tests, 99.56% coverage | #18 | `gpu` browser-format decode test passed 3/3 here (PyAV-encoded; real `MediaRecorder` evidence comes from the owner session). Tests now run with cache, data and config folders under `tmp_path` and no stray `FEHLERHEFT_*` variables. `ptt.js` has no unit tests (no Node); its behaviour is checked in the owner session. |
-| Phase 2 Checkpoint 2, Tasks 1–6 | Not started | — | Record whether the uv launcher kills its child without our Job object (`tts` tests). |
+| Phase 2 Checkpoint 2, Tasks 1–6 | Done: `Synthesizer` seam and `HttpSynthesizer`, `services` (Piper start, check and stop with the whole process tree; pid file for a hard-killed `serve`), `doctor` TTS checks, spoken replies with replay and playback speed, spoken help (repeat more slowly, spoken simpler, hide partner text), docs; 1174 tests, 97.4% coverage | #19 | `tts` tests on this machine pass: synthesis about 150–215 ms per sentence; `length_scale` 1.5 is about 1.4× longer; `/health` stops after `stop()` and after a hard-killed parent. **[Test]**: the uv launcher already kills its child on `terminate()`; the Job object stays for a hard-killed `serve`. `serve` does not start Piper yet (Checkpoint 3). Follow-ups for CP3 Task 1: remove an empty work folder after a discarded reply, comment the status re-checks in `_save_reply`, set the hide-text class from the stored value. |
 | Phase 2 Checkpoint 2, Task 7 | Done by the orchestrator with the owner's approval (2026-12-20): piper-tts 1.9.2 (`uv tool`), voice `de_DE-thorsten-high` in the default `voice_dir` | — | — |
 | Phase 2 Checkpoint 3, Tasks 1–4 | Not started | — | — |
 | Phase 2 Checkpoint 3, Tasks 5–6 | Not started | — | End-to-end median, stage medians, GPU memory, review time and voice verdict go here. |
