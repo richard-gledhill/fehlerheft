@@ -54,8 +54,8 @@ enforces it. Agents can't edit either file (the guard hook blocks it): change th
   services: no network or GPU, Ollama, TTS server or microphone (hardware tests are marked gpu, ollama or tts and excluded by default) in the suite.
 - Lay test files out as described under Module layout.
 - Name tests `test_<subject>_<scenario>_<result>`, in the present tense:
-  - `<subject>` is the function, class, command or behaviour under test (`review_turn`, `OllamaChatModel`, `doctor`), 
-    so 
+  - `<subject>` is the function, class, command or behaviour under test (`review_turn`, `OllamaChatModel`, `doctor`),
+    so
     `pytest -k` and a failure's node id say what broke.
   - Leave out articles and filler (a, an, the, is, are, can, be, that, should) and keep it to about 50 characters
     after `test_`.
