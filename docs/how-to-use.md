@@ -90,6 +90,7 @@ file, the default. An invalid value is reported with the setting's name and the 
 | `live_model` | `gemma4:12b` | The conversation partner's model. |
 | `review_model` | `gemma4:12b` | The model that reviews a finished session. |
 | `think` | `false` | Thinking mode for both models: `false`, `true`, or a level (`"low"`, `"medium"`, `"high"`). |
+| `live_keep_alive` | `30m` | How long Ollama keeps the live model loaded after a call (for example `30m`, `1h` or `-1` for always), so a long pause in a session does not unload it. |
 | `review_threshold` | `0.7` | Minimum confidence (0 to 1) for a proposed mistake to be shown. |
 | `focus_count` | `3` | Focus patterns given to each session. |
 | `mastery_threshold` | `3` | Correct uses since the last mistake that master a pattern. |
@@ -135,12 +136,28 @@ and the problem.
 ### Start the web app with `serve`
 
 ```bash
-uv run fehlerheft serve [--no-browser]
+uv run fehlerheft serve [--no-browser] [--no-tts]
 ```
 
-`serve` starts the app on `127.0.0.1` at the configured `port` (default 8765) and opens it in your browser unless
-you pass `--no-browser`. It never listens on the network, and it refuses requests that did not come from its own
-address. Stop it with Ctrl+C. Ollama must be running with the live model pulled (`fehlerheft doctor` checks this).
+`serve` starts everything a session needs and opens the app in your browser unless you pass `--no-browser`:
+
+- **The web app** on `127.0.0.1` at the configured `port` (default 8765). It never listens on the network, and it
+  refuses requests that did not come from its own address.
+- **Ollama is only checked.** It runs as its own app, so `serve` does not start it. If it is not reachable, or the
+  live model is not pulled, `serve` prints what to fix and carries on; replies then fail with a readable message
+  until Ollama is up (`fehlerheft doctor` checks this too).
+- **Piper, the voice server.** If a server already answers at `tts_url`, `serve` uses it and leaves it running when
+  you stop. Otherwise it starts Piper itself and stops it again when you stop `serve`.
+- **Text only, if the voice cannot start.** If Piper cannot start (not installed, the voice file is missing, or it
+  does not answer within `tts_start_timeout_s`), `serve` prints the reason and carries on. The app then shows
+  "Voice is off: replies are shown as text only." and you can still type or speak your turns and read the replies.
+  Run `fehlerheft doctor` for the fix.
+- **`--no-tts`** does the same on purpose: `serve` does not start or use a voice server, and replies are text only.
+  Use it when you do not want the voice, or to save the memory Piper uses.
+
+Stop it with Ctrl+C. On the way out `serve` stops the Piper server it started (the whole process tree, and its
+`tts.pid` file in the cache folder is removed) and asks Ollama to unload the live model, which frees GPU memory.
+If `serve` was killed without stopping Piper, the next `serve` finds and stops that stale server first.
 
 ### Install Piper and the Thorsten voice
 
@@ -155,9 +172,8 @@ uv tool run --from "piper-tts[http]" python -m piper_tts.download_voices de_DE-t
 ```
 
 `fehlerheft doctor` checks both and prints the download command with your own `voice_dir` filled in if the voice
-file is missing. **Status:** `fehlerheft serve` does not start Piper or speak replies yet; that is Phase 2
-Checkpoint 3. Until then a real session shows the partner's replies as text only, and "Repeat more slowly" and
-"Say it more simply" report that the voice is not available. The steps below describe the finished behaviour.
+file is missing. `fehlerheft serve` starts and stops the Piper server for you (see
+[Start the web app with `serve`](#start-the-web-app-with-serve)), so you do not run it yourself.
 
 ### Hear the partner
 
@@ -203,6 +219,31 @@ You can speak your turns or type them. Ending a session leads to its review, des
 7. **End the session.** "End session" opens the transcript page, where you can make last edits to your turns before
    starting the review (see below). Once the review has started, turns can no longer be edited, so every proposed
    mistake still matches the text that was reviewed.
+
+### Read the Timing section and GPU memory
+
+**Timing.** After at least one spoken turn, the conversation and transcript pages have a "Timing" section. It shows
+the median and the longest time for each stage of a spoken turn, from you letting go of the button to the partner's
+voice starting:
+
+- **Speech to text**: turning your recording into text.
+- **Partner reply (model)**: the language model writing the reply.
+- **Voice (text to speech)**: Piper making the audio.
+- **End to end**: measured in your browser, from letting go of the button to the reply starting to play.
+- **Not covered above**: end to end minus the three stages, that is the upload, decoding and playback start.
+
+The requirement (NFR3) is a median of at most 3 seconds from the end of your speech to the start of the reply's
+audio; the section says "within the target" or "over the target" for the end-to-end median. If it is over, the stage
+rows show where the time goes. Only spoken turns are counted: a stage with no measurement (for example when the voice failed) shows "no data". Once
+a review has run, the section also shows how long it took against the 2 minute target (NFR5).
+
+**GPU memory.** When a session starts, `serve` loads the speech-to-text model and the live model in the background, so
+your first turn is not slow, and Ollama keeps the live model loaded for `live_keep_alive` (default 30 minutes) after
+each call. Speech-to-text, the live model and Piper must fit in 16 GB together (NFR4). With the default settings
+(`gemma4:12b` for both roles) the review uses the model that is already loaded and nothing is unloaded. If
+`review_model` is a different model, then when you start a review, the live model and the speech-to-text model are
+unloaded first, the review model runs alone, and it is unloaded when the review finishes; the next session loads the
+live model again, which makes its first turn slower. You cannot start a new session while a review runs.
 
 ### Keep or delete your recordings
 

@@ -11,8 +11,7 @@ It runs entirely on your own computer: no audio, transcript or mistake data leav
 
 > **Status: early development.** The requirements are agreed and the technical spec for the first release is
 > written. Typed and spoken turns, the mistake review and the patterns page work in the local web app
-> (`fehlerheft serve`). Spoken replies are built but `serve` does not start the voice yet (that arrives with the next
-> checkpoint of Phase 2), so for now the partner's replies are shown as text. See [Usage](#usage).
+> (`fehlerheft serve`), which also starts the voice server so the partner's replies are spoken. See [Usage](#usage).
 
 - **GitHub repository**: <https://github.com/richard-gledhill/fehlerheft/>
 - **Requirements**: [speaking-tutor PRD](https://github.com/richard-gledhill/fehlerheft/blob/main/docs/development/requirements/speaking-tutor-prd.md)
@@ -149,9 +148,7 @@ default command that starts the server) and `tts_start_timeout_s` settings are i
 
 Once the voice is running, each partner reply is spoken (with a "Replay" button) and the conversation page has a
 "Playback speed" slider (0.5 to 1.5, remembered), "Repeat more slowly", "Say it more simply" (spoken as well as
-shown), "Explain in English" (text only) and "Hide partner text" for listening practice. **Not wired yet:** `serve`
-does not start or connect to Piper until Phase 2 Checkpoint 3, so these voice features do not appear in a real session
-yet; the services and checks are built and tested.
+shown), "Explain in English" (text only) and "Hide partner text" for listening practice.
 
 Check your local setup:
 
@@ -193,8 +190,20 @@ see the same guide):
 uv run fehlerheft eval-corrections --model NAME [--model NAME2 ...] [--data PATH] [--threshold 0.7] [--think off|on|low|medium|high] [--out PATH] [--json PATH]
 ```
 
-`serve` will also start and stop the Piper server for you (Phase 2 Checkpoint 3, not built yet). Until then it starts
-only the web app.
+Start the app:
+
+```bash
+uv run fehlerheft serve [--no-browser] [--no-tts]
+```
+
+`serve` runs the web app on `127.0.0.1`, checks that Ollama is reachable (it does not start it), starts the Piper
+server (or reuses one that is already running) and opens your browser. Stop it with Ctrl+C: it stops the Piper server
+it started and unloads the live model. If Piper cannot start, the app runs with text-only replies and says so;
+`--no-tts` chooses that on purpose. After a spoken turn, the conversation page has a "Timing" section with the median
+and longest time of each stage against the 3 second target (NFR3), and of the review against 2 minutes (NFR5). The
+`live_keep_alive` setting (default `30m`) is how long Ollama keeps the live model loaded; if `review_model` differs
+from `live_model`, the live model is unloaded for the review to free GPU memory. Details are in
+[docs/how-to-use.md](https://github.com/richard-gledhill/fehlerheft/blob/main/docs/how-to-use.md#start-the-web-app-with-serve).
 
 ## Development
 

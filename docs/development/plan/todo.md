@@ -231,6 +231,8 @@ Owner decisions (2026-12-20; plan.md "Proposals for the owner"): all four approv
       - `Get-NetTCPConnection -LocalPort 5000 -State Listen -ErrorAction SilentlyContinue` prints nothing.
 
       If the server is still answering, note it: the Piper process tree was orphaned.
+      Also check that the pid file is gone: `Test-Path "$env:LOCALAPPDATA\fehlerheft\Cache\tts.pid"` should print
+      `False`. This is the only check of the graceful Ctrl+C path (the pid file is removed only on a normal stop).
   12. Optional: turn "Keep my recordings" off again on the start page, and delete the kept folder if you don't want
       the recordings: `Remove-Item "$env:LOCALAPPDATA\fehlerheft\audio" -Recurse`.
   13. Tell the orchestrator:
