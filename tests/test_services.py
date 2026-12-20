@@ -492,11 +492,13 @@ def test_system_probe_child_pids_and_creation_time_of_child() -> None:
         [
             "./python",
             "-c",
-            # The child's own sys.executable is derived from argv[0] ("./python"), so pass the real path in.
-            f"import subprocess, time; subprocess.Popen([{sys.executable!r}, '-c', 'import time; time.sleep(60)']); "
+            "import os, subprocess, time; "
+            "subprocess.Popen([os.environ['FEHLERHEFT_TEST_PYTHON'], '-c', 'import time; time.sleep(60)']); "
             "time.sleep(60)",
         ],
         executable=sys.executable,
+        # The child's own sys.executable comes from argv[0] ("./python"), so pass the real path in.
+        env={**os.environ, "FEHLERHEFT_TEST_PYTHON": sys.executable},
     )
     try:
         children: list[int] = []
