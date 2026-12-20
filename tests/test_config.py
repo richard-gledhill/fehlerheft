@@ -45,6 +45,21 @@ def test_load_settings_missing_file_uses_defaults(tmp_path: Path) -> None:
     assert s.database_path == s.data_dir / "fehlerheft.db"
 
 
+def test_load_settings_audio_defaults_use_cache_and_data_dirs(tmp_path: Path) -> None:
+    s = load_settings(tmp_path)
+    assert s.max_recording_seconds == 60
+    assert s.audio_work_dir == s.cache_dir / "audio"
+    assert s.audio_keep_dir == s.data_dir / "audio"
+    assert "fehlerheft" in s.cache_dir.parts
+
+
+@pytest.mark.parametrize("text", ["max_recording_seconds = 0\n", 'max_recording_seconds = "x"\n'])
+def test_load_settings_bad_recording_limit_rejected(tmp_path: Path, text: str) -> None:
+    _write(tmp_path, text)
+    with pytest.raises(ConfigError):
+        load_settings(tmp_path)
+
+
 def test_load_settings_file_values_override_defaults(tmp_path: Path) -> None:
     _write(tmp_path, 'live_model = "other"\nport = 9000\nthink = "low"\ndatabase_path = "x.db"\n')
     s = load_settings(tmp_path)

@@ -56,6 +56,9 @@ _TEMPLATE = """\
 # The local server. The host is always 127.0.0.1: the app never listens on the network.
 # port = 8765
 
+# Longest push-to-talk recording in seconds; the browser stops it by itself.
+# max_recording_seconds = 60
+
 # Where the learner's data is kept (default: the user data folder).
 # database_path = "C:/Users/you/AppData/Local/fehlerheft/fehlerheft.db"
 
@@ -82,6 +85,8 @@ class Settings(BaseSettings):
         language: Target language code.
         config_dir: Folder holding ``config.toml`` and the language overrides.
         data_dir: Folder for learner data.
+        cache_dir: Folder for files that can be deleted, such as session audio before the review starts.
+        max_recording_seconds: Longest push-to-talk recording; the browser stops it by itself.
     """
 
     model_config = SettingsConfigDict(env_prefix="FEHLERHEFT_", extra="forbid")
@@ -100,6 +105,8 @@ class Settings(BaseSettings):
     language: str = "de"
     config_dir: Path = Path(platformdirs.user_config_dir(APP_NAME, appauthor=False))
     data_dir: Path = Path(platformdirs.user_data_dir(APP_NAME, appauthor=False))
+    cache_dir: Path = Path(platformdirs.user_cache_dir(APP_NAME, appauthor=False))
+    max_recording_seconds: int = Field(default=60, ge=1)
 
     @field_validator("language")
     @classmethod
@@ -119,6 +126,16 @@ class Settings(BaseSettings):
     def config_file(self) -> Path:
         """Path of ``config.toml`` (it may not exist)."""
         return self.config_dir / CONFIG_FILE
+
+    @property
+    def audio_work_dir(self) -> Path:
+        """Folder for session audio until the review starts (the cache folder)."""
+        return self.cache_dir / "audio"
+
+    @property
+    def audio_keep_dir(self) -> Path:
+        """Folder for recordings the learner keeps (the data folder)."""
+        return self.data_dir / "audio"
 
     @property
     def language_override_dir(self) -> Path:
