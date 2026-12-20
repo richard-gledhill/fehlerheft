@@ -31,7 +31,7 @@ review.
 
 ## Visual cues: icons or emoji beside words
 
-**Source:** owner (2026-12-20).
+**Source:** owner (2026-12-20). **Tracked in:** [#17](https://github.com/richard-gledhill/fehlerheft/issues/17) (`rfc`).
 
 Show an icon or emoji next to or under words in the conversation as a visual memory aid, for example a cup under
 *Kaffee* or a train under *Zug*. A setting or a toggle in the session turns it on and off.
