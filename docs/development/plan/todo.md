@@ -149,17 +149,17 @@ Owner decisions (2026-12-20; plan.md "Proposals for the owner"): all four approv
 
 ### Checkpoint 1: Voice turns (`feat/phase-2-voice-turns`)
 
-- [ ] Task 1: `audio` module: session folders (cache dir with `appauthor=False`), upload sniffing and size cap, safe
+- [x] Task 1: `audio` module: session folders (cache dir with `appauthor=False`), upload sniffing and size cap, safe
   paths, cleanup at review start, orphans; `Store.clear_audio_paths` (FR2.2, NFR1, NFR8).
-- [ ] Task 2: `Transcriber.load`/`unload`, a lock in `FasterWhisperTranscriber`, `whisper_*` settings; `gpu` test for
+- [x] Task 2: `Transcriber.load`/`unload`, a lock in `FasterWhisperTranscriber`, `whisper_*` settings; `gpu` test for
   PyAV-encoded browser formats (FR1, FR7, NFR4). After Task 1: both change `config.py`.
-- [ ] Task 3: Voice upload route and the multipart size guard for every multipart request; STT success and failure
+- [x] Task 3: Voice upload route and the multipart size guard for every multipart request; STT success and failure
   (FR1, FR2, NFR1).
-- [ ] Task 4: Replay route, audio deleted at review start unless kept, orphans, keep-audio checkbox, "Heard: …"
+- [x] Task 4: Replay route, audio deleted at review start unless kept, orphans, keep-audio checkbox, "Heard: …"
   (FR2, FR2.2, NFR1).
-- [ ] Task 5: Push-to-talk in the browser, `static/ptt.js` (FR1, FR1.1, FR2.1).
-- [ ] Task 6: Docs for speaking, replay, correcting what was heard and keeping audio.
-- [ ] After merge: the orchestrator runs `uv run pytest -m gpu -k browser_formats` if this machine has the GPU stack;
+- [x] Task 5: Push-to-talk in the browser, `static/ptt.js` (FR1, FR1.1, FR2.1).
+- [x] Task 6: Docs for speaking, replay, correcting what was heard and keeping audio.
+- [x] After merge: the orchestrator runs `uv run pytest -m gpu -k browser_formats` if this machine has the GPU stack;
   otherwise it joins Checkpoint 3 Task 5.
 
 ### Checkpoint 2: Spoken replies (`feat/phase-2-spoken-replies`)
@@ -253,8 +253,8 @@ Owner decisions (2026-12-20; plan.md "Proposals for the owner"): all four approv
 
 | Task | Result | PR | Notes |
 |---|---|---|---|
-| Phase 2 Checkpoint 1, Tasks 1–6 | Not started | — | — |
+| Phase 2 Checkpoint 1, Tasks 1–6 | Done: `audio` module, transcriber load/unload and whisper settings, voice upload with the multipart size guard, replay and recordings deleted at review start unless kept, push-to-talk (`ptt.js`), docs; 1078 tests, 99.56% coverage | #18 | `gpu` browser-format decode test passed 3/3 here (PyAV-encoded; real `MediaRecorder` evidence comes from the owner session). Tests now run with cache, data and config folders under `tmp_path` and no stray `FEHLERHEFT_*` variables. `ptt.js` has no unit tests (no Node); its behaviour is checked in the owner session. |
 | Phase 2 Checkpoint 2, Tasks 1–6 | Not started | — | Record whether the uv launcher kills its child without our Job object (`tts` tests). |
-| Phase 2 Checkpoint 2, Task 7 | Done by the owner (2026-12-20): piper-tts 1.9.2 (`uv tool`), voice `de_DE-thorsten-high` in the default `voice_dir` | — | — |
+| Phase 2 Checkpoint 2, Task 7 | Done by the orchestrator with the owner's approval (2026-12-20): piper-tts 1.9.2 (`uv tool`), voice `de_DE-thorsten-high` in the default `voice_dir` | — | — |
 | Phase 2 Checkpoint 3, Tasks 1–4 | Not started | — | — |
 | Phase 2 Checkpoint 3, Tasks 5–6 | Not started | — | End-to-end median, stage medians, GPU memory, review time and voice verdict go here. |
