@@ -15,3 +15,7 @@ button { font: inherit; padding: 0.4rem 0.9rem; margin: 0.25rem 0.25rem 0.25rem 
 .help-buttons { display: flex; flex-wrap: wrap; gap: 0.25rem; }
 :focus-visible { outline: 3px solid #1a5fb4; outline-offset: 2px; }
 header a.nav { float: right; font-weight: normal; }
+.ptt .hint { margin: 0.25rem 0; font-size: 0.9rem; color: #555; }
+#ptt-button { touch-action: none; user-select: none; }
+#ptt-button[aria-pressed="true"] { background: #b00020; color: #fff; }
+.recording { color: #b00020; font-weight: 600; }

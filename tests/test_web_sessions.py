@@ -257,6 +257,58 @@ def test_show_session_renders_turns_with_editable_learner_text(rig: Rig) -> None
     assert "Explain in English" in page
 
 
+def test_session_page_active_renders_push_to_talk(rig: Rig) -> None:
+    session_id = _start(rig)
+
+    page = rig.client.get(f"/sessions/{session_id}").text
+
+    assert 'id="ptt-button"' in page
+    assert 'aria-pressed="false"' in page
+    assert f'data-ptt-url="{LOCAL}/sessions/{session_id}/turns"' in page
+    assert 'data-ptt-max-seconds="60"' in page
+    assert 'data-ptt-min-seconds="0.3"' in page
+    assert f'<script src="{LOCAL}/static/ptt.js"' in page
+    assert 'name="text"' in page  # the typed form is still there (FR2.1)
+    assert "http://" not in page.replace(LOCAL, "").replace("http://www.w3.org", "")  # no remote URLs (NFR2)
+
+
+def test_session_page_max_recording_seconds_from_settings(tmp_path: Path) -> None:
+    settings = config.Settings(port=PORT, config_dir=tmp_path / "c", data_dir=tmp_path / "d", max_recording_seconds=20)
+    store = Store(tmp_path / "d" / "t.db")
+    model = FakeChatModel()
+    client = TestClient(web.create_app(settings, store, model), base_url=LOCAL, raise_server_exceptions=False)
+    model.queue(OPENING)
+    response = client.post(
+        "/sessions", data={"level": "A2", "scenario": "cafe"}, headers=ORIGIN, follow_redirects=False
+    )
+
+    page = client.get(response.headers["location"]).text
+
+    assert 'data-ptt-max-seconds="20"' in page
+
+
+def test_session_page_ended_has_no_push_to_talk(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.client.post(f"/sessions/{session_id}/end", headers=ORIGIN)
+
+    page = rig.client.get(f"/sessions/{session_id}").text
+
+    assert "ptt-button" not in page
+    assert "ptt.js" not in page
+
+
+def test_static_ptt_script_served_without_remote_urls(rig: Rig) -> None:
+    response = rig.client.get("/static/ptt.js")
+
+    assert response.status_code == 200
+    script = response.text
+    assert "http://" not in script.replace("http://127.0.0.1", "")
+    assert "https://" not in script
+    for mime in ("audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4"):
+        assert mime in script
+    assert script.index("audio/webm") < script.index("audio/ogg") < script.index("audio/mp4")
+
+
 def test_show_session_unknown_id_is_404(rig: Rig) -> None:
     response = rig.client.get("/sessions/999")
 

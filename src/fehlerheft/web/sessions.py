@@ -371,6 +371,7 @@ def _session_page(
         "help_kind": help_kind,
         "help_kinds": tutor.HELP_KINDS,
         "max_chars": MAX_TURN_CHARS,
+        "max_recording_seconds": settings_of(request).max_recording_seconds,
     }
     if is_htmx(request):
         headers = FRAGMENT_HEADER if error else None
