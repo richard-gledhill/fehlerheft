@@ -70,11 +70,19 @@ def test_load_settings_bad_whisper_device_rejected(tmp_path: Path) -> None:
         load_settings(tmp_path)
 
 
-@pytest.mark.parametrize("text", ["max_recording_seconds = 0\n", 'max_recording_seconds = "x"\n'])
+@pytest.mark.parametrize(
+    "text", ["max_recording_seconds = 4\n", "max_recording_seconds = 301\n", 'max_recording_seconds = "x"\n']
+)
 def test_load_settings_bad_recording_limit_rejected(tmp_path: Path, text: str) -> None:
     _write(tmp_path, text)
     with pytest.raises(ConfigError):
         load_settings(tmp_path)
+
+
+@pytest.mark.parametrize("seconds", [5, 300])
+def test_load_settings_recording_limit_bounds_accepted(tmp_path: Path, seconds: int) -> None:
+    _write(tmp_path, f"max_recording_seconds = {seconds}\n")
+    assert load_settings(tmp_path).max_recording_seconds == seconds
 
 
 def test_load_settings_file_values_override_defaults(tmp_path: Path) -> None:

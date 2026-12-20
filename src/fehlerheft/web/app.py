@@ -22,8 +22,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException
 
-from fehlerheft import config
-from fehlerheft.models import ChatModel, OllamaChatModel
+from fehlerheft import audio, config
+from fehlerheft.models import ChatModel, FasterWhisperTranscriber, OllamaChatModel, Transcriber
 from fehlerheft.store import ConflictError, NotFoundError, Store
 from fehlerheft.web import reviews, sessions
 
@@ -51,6 +51,8 @@ def create_app(
     store: Store,
     chat_model: ChatModel,
     review_runner: reviews.ReviewRunner = reviews.thread_runner,
+    transcriber: Transcriber | None = None,
+    audio_dirs: audio.AudioDirs | None = None,
 ) -> FastAPI:
     """Build the web app.
 
@@ -62,9 +64,11 @@ def create_app(
         store: The learner's database.
         chat_model: The language model adapter used for the partner and the review.
         review_runner: Runs the review job; a background thread by default, tests pass a synchronous runner.
+        transcriber: The speech-to-text model for voice turns; without one, a voice turn is refused with a message.
+        audio_dirs: The audio folders; built from the settings by default.
 
     Returns:
-        The FastAPI app, with ``settings``, ``store``, ``chat_model``, ``review_runner`` and ``templates`` on ``app.state``.
+        The FastAPI app, with ``settings``, ``store``, ``chat_model``, ``review_runner``, ``transcriber``, ``audio_dirs`` and ``templates`` on ``app.state``.
     """
     store.fail_interrupted_reviews()
     app = FastAPI(title="Fehlerheft", docs_url=None, redoc_url=None, openapi_url=None)
@@ -72,6 +76,8 @@ def create_app(
     app.state.store = store
     app.state.chat_model = chat_model
     app.state.review_runner = review_runner
+    app.state.transcriber = transcriber
+    app.state.audio_dirs = audio_dirs or audio.AudioDirs(settings.audio_work_dir, settings.audio_keep_dir)
     app.state.review_lock = threading.Lock()
     environment = jinja2.Environment(
         loader=jinja2.FileSystemLoader(_WEB_DIR / "templates"), autoescape=jinja2.select_autoescape(["html"])
@@ -84,15 +90,8 @@ def create_app(
 
     @app.middleware("http")
     async def guard(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
-        # Any web page the learner visits can send requests to localhost: refuse a foreign Host (DNS rebinding)
-        # and a foreign or "null" Origin on state-changing methods (CSRF).
-        if request.headers.get("host", "").lower() not in allowed_hosts:
-            _logger.warning("Rejected request with Host %r", request.headers.get("host"))
-            return _error_page(request, 400, "This address is not allowed. Open Fehlerheft at http://127.0.0.1.")
-        origin = request.headers.get("origin")
-        if request.method not in _SAFE_METHODS and origin is not None and origin.lower() not in allowed_origins:
-            _logger.warning("Rejected %s request with Origin %r", request.method, origin)
-            return _error_page(request, 403, "This request came from another site and was refused.")
+        if (refusal := _refusal(request, allowed_hosts, allowed_origins)) is not None:
+            return _error_page(request, *refusal)
         return await call_next(request)
 
     @app.exception_handler(HTTPException)
@@ -149,7 +148,7 @@ def serve(
     store = Store(settings.database_path or settings.data_dir / config.DATABASE_FILE)
     url = f"http://{settings.host}:{settings.port}/"
     with OllamaChatModel(settings.ollama_url) as chat_model:
-        app = create_app(settings, store, chat_model)
+        app = create_app(settings, store, chat_model, transcriber=FasterWhisperTranscriber.from_settings(settings))
         (run_server or _run_uvicorn)(
             app, settings.host, settings.port, lambda: _on_started(url, open_browser, open_url)
         )
@@ -166,7 +165,39 @@ _STATUS_MESSAGES = {
     404: "That page does not exist.",
     405: "That action is not available here.",
     409: "That cannot be done right now.",
+    411: "That upload did not say how large it is, so it was refused.",
+    413: "That upload is too large.",
+    415: "That file is not a supported audio type.",
 }
+
+
+def _refusal(request: Request, allowed_hosts: set[str], allowed_origins: set[str]) -> tuple[int, str] | None:
+    # Any web page the learner visits can send requests to localhost: refuse a foreign Host (DNS rebinding)
+    # and a foreign or "null" Origin on state-changing methods (CSRF).
+    if request.headers.get("host", "").lower() not in allowed_hosts:
+        _logger.warning("Rejected request with Host %r", request.headers.get("host"))
+        return 400, "This address is not allowed. Open Fehlerheft at http://127.0.0.1."
+    origin = request.headers.get("origin")
+    if request.method not in _SAFE_METHODS and origin is not None and origin.lower() not in allowed_origins:
+        _logger.warning("Rejected %s request with Origin %r", request.method, origin)
+        return 403, "This request came from another site and was refused."
+    # Starlette spools a whole multipart body to disk before the route runs, so its size is checked first.
+    if request.headers.get("content-type", "").lower().startswith("multipart/form-data"):
+        return _multipart_refusal(request)
+    return None
+
+
+def _multipart_refusal(request: Request) -> tuple[int, str] | None:
+    length = request.headers.get("content-length")
+    if length is None:
+        _logger.warning("Rejected multipart %s %s without Content-Length", request.method, request.url.path)
+        return 411, _STATUS_MESSAGES[411]
+    if not length.isdigit():
+        return 400, _STATUS_MESSAGES[400]
+    if int(length) > audio.MAX_UPLOAD_BYTES:
+        _logger.warning("Rejected multipart %s %s of %s bytes", request.method, request.url.path, length)
+        return 413, _STATUS_MESSAGES[413]
+    return None
 
 
 def _templates(request: Request) -> Jinja2Templates:

@@ -57,7 +57,7 @@ _TEMPLATE = """\
 # The local server. The host is always 127.0.0.1: the app never listens on the network.
 # port = 8765
 
-# Longest push-to-talk recording in seconds; the browser stops it by itself.
+# Longest push-to-talk recording in seconds (5 to 300); the browser stops it by itself.
 # max_recording_seconds = 60
 
 # Speech-to-text (faster-whisper): the model, "cuda" or "cpu", and the CTranslate2 compute type.
@@ -92,7 +92,7 @@ class Settings(BaseSettings):
         config_dir: Folder holding ``config.toml`` and the language overrides.
         data_dir: Folder for learner data.
         cache_dir: Folder for files that can be deleted, such as session audio before the review starts.
-        max_recording_seconds: Longest push-to-talk recording; the browser stops it by itself.
+        max_recording_seconds: Longest push-to-talk recording, 5 to 300 seconds; the browser stops it by itself.
         whisper_model: faster-whisper model name or path for speech-to-text.
         whisper_device: ``cuda`` or ``cpu``; use ``cpu`` where there is no NVIDIA GPU.
         whisper_compute_type: CTranslate2 compute type, such as ``float16``.
@@ -115,7 +115,7 @@ class Settings(BaseSettings):
     config_dir: Path = Path(platformdirs.user_config_dir(APP_NAME, appauthor=False))
     data_dir: Path = Path(platformdirs.user_data_dir(APP_NAME, appauthor=False))
     cache_dir: Path = Path(platformdirs.user_cache_dir(APP_NAME, appauthor=False))
-    max_recording_seconds: int = Field(default=60, ge=1)
+    max_recording_seconds: int = Field(default=60, ge=5, le=300)
     whisper_model: str = DEFAULT_WHISPER_MODEL
     whisper_device: Literal["cuda", "cpu"] = "cuda"
     whisper_compute_type: str = DEFAULT_COMPUTE_TYPE
