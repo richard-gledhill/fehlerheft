@@ -29,7 +29,9 @@ MESSAGE = "cannot open"
 
 
 def _settings(tmp_path: Path) -> config.Settings:
-    return config.Settings(port=PORT, config_dir=tmp_path / "config", data_dir=tmp_path / "data")
+    return config.Settings(
+        port=PORT, config_dir=tmp_path / "config", data_dir=tmp_path / "data", cache_dir=tmp_path / "cache"
+    )
 
 
 def _app(tmp_path: Path, transcriber: FakeTranscriber | None = None) -> FastAPI:
@@ -98,6 +100,25 @@ def test_create_app_fails_interrupted_reviews(tmp_path: Path) -> None:
     failed = store.get_session(session.id)
     assert failed.status == "review_failed"
     assert failed.review_error == "interrupted"
+
+
+def test_create_app_cleans_orphan_audio(tmp_path: Path) -> None:
+    store = Store(tmp_path / "x.db")
+    active = store.start_session(level="A2", scenario_key=None, live_model="m")
+    ended = store.start_session(level="A2", scenario_key=None, live_model="m")
+    store.end_session(ended.id)
+    reviewing = store.start_session(level="A2", scenario_key=None, live_model="m")
+    store.end_session(reviewing.id)
+    store.set_session_status(reviewing.id, "reviewing", expected="ended")
+    dirs = audio.AudioDirs(tmp_path / "work", tmp_path / "kept")
+    for session_id in (active.id, ended.id, reviewing.id, 99):
+        folder = dirs.work / f"session-{session_id}"
+        folder.mkdir(parents=True)
+        (folder / "rec-0123456789abcdef.wav").write_bytes(b"RIFF")
+
+    web.create_app(_settings(tmp_path), store, FakeChatModel(), audio_dirs=dirs)
+
+    assert sorted(p.name for p in dirs.work.iterdir()) == [f"session-{active.id}", f"session-{ended.id}"]
 
 
 def test_create_app_static_htmx_served(client: TestClient) -> None:

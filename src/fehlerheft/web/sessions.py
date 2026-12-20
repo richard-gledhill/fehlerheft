@@ -82,8 +82,9 @@ def start_session(
     level: Annotated[str, Form()],
     scenario: Annotated[str, Form()] = "",
     recasts: Annotated[bool, Form()] = False,
+    keep_audio: Annotated[bool, Form()] = False,
 ) -> Response:
-    """Save level and recasts to the profile, start a session and store the partner's opening line as turn 0.
+    """Save level, recasts and keep-audio to the profile, start a session and store the partner's opening line as turn 0.
 
     An active session is continued instead. If the model cannot answer, the session is still created and its page
     offers to try the opening line again.
@@ -99,7 +100,7 @@ def start_session(
             msg = f"Choose a level: {', '.join(LEVELS)}."
             raise Refusal(422, msg)
         chosen = _scenario(request, scenario)
-        store.update_profile(level=level, recasts_enabled=recasts)
+        store.update_profile(level=level, recasts_enabled=recasts, keep_audio=keep_audio)
         session = store.start_session(level=level, scenario_key=chosen.key, live_model=settings_of(request).live_model)
     focus = memory.top_focus_patterns(store, settings_of(request), datetime.now(UTC))
     store.set_session_focus(session.id, [p.pattern_key for p in focus])

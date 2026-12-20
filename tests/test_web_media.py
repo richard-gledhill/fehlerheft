@@ -1,0 +1,127 @@
+"""Tests for the replay route: ``GET /turns/{id}/audio``.
+
+Covers: FR2, FR2.2, NFR1
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+from fakes import FakeChatModel
+from fastapi.testclient import TestClient
+
+from fehlerheft import config, web
+from fehlerheft.audio import AudioDirs
+from fehlerheft.store import Session, Store, Turn
+
+# region Test helpers
+
+PORT = 8765
+LOCAL = f"http://127.0.0.1:{PORT}"
+ORIGIN = {"Origin": LOCAL}
+WAV = b"RIFF\x00\x00\x00\x00WAVEfmt " + b"\x00" * 32
+NAME = "rec-0123456789abcdef.wav"
+
+
+@dataclass
+class Rig:
+    client: TestClient
+    store: Store
+    dirs: AudioDirs
+
+    def voice_turn(self, session: Session, name: str = NAME, *, write: bool = True) -> Turn:
+        turn = self.store.add_turn(
+            session.id, role="learner", text="Hallo", input_mode="voice", audio_path=name, expected_last_role="none"
+        )
+        if write:
+            folder = self.dirs.work / f"session-{session.id}"
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_bytes(WAV)
+        return turn
+
+
+@pytest.fixture
+def rig(tmp_path: Path) -> Rig:
+    settings = config.Settings(
+        port=PORT, config_dir=tmp_path / "config", data_dir=tmp_path / "data", cache_dir=tmp_path / "cache"
+    )
+    store = Store(tmp_path / "data" / "test.db")
+    dirs = AudioDirs(tmp_path / "work", tmp_path / "kept")
+    app = web.create_app(settings, store, FakeChatModel(), audio_dirs=dirs)
+    return Rig(TestClient(app, base_url=LOCAL, raise_server_exceptions=False), store, dirs)
+
+
+def _session(rig: Rig) -> Session:
+    return rig.store.start_session(level="A2", scenario_key=None, live_model="m")
+
+
+# endregion
+
+# region GET /turns/{id}/audio
+
+
+def test_turn_audio_serves_own_file_with_nosniff(rig: Rig) -> None:
+    turn = rig.voice_turn(_session(rig))
+
+    response = rig.client.get(f"/turns/{turn.id}/audio")
+
+    assert response.status_code == 200
+    assert response.content == WAV
+    assert response.headers["content-type"] == "audio/wav"
+    assert response.headers["x-content-type-options"] == "nosniff"
+
+
+def test_turn_audio_replayable_after_end(rig: Rig) -> None:
+    session = _session(rig)
+    turn = rig.voice_turn(session)
+    rig.store.end_session(session.id)
+
+    assert rig.client.get(f"/turns/{turn.id}/audio").status_code == 200
+
+
+def test_turn_audio_after_review_start_not_found(rig: Rig) -> None:
+    session = _session(rig)
+    turn = rig.voice_turn(session)
+    rig.store.end_session(session.id)
+
+    rig.client.post(f"/sessions/{session.id}/review", headers=ORIGIN)  # keep-audio off: the folder is deleted
+
+    assert rig.client.get(f"/turns/{turn.id}/audio").status_code == 404
+
+
+def test_turn_audio_other_session_file_not_found(rig: Rig) -> None:
+    first = _session(rig)
+    rig.voice_turn(first)
+    rig.store.end_session(first.id)
+    second = _session(rig)
+    turn = rig.voice_turn(second, write=False)  # the name exists only in the first session's folder
+
+    assert rig.client.get(f"/turns/{turn.id}/audio").status_code == 404
+
+
+def test_turn_audio_no_audio_or_unknown_turn_not_found(rig: Rig) -> None:
+    turn = rig.store.add_turn(_session(rig).id, role="learner", text="Hallo", input_mode="typed")
+
+    assert rig.client.get(f"/turns/{turn.id}/audio").status_code == 404
+    assert rig.client.get("/turns/999/audio").status_code == 404
+
+
+@pytest.mark.parametrize("name", ["../x.wav", "rec-x.exe", "/etc/passwd"])
+def test_turn_audio_unsafe_stored_name_not_found(rig: Rig, name: str) -> None:
+    session = _session(rig)
+    turn = rig.voice_turn(session, name, write=False)
+    (rig.dirs.work / f"session-{session.id}").mkdir(parents=True)
+    (rig.dirs.work / "x.wav").write_bytes(WAV)
+
+    assert rig.client.get(f"/turns/{turn.id}/audio").status_code == 404
+
+
+def test_turn_audio_file_deleted_not_found(rig: Rig) -> None:
+    turn = rig.voice_turn(_session(rig), write=False)
+
+    assert rig.client.get(f"/turns/{turn.id}/audio").status_code == 404
+
+
+# endregion

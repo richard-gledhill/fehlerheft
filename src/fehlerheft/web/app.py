@@ -25,7 +25,7 @@ from starlette.exceptions import HTTPException
 from fehlerheft import audio, config
 from fehlerheft.models import ChatModel, FasterWhisperTranscriber, OllamaChatModel, Transcriber
 from fehlerheft.store import ConflictError, NotFoundError, Store
-from fehlerheft.web import reviews, sessions
+from fehlerheft.web import media, reviews, sessions
 
 __all__ = ["create_app", "serve"]
 
@@ -57,7 +57,7 @@ def create_app(
     """Build the web app.
 
     Interrupted reviews (sessions left ``reviewing`` by a stopped server) are moved to ``review_failed`` here, so every
-    start of the app does it.
+    start of the app does it. Audio left behind by sessions past the review start is cleaned up the same way.
 
     Args:
         settings: The effective settings; the port decides which ``Host`` and ``Origin`` values are accepted.
@@ -71,13 +71,15 @@ def create_app(
         The FastAPI app, with ``settings``, ``store``, ``chat_model``, ``review_runner``, ``transcriber``, ``audio_dirs`` and ``templates`` on ``app.state``.
     """
     store.fail_interrupted_reviews()
+    dirs = audio_dirs or audio.AudioDirs(settings.audio_work_dir, settings.audio_keep_dir)
+    audio.clean_orphans(dirs, store, store.get_profile().keep_audio)
     app = FastAPI(title="Fehlerheft", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings = settings
     app.state.store = store
     app.state.chat_model = chat_model
     app.state.review_runner = review_runner
     app.state.transcriber = transcriber
-    app.state.audio_dirs = audio_dirs or audio.AudioDirs(settings.audio_work_dir, settings.audio_keep_dir)
+    app.state.audio_dirs = dirs
     app.state.review_lock = threading.Lock()
     environment = jinja2.Environment(
         loader=jinja2.FileSystemLoader(_WEB_DIR / "templates"), autoescape=jinja2.select_autoescape(["html"])
@@ -120,6 +122,7 @@ def create_app(
 
     app.include_router(sessions.router)
     app.include_router(reviews.router)
+    app.include_router(media.router)
 
     return app
 

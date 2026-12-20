@@ -116,6 +116,21 @@ def test_start_page_shows_active_session_and_running_review(rig: Rig) -> None:
 # region POST /sessions
 
 
+def test_start_session_saves_keep_audio(rig: Rig) -> None:
+    assert 'id="keep_audio"' in rig.client.get("/").text
+    rig.model.queue(OPENING)
+    rig.client.post("/sessions", data={"level": "A2", "scenario": "cafe", "keep_audio": "true"}, headers=ORIGIN)
+    assert rig.store.get_profile().keep_audio is True
+    assert " checked" in rig.client.get("/").text.split('id="keep_audio"')[1].split(">")[0]
+
+    active = rig.store.active_session()
+    assert active is not None
+    rig.store.end_session(active.id)
+    rig.model.queue(OPENING)
+    rig.client.post("/sessions", data={"level": "A2", "scenario": "cafe"}, headers=ORIGIN)
+    assert rig.store.get_profile().keep_audio is False
+
+
 def test_start_session_stores_profile_focus_and_opening_line(rig: Rig) -> None:
     session_id = _start(rig, level="B1", recasts=False)
 
@@ -554,6 +569,25 @@ def test_retry_reply_when_partner_already_answered_is_409(rig: Rig) -> None:
 # endregion
 
 # region PATCH /turns/{id}
+
+
+def test_edit_voice_turn_shows_heard_and_final(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.transcriber.replies.append(HEARD)
+    rig.model.queue(ANSWER)
+    _speak(rig, session_id)
+    learner = rig.store.list_turns(session_id)[1]
+
+    page = rig.client.get(f"/sessions/{session_id}").text
+    assert "Heard:" not in page
+    assert f"/turns/{learner.id}/audio" in page
+    assert '<audio controls preload="none"' in page
+
+    response = rig.client.patch(f"/turns/{learner.id}", data={"text": "Ich möchte einen Kaffee"}, headers=HTMX)
+
+    assert f"Heard: {HEARD}" in response.text
+    assert "Ich möchte einen Kaffee" in response.text
+    assert f"/turns/{learner.id}/audio" in response.text
 
 
 def test_edit_turn_updates_final_never_replies(rig: Rig) -> None:

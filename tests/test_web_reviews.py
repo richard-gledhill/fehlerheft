@@ -75,7 +75,9 @@ class _Ordered(FakeChatModel):
 
 
 def _rig(tmp_path: Path, model: FakeChatModel | None = None, **overrides: Any) -> Rig:
-    settings = config.Settings(port=PORT, config_dir=tmp_path / "config", data_dir=tmp_path / "data", **overrides)
+    settings = config.Settings(
+        port=PORT, config_dir=tmp_path / "config", data_dir=tmp_path / "data", cache_dir=tmp_path / "cache", **overrides
+    )
     store = Store(tmp_path / "data" / "test.db")
     held: list[Callable[[], None]] = []
     rig: Rig | None = None
@@ -353,7 +355,9 @@ def test_review_interrupted_review_failed_on_app_start(tmp_path: Path) -> None:
     store.end_session(session.id)
     store.set_session_status(session.id, "reviewing", expected="ended")
 
-    settings = config.Settings(port=PORT, config_dir=tmp_path / "config", data_dir=tmp_path / "data")
+    settings = config.Settings(
+        port=PORT, config_dir=tmp_path / "config", data_dir=tmp_path / "data", cache_dir=tmp_path / "cache"
+    )
     client = TestClient(web.create_app(settings, store, FakeChatModel()), base_url=LOCAL)
 
     assert store.get_session(session.id).status == "review_failed"
@@ -588,6 +592,58 @@ def test_thread_runner_runs_job_on_another_thread() -> None:
 
     assert done.wait(timeout=5)
     assert names == ["fehlerheft-review"]
+
+
+# endregion
+
+
+# region Audio lifetime
+
+
+def _voice_session(tmp_path: Path, *, keep: bool) -> tuple[Rig, int, Path, Path]:
+    """An ended session with one recording and one partner file; returns the rig, the id and the two folders."""
+    rig = _rig(tmp_path)
+    session_id = _ended(rig)
+    rig.store.update_profile(keep_audio=keep)  # after the start form, which saves the setting itself
+    work = tmp_path / "cache" / "audio" / f"session-{session_id}"
+    work.mkdir(parents=True)
+    (work / "rec-0123456789abcdef.wav").write_bytes(b"RIFF")
+    (work / f"reply-{session_id}.wav").write_bytes(b"RIFF")
+    with closing(sqlite3.connect(rig.store.path)) as conn, conn:
+        conn.execute("UPDATE turn SET audio_path = 'rec-0123456789abcdef.wav' WHERE role = 'learner'")
+        conn.execute("UPDATE turn SET audio_path = ? WHERE role = 'partner'", (f"reply-{session_id}.wav",))
+    return rig, session_id, work, tmp_path / "data" / "audio" / f"session-{session_id}"
+
+
+def test_start_review_keep_off_deletes_recordings(tmp_path: Path) -> None:
+    rig, session_id, work, kept = _voice_session(tmp_path, keep=False)
+
+    _review(rig, session_id, _reply())
+
+    assert not work.exists()
+    assert not kept.exists()
+    assert {t.audio_path for t in rig.store.list_turns(session_id)} == {None}
+
+
+def test_start_review_keep_on_keeps_recordings(tmp_path: Path) -> None:
+    rig, session_id, work, kept = _voice_session(tmp_path, keep=True)
+
+    _review(rig, session_id, _reply())
+
+    assert not work.exists()
+    assert [p.name for p in kept.iterdir()] == ["rec-0123456789abcdef.wav"]
+    turns = rig.store.list_turns(session_id)
+    assert [t.audio_path for t in turns if t.role == "learner"] == ["rec-0123456789abcdef.wav"]
+    assert [t.audio_path for t in turns if t.role == "partner"] == [None, None]
+    assert rig.client.get(f"/turns/{turns[1].id}/audio").status_code == 200  # replayable from the kept folder
+
+
+def test_end_session_keeps_audio(tmp_path: Path) -> None:
+    rig, session_id, work, _ = _voice_session(tmp_path, keep=False)
+
+    assert rig.store.get_session(session_id).status == "ended"
+    assert len(list(work.iterdir())) == 2
+    assert all(t.audio_path for t in rig.store.list_turns(session_id))
 
 
 # endregion
