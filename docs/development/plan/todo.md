@@ -182,13 +182,13 @@ Owner decisions (2026-12-20; plan.md "Proposals for the owner"): all four approv
 
 ### Checkpoint 3: Latency, VRAM and `serve` (`feat/phase-2-latency-serve`)
 
-- [ ] Task 1: Latency instrumentation: `turn.reply_ms` (migration 2), the browser timing post, the Timing section
+- [x] Task 1: Latency instrumentation: `turn.reply_ms` (migration 2), the browser timing post, the Timing section
   (NFR3, NFR5).
-- [ ] Task 2: VRAM handover in `services`: warm-up (cancelled and joined inside the background review job before
+- [x] Task 2: VRAM handover in `services`: warm-up (cancelled and joined inside the background review job before
   unloading), `keep_alive`, unloading around the review; the NFR4 test also checks `size_vram == size` (NFR3, NFR4,
   FR7.1). After Task 1, because both change `web/sessions.py`.
-- [ ] Task 3: `fehlerheft serve` starts and stops everything; `--no-tts` (NFR3, NFR4, FR9, NFR7).
-- [ ] Task 4: Docs for `serve`, timing, GPU memory and the review handover.
+- [x] Task 3: `fehlerheft serve` starts and stops everything; `--no-tts` (NFR3, NFR4, FR9, NFR7).
+- [x] Task 4: Docs for `serve`, timing, GPU memory and the review handover.
 - [ ] Task 5: **NEEDS YOU**: hardware tests and one 15-minute voice session. Steps (PowerShell, in the repository):
   1. `git pull` on `phase-2`, then `uv sync`.
   2. `uv run fehlerheft doctor` shows no failures. The TTS server line may warn ("`fehlerheft serve` starts it").
@@ -258,5 +258,5 @@ Owner decisions (2026-12-20; plan.md "Proposals for the owner"): all four approv
 | Phase 2 Checkpoint 1, Tasks 1–6 | Done: `audio` module, transcriber load/unload and whisper settings, voice upload with the multipart size guard, replay and recordings deleted at review start unless kept, push-to-talk (`ptt.js`), docs; 1078 tests, 99.56% coverage | #18 | `gpu` browser-format decode test passed 3/3 here (PyAV-encoded; real `MediaRecorder` evidence comes from the owner session). Tests now run with cache, data and config folders under `tmp_path` and no stray `FEHLERHEFT_*` variables. `ptt.js` has no unit tests (no Node); its behaviour is checked in the owner session. |
 | Phase 2 Checkpoint 2, Tasks 1–6 | Done: `Synthesizer` seam and `HttpSynthesizer`, `services` (Piper start, check and stop with the whole process tree; pid file for a hard-killed `serve`), `doctor` TTS checks, spoken replies with replay and playback speed, spoken help (repeat more slowly, spoken simpler, hide partner text), docs; 1174 tests, 97.4% coverage | #19 | `tts` tests on this machine pass: synthesis about 150–215 ms per sentence; `length_scale` 1.5 is about 1.4× longer; `/health` stops after `stop()` and after a hard-killed parent. **[Test]**: the uv launcher already kills its child on `terminate()`; the Job object stays for a hard-killed `serve`. `serve` does not start Piper yet (Checkpoint 3). Follow-ups for CP3 Task 1: remove an empty work folder after a discarded reply, comment the status re-checks in `_save_reply`, set the hide-text class from the stored value. |
 | Phase 2 Checkpoint 2, Task 7 | Done by the orchestrator with the owner's approval (2026-12-20): piper-tts 1.9.2 (`uv tool`), voice `de_DE-thorsten-high` in the default `voice_dir` | — | — |
-| Phase 2 Checkpoint 3, Tasks 1–4 | Not started | — | — |
+| Phase 2 Checkpoint 3, Tasks 1–4 | Done: `turn.reply_ms` (migration 2) and the Timing section, `services.Handover` (warm-up at session start, `live_keep_alive`, unloading around the review when the models differ), `serve` starts and stops Piper with `--no-tts` and a text-only fallback, docs; 1253 tests, 97.5% coverage | #20 | `gpu`+`ollama` handover test passed here: gemma4:12b plus Whisper 12.7 GB, fully on the GPU; with a different review model `before_review` freed it to 1.9 GB. Ollama rejects a unitless `keep_alive` string (400), so a bare number is sent as an int. A `serve` smoke run started Piper and the app and left nothing running after stop (via the Job object); the graceful Ctrl+C path is checked in Task 5 step 11. Reply timing (`ptt.js`) has not run in a browser yet. |
 | Phase 2 Checkpoint 3, Tasks 5–6 | Not started | — | End-to-end median, stage medians, GPU memory, review time and voice verdict go here. |
