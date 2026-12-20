@@ -3,7 +3,15 @@
     {% for turn in turns %}{% include "_turn.html" %}{% endfor %}
   </ol>
   {% if error %}<p role="alert" class="error">{{ error }}</p>{% endif %}
+  {% if notice %}<p role="status" class="notice">{{ notice }}</p>{% endif %}
   {% if help_text %}<p role="status" class="help">{{ help_text }}</p>{% endif %}
+
+  <p class="speed">
+    <label for="playback-speed">Playback speed</label>
+    <input type="range" id="playback-speed" min="0.5" max="1.5" step="0.1" value="{{ profile.playback_speed }}"
+           data-url="{{ url_for('playback_speed') }}" aria-valuetext="{{ profile.playback_speed }} times">
+    <output id="playback-speed-value">{{ profile.playback_speed }}&times;</output>
+  </p>
 
   {% if session.status == 'active' %}
     {% if pending %}

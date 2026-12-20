@@ -17,4 +17,9 @@
   {% if turn.role == 'learner' and turn.input_mode == 'voice' and turn.audio_path %}
   <audio controls preload="none" src="{{ url_for('turn_audio', turn_id=turn.id) }}" aria-label="Replay your turn"></audio>
   {% endif %}
+  {% if turn.role == 'partner' and turn.audio_path %}
+  <audio class="reply" controls preload="auto" src="{{ url_for('turn_audio', turn_id=turn.id) }}"
+         aria-label="Hear the partner's reply"{% if autoplay_turn == turn.id %} data-autoplay="true"{% endif %}></audio>
+  <button type="button" class="replay">Replay</button>
+  {% endif %}
 </li>

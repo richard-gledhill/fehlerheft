@@ -1,6 +1,6 @@
 """Tests for the replay route: ``GET /turns/{id}/audio``.
 
-Covers: FR2, FR2.2, NFR1
+Covers: FR1.5, FR2, FR2.2, NFR1
 """
 
 from __future__ import annotations
@@ -123,6 +123,58 @@ def test_turn_audio_file_deleted_not_found(rig: Rig) -> None:
     turn = rig.voice_turn(_session(rig), write=False)
 
     assert rig.client.get(f"/turns/{turn.id}/audio").status_code == 404
+
+
+# endregion
+
+
+# region GET /turns/{id}/audio for partner turns
+
+
+def test_turn_audio_serves_partner_wav(rig: Rig) -> None:
+    session = _session(rig)
+    turn = rig.store.add_turn(session.id, role="partner", text="Hallo", audio_path="reply-1.wav")
+    folder = rig.dirs.work / f"session-{session.id}"
+    folder.mkdir(parents=True)
+    (folder / "reply-1.wav").write_bytes(WAV)
+
+    response = rig.client.get(f"/turns/{turn.id}/audio")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "audio/wav"
+    assert response.content == WAV
+
+
+# endregion
+
+# region POST /profile/playback-speed
+
+
+def test_playback_speed_saved_to_profile(rig: Rig) -> None:
+    response = rig.client.post("/profile/playback-speed", data={"speed": "0.8"}, headers=ORIGIN)
+
+    assert response.status_code == 204
+    assert rig.store.get_profile().playback_speed == 0.8
+
+
+@pytest.mark.parametrize("value", ["0.4", "1.6", "fast"])
+def test_playback_speed_out_of_range_rejected(rig: Rig, value: str) -> None:
+    response = rig.client.post("/profile/playback-speed", data={"speed": value}, headers=ORIGIN)
+
+    assert response.status_code == 422
+    assert rig.store.get_profile().playback_speed == 1.0
+
+
+def test_session_page_renders_playback_speed(rig: Rig) -> None:
+    session = _session(rig)
+    rig.store.update_profile(playback_speed=0.7)
+
+    page = rig.client.get(f"/sessions/{session.id}")
+
+    assert 'id="playback-speed"' in page.text
+    assert 'min="0.5" max="1.5"' in page.text
+    assert 'value="0.7"' in page.text
+    assert "/profile/playback-speed" in page.text
 
 
 # endregion

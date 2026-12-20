@@ -1,6 +1,6 @@
 """Tests for the review routes: run, decide, patterns, and the focus carried into the next session.
 
-Covers: FR2.2, FR3, FR3.2, FR4, FR4.1, FR4.2, FR7.1, NFR1, NFR4, NFR5
+Covers: FR1, FR2.2, FR3, FR3.2, FR4, FR4.1, FR4.2, FR7.1, NFR1, NFR4, NFR5
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fakes import FakeChatModel
+from fakes import FakeChatModel, FakeSynthesizer
 from fastapi.testclient import TestClient
 
 from fehlerheft import config, web
@@ -74,7 +74,9 @@ class _Ordered(FakeChatModel):
         super().unload(model)
 
 
-def _rig(tmp_path: Path, model: FakeChatModel | None = None, **overrides: Any) -> Rig:
+def _rig(
+    tmp_path: Path, model: FakeChatModel | None = None, synthesizer: FakeSynthesizer | None = None, **overrides: Any
+) -> Rig:
     settings = config.Settings(
         port=PORT, config_dir=tmp_path / "config", data_dir=tmp_path / "data", cache_dir=tmp_path / "cache", **overrides
     )
@@ -91,7 +93,7 @@ def _rig(tmp_path: Path, model: FakeChatModel | None = None, **overrides: Any) -
             job()
 
     chat_model = model or FakeChatModel()
-    client = TestClient(web.create_app(settings, store, chat_model, runner), base_url=LOCAL)
+    client = TestClient(web.create_app(settings, store, chat_model, runner, synthesizer=synthesizer), base_url=LOCAL)
     rig = Rig(client, store, chat_model, held)
     return rig
 
@@ -613,6 +615,24 @@ def _voice_session(tmp_path: Path, *, keep: bool) -> tuple[Rig, int, Path, Path]
         conn.execute("UPDATE turn SET audio_path = 'rec-0123456789abcdef.wav' WHERE role = 'learner'")
         conn.execute("UPDATE turn SET audio_path = ? WHERE role = 'partner'", (f"reply-{session_id}.wav",))
     return rig, session_id, work, tmp_path / "data" / "audio" / f"session-{session_id}"
+
+
+@pytest.mark.parametrize("keep", [True, False])
+def test_start_review_keep_on_deletes_partner_audio(tmp_path: Path, keep: bool) -> None:
+    # Partner audio is made by the real spoken-reply path and is deleted at review start whatever keep_audio says.
+    rig = _rig(tmp_path, synthesizer=FakeSynthesizer())
+    session_id = _ended(rig)
+    rig.store.update_profile(keep_audio=keep)
+    work = tmp_path / "cache" / "audio" / f"session-{session_id}"
+    assert sorted(p.name for p in work.iterdir()) == [
+        f"reply-{t.id}.wav" for t in rig.store.list_turns(session_id) if t.role == "partner"
+    ]
+
+    _review(rig, session_id, _reply())
+
+    assert not work.exists()
+    assert not (tmp_path / "data" / "audio" / f"session-{session_id}").exists()
+    assert [t.audio_path for t in rig.store.list_turns(session_id) if t.role == "partner"] == [None, None]
 
 
 def test_start_review_keep_off_deletes_recordings(tmp_path: Path) -> None:

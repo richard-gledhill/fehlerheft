@@ -23,7 +23,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException
 
 from fehlerheft import audio, config
-from fehlerheft.models import ChatModel, FasterWhisperTranscriber, OllamaChatModel, Transcriber
+from fehlerheft.models import ChatModel, FasterWhisperTranscriber, OllamaChatModel, Synthesizer, Transcriber
 from fehlerheft.store import ConflictError, NotFoundError, Store
 from fehlerheft.web import media, reviews, sessions
 
@@ -53,6 +53,7 @@ def create_app(
     review_runner: reviews.ReviewRunner = reviews.thread_runner,
     transcriber: Transcriber | None = None,
     audio_dirs: audio.AudioDirs | None = None,
+    synthesizer: Synthesizer | None = None,
 ) -> FastAPI:
     """Build the web app.
 
@@ -66,9 +67,10 @@ def create_app(
         review_runner: Runs the review job; a background thread by default, tests pass a synchronous runner.
         transcriber: The speech-to-text model for voice turns; without one, a voice turn is refused with a message.
         audio_dirs: The audio folders; built from the settings by default.
+        synthesizer: The text-to-speech model for the partner's lines; without one, replies are text only.
 
     Returns:
-        The FastAPI app, with ``settings``, ``store``, ``chat_model``, ``review_runner``, ``transcriber``, ``audio_dirs`` and ``templates`` on ``app.state``.
+        The FastAPI app, with ``settings``, ``store``, ``chat_model``, ``review_runner``, ``transcriber``, ``synthesizer``, ``audio_dirs`` and ``templates`` on ``app.state``.
     """
     store.fail_interrupted_reviews()
     dirs = audio_dirs or audio.AudioDirs(settings.audio_work_dir, settings.audio_keep_dir)
@@ -79,6 +81,7 @@ def create_app(
     app.state.chat_model = chat_model
     app.state.review_runner = review_runner
     app.state.transcriber = transcriber
+    app.state.synthesizer = synthesizer
     app.state.audio_dirs = dirs
     app.state.review_lock = threading.Lock()
     environment = jinja2.Environment(

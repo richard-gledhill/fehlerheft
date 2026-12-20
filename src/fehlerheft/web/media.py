@@ -1,4 +1,4 @@
-"""Media routes: replay a turn's audio (FR2.2, NFR1).
+"""Media routes: replay a turn's audio and save the playback speed (FR1.5, FR2.2, NFR1).
 
 Only a file the ``audio`` module resolves for the turn's own session is served: the name comes from the database, and
 ``audio.path_for`` checks its shape and that it stays inside the session's folder.
@@ -6,7 +6,9 @@ Only a file the ``audio`` module resolves for the turn's own session is served: 
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Request, Response
+from typing import Annotated
+
+from fastapi import APIRouter, Form, Request, Response
 from fastapi.responses import FileResponse
 
 from fehlerheft import audio
@@ -21,6 +23,9 @@ _MEDIA_TYPES = {".webm": "audio/webm", ".ogg": "audio/ogg", ".mp4": "audio/mp4",
 _NOT_FOUND = "There is no recording for this turn."
 
 router = APIRouter()
+
+MIN_PLAYBACK_SPEED = 0.5
+MAX_PLAYBACK_SPEED = 1.5
 
 # endregion
 
@@ -47,6 +52,15 @@ def turn_audio(request: Request, turn_id: int) -> Response:
         raise Refusal(404, _NOT_FOUND)
     headers = {"X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin"}
     return FileResponse(path, media_type=_MEDIA_TYPES[path.suffix], headers=headers)
+
+
+@router.post("/profile/playback-speed", name="playback_speed")
+def playback_speed(
+    request: Request, speed: Annotated[float, Form(ge=MIN_PLAYBACK_SPEED, le=MAX_PLAYBACK_SPEED)]
+) -> Response:
+    """Save how fast the browser plays the partner's audio (0.5 to 1.5); any other value answers 422."""
+    store_of(request).update_profile(playback_speed=speed)
+    return Response(status_code=204)
 
 
 # endregion

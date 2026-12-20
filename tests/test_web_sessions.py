@@ -1,6 +1,6 @@
 """Tests for the session routes: start, converse, edit, help, end.
 
-Covers: FR1, FR1.1, FR1.2, FR1.3, FR1.4, FR2, FR2.1, FR2.2, FR3.3, FR9, NFR1
+Covers: FR1, FR1.1, FR1.5, FR1.2, FR1.3, FR1.4, FR2, FR2.1, FR2.2, FR3.3, FR9, NFR1
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from fakes import FakeChatModel, FakeTranscriber
+from fakes import FakeChatModel, FakeSynthesizer, FakeTranscriber
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx import Response
@@ -41,7 +41,7 @@ def _speak(rig: Rig, session_id: int, data: bytes = WAV, **form: str) -> Respons
 
 
 def _recordings(rig: Rig) -> list[Path]:
-    return [p for p in rig.audio_dir.rglob("*") if p.is_file()]
+    return [p for p in rig.audio_dir.rglob("rec-*") if p.is_file()]
 
 
 @dataclass
@@ -51,6 +51,7 @@ class Rig:
     model: FakeChatModel
     transcriber: FakeTranscriber
     audio_dir: Path
+    synthesizer: FakeSynthesizer
 
 
 @pytest.fixture
@@ -60,9 +61,10 @@ def rig(tmp_path: Path) -> Rig:
     model = FakeChatModel()
     transcriber = FakeTranscriber()
     dirs = AudioDirs(tmp_path / "work", tmp_path / "kept")
-    app = web.create_app(settings, store, model, transcriber=transcriber, audio_dirs=dirs)
+    synthesizer = FakeSynthesizer(elapsed_ms=42.4)
+    app = web.create_app(settings, store, model, transcriber=transcriber, audio_dirs=dirs, synthesizer=synthesizer)
     client = TestClient(app, base_url=LOCAL, raise_server_exceptions=False)
-    return Rig(client, store, model, transcriber, dirs.work)
+    return Rig(client, store, model, transcriber, dirs.work, synthesizer)
 
 
 def _start(rig: Rig, *, scenario: str = "cafe", level: str = "A2", recasts: bool = True) -> int:
@@ -294,7 +296,7 @@ def test_session_page_ended_has_no_push_to_talk(rig: Rig) -> None:
     page = rig.client.get(f"/sessions/{session_id}").text
 
     assert "ptt-button" not in page
-    assert "ptt.js" not in page
+    assert "ptt.js" in page  # the script also applies the playback speed to replays; it records only on the button
 
 
 def test_static_ptt_script_source_has_no_remote_urls_and_mime_order(rig: Rig) -> None:
@@ -855,6 +857,78 @@ def test_state_changing_route_with_foreign_origin_refused(rig: Rig) -> None:
 
     assert response.status_code == 403
     assert rig.store.get_session(session_id).status == "active"
+
+
+# endregion
+
+
+# region Spoken replies
+
+
+def test_add_turn_reply_synthesized_with_tts_ms_audio(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.model.queue(ANSWER)
+
+    response = rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Ein Kaffee"}, headers=HTMX)
+
+    assert response.status_code == 200
+    partner = rig.store.list_turns(session_id)[-1]
+    assert partner.text_final == ANSWER
+    assert partner.audio_path == f"reply-{partner.id}.wav"
+    assert partner.tts_ms == 42
+    assert (rig.audio_dir / f"session-{session_id}" / partner.audio_path).read_bytes().startswith(b"RIFF")
+    assert rig.synthesizer.calls[-1] == (ANSWER, 1.0)
+    assert f"/turns/{partner.id}/audio" in response.text
+    assert 'data-autoplay="true"' in response.text
+    assert "Replay" in response.text
+
+
+def test_start_session_opening_line_spoken(rig: Rig) -> None:
+    session_id = _start(rig)
+
+    opening = rig.store.list_turns(session_id)[0]
+
+    assert rig.synthesizer.calls == [(OPENING, 1.0)]
+    assert opening.audio_path == f"reply-{opening.id}.wav"
+    page = rig.client.get(f"/sessions/{session_id}")
+    assert 'data-autoplay="true"' in page.text  # a fresh page plays the opening line
+
+
+def test_add_turn_tts_error_keeps_text_reply_and_message(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.model.queue(ANSWER)
+    rig.synthesizer.queue(ModelError("the voice server is down"))
+
+    response = rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Ein Kaffee"}, headers=HTMX)
+
+    assert response.status_code == 200  # the conversation never blocks on TTS
+    assert "The voice is not available: the voice server is down" in response.text
+    assert ANSWER in response.text
+    partner = rig.store.list_turns(session_id)[-1]
+    assert (partner.text_final, partner.audio_path, partner.tts_ms) == (ANSWER, None, None)
+
+
+def test_add_turn_typed_reply_also_spoken(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.model.queue(ANSWER)
+
+    rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Ein Kaffee"}, headers=ORIGIN)
+
+    assert [call[0] for call in rig.synthesizer.calls] == [OPENING, ANSWER]
+
+
+def test_add_turn_without_synthesizer_stays_text_only(tmp_path: Path) -> None:
+    settings = config.Settings(port=PORT, config_dir=tmp_path / "config", data_dir=tmp_path / "data")
+    store = Store(tmp_path / "data" / "test.db")
+    model = FakeChatModel()
+    client = TestClient(web.create_app(settings, store, model), base_url=LOCAL)
+    model.queue(OPENING)
+
+    response = client.post("/sessions", data={"level": "A2", "scenario": "cafe"}, headers=ORIGIN)
+
+    assert response.status_code == 200
+    assert store.list_turns(1)[0].audio_path is None
+    assert "voice is not available" not in response.text
 
 
 # endregion

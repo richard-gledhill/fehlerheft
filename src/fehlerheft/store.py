@@ -534,6 +534,17 @@ class Store:
             rows = conn.execute("SELECT * FROM turn WHERE session_id = ? ORDER BY idx", (session_id,))
             return [_turn(r) for r in rows]
 
+    def set_turn_audio(self, turn_id: int, audio_path: str, tts_ms: int) -> Turn:
+        """Record a turn's synthesized audio file name and how long the synthesis took.
+
+        Raises:
+            NotFoundError: If there is no such turn.
+        """
+        with self._tx() as conn:
+            _one(conn, "SELECT id FROM turn WHERE id = ?", (turn_id,), "turn")
+            conn.execute("UPDATE turn SET audio_path = ?, tts_ms = ? WHERE id = ?", (audio_path, tts_ms, turn_id))
+            return _turn(_one(conn, "SELECT * FROM turn WHERE id = ?", (turn_id,), "turn"))
+
     def clear_audio_paths(self, session_id: int, *, keep_learner: bool) -> int:
         """Set ``audio_path`` to NULL for the session's partner turns, and for learner turns unless kept.
 
