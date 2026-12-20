@@ -6,8 +6,8 @@ warm before the first turn), NFR4 (the live and review models never share VRAM) 
 Linux). Piper is GPL-3.0-or-later, so Fehlerheft never imports it (ADR-003): ``start_tts`` runs it as a separate
 process.
 
-The VRAM handover is :class:`Handover`: a warm-up thread loads Whisper and the live model when a session starts, and
-the review job calls ``before_review`` (which first stops and joins the warm-up thread, so a late load cannot put the
+The VRAM handover is :class:`Handover`: warm-up threads load Whisper and the live model when a session starts, and
+the review job calls ``before_review`` (which first stops and joins the warm-up threads, so a late load cannot put the
 live model back beside the review model) and ``after_review``. :func:`loaded_models` reads Ollama's ``/api/ps``.
 
 How the whole process tree is stopped:
@@ -422,7 +422,7 @@ def uv_tool_dir(
 class Handover:
     """Loads and unloads the models so the live and review models never share VRAM (NFR4).
 
-    The warm-up thread and its cancel event live here. ``before_review`` and ``after_review`` never raise: unloading is
+    The warm-up threads and their cancel events live here; ``start_warm_up`` cancels and joins earlier warm-ups first. ``before_review`` and ``after_review`` never raise: unloading is
     housekeeping and must not stop a review.
     """
 
@@ -440,7 +440,7 @@ class Handover:
             transcriber: The speech-to-text model; ``None`` when voice turns are off.
             chat_model: The language model backend.
             settings: Names the live and review models and the live ``keep_alive``.
-            join_timeout_s: How long ``before_review`` waits for a running warm-up.
+            join_timeout_s: How long ``start_warm_up`` and ``before_review`` wait for each running warm-up.
         """
         self._transcriber = transcriber
         self._chat_model = chat_model

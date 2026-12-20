@@ -77,6 +77,18 @@ def test_load_settings_live_keep_alive_toml_integer(tmp_path: Path) -> None:
     assert load_settings(tmp_path).live_keep_alive == -1
 
 
+@pytest.mark.parametrize("raw", ["true", "false"])
+def test_load_settings_live_keep_alive_toml_bool_raises(tmp_path: Path, raw: str) -> None:
+    (tmp_path / "config.toml").write_text(f"live_keep_alive = {raw}\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="not true or false"):
+        load_settings(tmp_path)
+
+
+def test_settings_live_keep_alive_bool_raises() -> None:
+    with pytest.raises(ValueError, match="not true or false"):
+        Settings(live_keep_alive=True)
+
+
 def test_load_settings_audio_defaults_use_cache_and_data_dirs(tmp_path: Path) -> None:
     s = load_settings(tmp_path)
     assert s.max_recording_seconds == 60

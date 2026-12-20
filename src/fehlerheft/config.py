@@ -166,6 +166,14 @@ class Settings(BaseSettings):
             raise ValueError(msg)
         return value
 
+    @field_validator("live_keep_alive", mode="before")
+    @classmethod
+    def _reject_bool_keep_alive(cls, value: object) -> object:
+        if value is True or value is False:  # not isinstance: pydantic turns a TypeError into a crash, not an error
+            msg = "must be a duration such as 30m, a number of seconds or -1, not true or false"
+            raise ValueError(msg)
+        return value
+
     @field_validator("live_keep_alive")
     @classmethod
     def _check_keep_alive(cls, value: str | int) -> str | int:
