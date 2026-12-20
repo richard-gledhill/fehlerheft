@@ -10,8 +10,9 @@ conversations steer you back to the mistakes you make most often, so you can pra
 It runs entirely on your own computer: no audio, transcript or mistake data leaves it, and there is no subscription.
 
 > **Status: early development.** The requirements are agreed and the technical spec for the first release is
-> written. Only the setup checker, `fehlerheft doctor`, exists so far; the tutor itself is built in the later phases.
-> The commands marked "planned" under [Usage](#usage) do not work yet.
+> written. Typed and spoken turns, the mistake review and the patterns page work in the local web app
+> (`fehlerheft serve`). Spoken replies are built but `serve` does not start the voice yet (that arrives with the next
+> checkpoint of Phase 2), so for now the partner's replies are shown as text. See [Usage](#usage).
 
 - **GitHub repository**: <https://github.com/richard-gledhill/fehlerheft/>
 - **Requirements**: [speaking-tutor PRD](https://github.com/richard-gledhill/fehlerheft/blob/main/docs/development/requirements/speaking-tutor-prd.md)
@@ -126,25 +127,50 @@ category and each pattern's times wrong, times right and whether it is mastered.
 ranked by count and recency; `recency_half_life_days`) are woven into your next session without being named, and a
 pattern is mastered after `mastery_threshold` correct uses since your last accepted mistake (correct uses are counted after the session's mistakes, so wrong early and right
 later in one session counts as wrong, then right); `review_threshold` is the
-confidence a proposed mistake needs to be shown. The partner's replies are text for now; spoken replies arrive later in Phase 2.
+confidence a proposed mistake needs to be shown. See [Spoken replies](#spoken-replies) for the voice.
 See [docs/how-to-use.md](https://github.com/richard-gledhill/fehlerheft/blob/main/docs/how-to-use.md) for a walkthrough.
+
+### Spoken replies
+
+The partner's voice is [Piper](https://github.com/OHF-Voice/piper1-gpl) with the German Thorsten voice. Piper is
+GPL-licensed, so Fehlerheft never imports it: it runs as a separate server process that Fehlerheft talks to over HTTP
+on your own computer. Install it once as a uv tool, then download the voice into `voice_dir`:
+
+```bash
+uv tool install "piper-tts[http]"
+uv tool run --from "piper-tts[http]" python -m piper_tts.download_voices de_DE-thorsten-high --download-dir "<voice_dir>"
+```
+
+`fehlerheft doctor` prints the exact download command for your `voice_dir` when the voice file is missing. The
+`tts_url` (default `http://127.0.0.1:5000`; the host must be `127.0.0.1` or `localhost`), `tts_voice`
+(default `de_DE-thorsten-high`), `voice_dir` (default: `voices` in the data folder), `tts_command` (replaces the
+default command that starts the server) and `tts_start_timeout_s` settings are in
+[docs/how-to-use.md](https://github.com/richard-gledhill/fehlerheft/blob/main/docs/how-to-use.md#configure-fehlerheft-with-config).
+
+Once the voice is running, each partner reply is spoken (with a "Replay" button) and the conversation page has a
+"Playback speed" slider (0.5 to 1.5, remembered), "Repeat more slowly", "Say it more simply" (spoken as well as
+shown), "Explain in English" (text only) and "Hide partner text" for listening practice. **Not wired yet:** `serve`
+does not start or connect to Piper until Phase 2 Checkpoint 3, so these voice features do not appear in a real session
+yet; the services and checks are built and tested.
 
 Check your local setup:
 
 ```bash
-uv run fehlerheft doctor [--model NAME] [--ollama-url URL] [--tts-url URL]
+uv run fehlerheft doctor [--model NAME] [--ollama-url URL] [--tts-url URL] [--voice-file PATH]
 ```
 
 `doctor` prints one line per check, with a suggested fix for anything that is not fine, and exits non-zero if a check
 fails. It checks the Python version and platform (Windows 11 or Linux), that Ollama is reachable and that each
-`--model` you name has been pulled, whether a text-to-speech server is reachable (only a warning for now), and free
-disk space for your data.
+`--model` you name has been pulled, that the Piper tool is installed, whether the text-to-speech server is reachable
+(only a warning, since `serve` will start it), free disk space for your data, CUDA and the Whisper model, and that the
+Piper voice file exists.
 
 | Option | Default | Meaning |
 |---|---|---|
 | `--model NAME` | none | An Ollama model that must be pulled; repeat the option for several models. |
 | `--ollama-url URL` | the configured `ollama_url` (`http://127.0.0.1:11434`) | Where Ollama is listening. |
-| `--tts-url URL` | `http://127.0.0.1:5000` | Where the text-to-speech server is listening. |
+| `--tts-url URL` | the configured `tts_url` (`http://127.0.0.1:5000`) | Where the text-to-speech server is listening. |
+| `--voice-file PATH` | `voice_dir/<tts_voice>.onnx` from the settings | The Piper voice file (`.onnx`) that must exist. |
 
 Measure how many deliberate mistakes survive speech-to-text (a folder of `NN.<audio>` and `NN.txt` pairs, with each
 mistake in square brackets in the `.txt`; the format is described in
@@ -167,13 +193,8 @@ see the same guide):
 uv run fehlerheft eval-corrections --model NAME [--model NAME2 ...] [--data PATH] [--threshold 0.7] [--think off|on|low|medium|high] [--out PATH] [--json PATH]
 ```
 
-Planned, not built yet:
-
-```bash
-fehlerheft serve     # start the text-to-speech server and the web app, and open it in your browser
-```
-
-The web app will be served on your own computer only (`127.0.0.1`) and opened in your browser.
+`serve` will also start and stop the Piper server for you (Phase 2 Checkpoint 3, not built yet). Until then it starts
+only the web app.
 
 ## Development
 
