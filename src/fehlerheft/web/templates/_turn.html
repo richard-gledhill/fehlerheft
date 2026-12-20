@@ -11,4 +11,10 @@
   <span class="who">{{ 'You' if turn.role == 'learner' else 'Partner' }}:</span> {{ turn.text_final }}
   {% if error %}<span role="alert" class="error">{{ error }}</span>{% endif %}
   {% endif %}
+  {% if turn.role == 'learner' and turn.text_heard and turn.text_heard != turn.text_final %}
+  <p class="heard">Heard: {{ turn.text_heard }}</p>
+  {% endif %}
+  {% if turn.role == 'learner' and turn.input_mode == 'voice' and turn.audio_path %}
+  <audio controls preload="none" src="{{ url_for('turn_audio', turn_id=turn.id) }}" aria-label="Replay your turn"></audio>
+  {% endif %}
 </li>

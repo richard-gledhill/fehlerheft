@@ -1,6 +1,6 @@
 """Tests for the web app foundation and the ``serve`` command.
 
-Covers: FR9, NFR1, NFR2, NFR7
+Covers: FR2.2, FR9, NFR1, NFR2, NFR7
 """
 
 from __future__ import annotations
@@ -10,13 +10,14 @@ import re
 import threading
 from collections.abc import Callable
 from pathlib import Path
+from typing import Annotated
 
 import pytest
-from fakes import FakeChatModel
-from fastapi import FastAPI, HTTPException, Request, Response
+from fakes import FakeChatModel, FakeTranscriber
+from fastapi import FastAPI, Form, HTTPException, Request, Response, UploadFile
 from fastapi.testclient import TestClient
 
-from fehlerheft import cli, config, web
+from fehlerheft import audio, cli, config, web
 from fehlerheft.store import Store, StoreError
 from fehlerheft.web import app as web_app
 
@@ -28,11 +29,26 @@ MESSAGE = "cannot open"
 
 
 def _settings(tmp_path: Path) -> config.Settings:
-    return config.Settings(port=PORT, config_dir=tmp_path / "config", data_dir=tmp_path / "data")
+    return config.Settings(
+        port=PORT, config_dir=tmp_path / "config", data_dir=tmp_path / "data", cache_dir=tmp_path / "cache"
+    )
 
 
-def _app(tmp_path: Path) -> FastAPI:
-    app = web.create_app(_settings(tmp_path), Store(tmp_path / "data" / "test.db"), FakeChatModel())
+def _app(tmp_path: Path, transcriber: FakeTranscriber | None = None) -> FastAPI:
+    app = web.create_app(
+        _settings(tmp_path), Store(tmp_path / "data" / "test.db"), FakeChatModel(), transcriber=transcriber
+    )
+    calls: list[str] = []
+    app.state.upload_calls = calls
+
+    @app.post("/upload")
+    async def upload(file: UploadFile) -> dict[str, bool]:
+        calls.append("upload")
+        return {"ok": True}
+
+    @app.post("/urlform")
+    async def urlform(value: Annotated[str, Form()]) -> dict[str, str]:
+        return {"value": value}
 
     @app.post("/probe")
     async def probe() -> dict[str, bool]:
@@ -84,6 +100,25 @@ def test_create_app_fails_interrupted_reviews(tmp_path: Path) -> None:
     failed = store.get_session(session.id)
     assert failed.status == "review_failed"
     assert failed.review_error == "interrupted"
+
+
+def test_create_app_cleans_orphan_audio(tmp_path: Path) -> None:
+    store = Store(tmp_path / "x.db")
+    active = store.start_session(level="A2", scenario_key=None, live_model="m")
+    ended = store.start_session(level="A2", scenario_key=None, live_model="m")
+    store.end_session(ended.id)
+    reviewing = store.start_session(level="A2", scenario_key=None, live_model="m")
+    store.end_session(reviewing.id)
+    store.set_session_status(reviewing.id, "reviewing", expected="ended")
+    dirs = audio.AudioDirs(tmp_path / "work", tmp_path / "kept")
+    for session_id in (active.id, ended.id, reviewing.id, 99):
+        folder = dirs.work / f"session-{session_id}"
+        folder.mkdir(parents=True)
+        (folder / "rec-0123456789abcdef.wav").write_bytes(b"RIFF")
+
+    web.create_app(_settings(tmp_path), store, FakeChatModel(), audio_dirs=dirs)
+
+    assert sorted(p.name for p in dirs.work.iterdir()) == [f"session-{active.id}", f"session-{ended.id}"]
 
 
 def test_create_app_static_htmx_served(client: TestClient) -> None:
@@ -148,6 +183,69 @@ def test_origin_check_other_state_changing_methods_rejected(client: TestClient, 
 
 def test_origin_check_foreign_origin_on_get_allowed(client: TestClient) -> None:
     assert client.get("/", headers={"Origin": "http://evil.example"}).status_code == 200
+
+
+# endregion
+
+# region Multipart size guard
+
+MULTIPART = {"Content-Type": "multipart/form-data; boundary=x", "Origin": LOCAL}
+
+
+def _oversize() -> dict[str, str]:
+    return {**MULTIPART, "Content-Length": str(audio.MAX_UPLOAD_BYTES + 1)}
+
+
+def test_guard_multipart_oversize_refused_before_read(tmp_path: Path) -> None:
+    transcriber = FakeTranscriber()
+    app = _app(tmp_path, transcriber)
+    client = TestClient(app, base_url=LOCAL, raise_server_exceptions=False)
+    session = app.state.store.start_session(level="A2", scenario_key=None, live_model="m")
+
+    for path in (f"/sessions/{session.id}/turns", "/upload", "/sessions"):
+        response = client.post(path, content=b"--x--", headers=_oversize())
+        assert response.status_code == 413
+        assert "too large" in response.text
+
+    assert transcriber.paths == []
+    assert app.state.upload_calls == []
+    assert app.state.store.list_turns(session.id) == []
+    assert not (tmp_path / "data" / "audio").exists()
+
+
+def test_guard_multipart_at_limit_passes(tmp_path: Path) -> None:
+    client = TestClient(_app(tmp_path), base_url=LOCAL, raise_server_exceptions=False)
+    files = {"file": ("a.wav", b"abc", "audio/wav")}
+
+    assert client.post("/upload", files=files, headers={"Origin": LOCAL}).status_code == 200
+
+
+def test_guard_multipart_missing_length_refused(tmp_path: Path) -> None:
+    app = _app(tmp_path)
+    client = TestClient(app, base_url=LOCAL, raise_server_exceptions=False)
+
+    response = client.post("/upload", content=iter([b"--x--"]), headers=MULTIPART)
+
+    assert response.status_code == 411
+    assert app.state.upload_calls == []
+
+
+def test_guard_multipart_bad_length_refused(tmp_path: Path) -> None:
+    client = TestClient(_app(tmp_path), base_url=LOCAL, raise_server_exceptions=False)
+
+    response = client.post("/upload", content=b"--x--", headers={**MULTIPART, "Content-Length": "lots"})
+
+    assert response.status_code == 400
+
+
+def test_guard_urlencoded_form_not_size_checked(tmp_path: Path) -> None:
+    client = TestClient(_app(tmp_path), base_url=LOCAL, raise_server_exceptions=False)
+    big = {"Content-Type": "application/x-www-form-urlencoded", "Origin": LOCAL}
+
+    response = client.post("/urlform", content=b"value=ok", headers=big)
+
+    assert response.status_code == 200
+    assert response.json() == {"value": "ok"}
 
 
 # endregion

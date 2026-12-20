@@ -33,6 +33,10 @@
     <input type="checkbox" id="recasts" name="recasts" value="true"{% if profile.recasts_enabled %} checked{% endif %}>
     <label for="recasts">The partner repeats my sentences correctly (recasts)</label>
   </p>
+  <p>
+    <input type="checkbox" id="keep_audio" name="keep_audio" value="true"{% if profile.keep_audio %} checked{% endif %}>
+    <label for="keep_audio">Keep my recordings after the review starts</label>
+  </p>
   <p><button type="submit">{% if active %}Continue session{% else %}Start session{% endif %}</button></p>
 </form>
 

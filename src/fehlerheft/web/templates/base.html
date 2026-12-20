@@ -6,6 +6,7 @@
   <title>{% block title %}Fehlerheft{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', path='style.css') }}">
   <script src="{{ url_for('static', path='htmx.min.js') }}" defer></script>
+  {% block head %}{% endblock %}
 </head>
 <body>
   <header><a href="{{ url_for('start_page') }}">Fehlerheft</a>

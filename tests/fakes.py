@@ -75,10 +75,20 @@ class FakeTranscriber:
     replies: list[str | Exception] = field(default_factory=list)
     paths: list[Path] = field(default_factory=list)
     elapsed_ms: float = 1.0
+    loads: int = 0
+    unloads: int = 0
 
     def queue(self, *replies: str | Exception) -> None:
         """Append replies to return, in order, on later calls."""
         self.replies.extend(replies)
+
+    def load(self) -> None:
+        """Record a warm-up."""
+        self.loads += 1
+
+    def unload(self) -> None:
+        """Record an unload."""
+        self.unloads += 1
 
     def transcribe(self, audio_path: Path) -> Transcription:
         """Record the path and return or raise the next queued reply."""

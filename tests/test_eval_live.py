@@ -401,6 +401,7 @@ def test_main_eval_live_options_passed_and_json_written(
     out = tmp_path / "r.json"
     argv = ["eval-live", "rec", "--model", "a", "--model", "b", "--turns", "7", "--ollama-url", "http://o", "--json"]
     assert cli.main([*argv, str(out)]) == 0
+    assert seen.pop("seams").transcriber is not None
     assert seen == {
         "folder": Path("rec"),
         "models": ["a", "b"],

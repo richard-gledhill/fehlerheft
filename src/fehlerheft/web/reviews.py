@@ -18,7 +18,7 @@ from typing import Annotated
 from fastapi import APIRouter, Form, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from fehlerheft import review
+from fehlerheft import audio, review
 from fehlerheft.config import Settings
 from fehlerheft.languages import LanguageDataError, load_categories
 from fehlerheft.models import ChatModel, ModelError
@@ -75,7 +75,7 @@ def start_review(request: Request, session_id: int) -> Response:
     settings = settings_of(request)
     chat_model: ChatModel = request.app.state.chat_model
     with request.app.state.review_lock:
-        store.get_session(session_id)
+        first_attempt = store.get_session(session_id).status == "ended"
         if store.active_review() is not None:
             msg = "A review is already running. Wait for it to finish."
             raise Refusal(409, msg)
@@ -83,6 +83,13 @@ def start_review(request: Request, session_id: int) -> Response:
             msg = "End your current session before you start a review."
             raise Refusal(409, msg)
         store.set_session_status(session_id, "reviewing", expected=_REVIEWABLE)  # a ConflictError answers 409
+    if first_attempt:  # a retry has nothing left to delete
+        try:
+            _finish_audio(request, session_id)
+        except Exception:
+            _logger.exception("The audio of session %s could not be finished", session_id)
+            _fail(store, session_id, "the recordings could not be cleaned up; see the log")
+            return _go_to_review(request, session_id)
     if settings.review_model != settings.live_model:
         _unload(chat_model, settings.live_model)
     runner: ReviewRunner = request.app.state.review_runner
@@ -171,6 +178,15 @@ def _run_review(settings: Settings, store: Store, chat_model: ChatModel, session
     finally:
         if settings.review_model != settings.live_model:
             _unload(chat_model, settings.review_model)
+
+
+def _finish_audio(request: Request, session_id: int) -> None:
+    keep = store_of(request).get_profile().keep_audio
+    try:
+        audio.finish_session(request.app.state.audio_dirs, session_id, keep)
+    except OSError:
+        _logger.exception("Could not finish the audio of session %s", session_id)
+    store_of(request).clear_audio_paths(session_id, keep_learner=keep)
 
 
 def _fail(store: Store, session_id: int, reason: str) -> None:

@@ -13,7 +13,7 @@ from fakes import FakeTranscriber
 
 from fehlerheft import cli, eval_stt
 from fehlerheft.eval_stt import MalformedBracketsError, align, evaluate, normalise, parse_reference
-from fehlerheft.models import ModelError
+from fehlerheft.models import FasterWhisperTranscriber, ModelError
 
 # region Test helpers
 
@@ -280,7 +280,7 @@ def test_format_report_single_file_has_no_median(tmp_path: Path) -> None:
 
 
 def _patch_transcriber(monkeypatch: pytest.MonkeyPatch, fake: FakeTranscriber) -> None:
-    monkeypatch.setattr(eval_stt, "FasterWhisperTranscriber", lambda: fake)
+    monkeypatch.setattr(FasterWhisperTranscriber, "from_settings", staticmethod(lambda settings: fake))
 
 
 def test_main_eval_stt_prints_table_and_writes_json(

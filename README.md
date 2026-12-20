@@ -110,18 +110,23 @@ Start the local web app (it listens on `127.0.0.1` only; the port is the `port` 
 uv run fehlerheft serve [--no-browser]       # --no-browser: don't open the browser
 ```
 
-Ollama must be running with the live model pulled. On the start page choose your level, a scenario (or free chat)
-and whether the partner uses recasts, then hold a typed conversation: the partner opens in German at your level, you
-type your turns, and "Try again" retries if the model failed. You can correct any of your turns (this changes only
-what the review will read, never the conversation), and ask for "Explain in English" or "Say it more simply" after a
-partner reply. "End session" shows the transcript, where you can make last edits and press "Start review". The review
+Ollama must be running with the live model pulled. On the start page choose your level, a scenario (or free chat),
+whether the partner uses recasts, and whether to keep your recordings, then hold a conversation. Speak your turns:
+hold the "Hold to talk" button (or Space) while you speak, and allow the microphone when the browser asks. Your speech
+is turned into text on your computer (the `whisper_model`, `whisper_device` and `whisper_compute_type` settings; a
+recording stops by itself after `max_recording_seconds`). You can also type, and "Try again" retries if the model
+failed. Each spoken turn shows what was heard and has a replay player; correct the text if it heard you wrongly (this
+changes only what the review will read, never the conversation). Ask for "Explain in English" or "Say it more simply"
+after a partner reply. Recordings wait in the `audio` folder of `cache_dir` and are deleted when the review starts,
+unless you ticked "Keep my recordings", which moves them to an `audio` folder in the data folder. "End session"
+shows the transcript, where you can make last edits and press "Start review". The review
 runs in the background; its page then lists each proposed mistake for you to accept or reject (you can change your
 mind), shows how long the review took, and offers a retry if it failed. "Patterns" shows your accepted mistakes per
 category and each pattern's times wrong, times right and whether it is mastered. Your top patterns (`focus_count`,
 ranked by count and recency; `recency_half_life_days`) are woven into your next session without being named, and a
 pattern is mastered after `mastery_threshold` correct uses since your last accepted mistake (correct uses are counted after the session's mistakes, so wrong early and right
 later in one session counts as wrong, then right); `review_threshold` is the
-confidence a proposed mistake needs to be shown. Speaking is Phase 2.
+confidence a proposed mistake needs to be shown. The partner's replies are text for now; spoken replies arrive later in Phase 2.
 See [docs/how-to-use.md](https://github.com/richard-gledhill/fehlerheft/blob/main/docs/how-to-use.md) for a walkthrough.
 
 Check your local setup:

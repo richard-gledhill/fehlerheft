@@ -534,6 +534,22 @@ class Store:
             rows = conn.execute("SELECT * FROM turn WHERE session_id = ? ORDER BY idx", (session_id,))
             return [_turn(r) for r in rows]
 
+    def clear_audio_paths(self, session_id: int, *, keep_learner: bool) -> int:
+        """Set ``audio_path`` to NULL for the session's partner turns, and for learner turns unless kept.
+
+        Args:
+            session_id: The session whose audio files were deleted or moved.
+            keep_learner: Whether the learner recordings were kept, so their paths stay.
+
+        Returns:
+            How many turns were changed.
+        """
+        sql = "UPDATE turn SET audio_path = NULL WHERE session_id = ? AND audio_path IS NOT NULL"
+        if keep_learner:
+            sql += " AND role = 'partner'"
+        with self._tx() as conn:
+            return conn.execute(sql, (session_id,)).rowcount
+
     def edit_turn_text(self, turn_id: int, text: str) -> Turn:
         """Set a learner turn's ``text_final`` (never ``text_heard``); no reply is triggered.
 

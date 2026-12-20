@@ -13,13 +13,13 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, BinaryIO
 
-from fastapi import APIRouter, Form, Request, Response
+from fastapi import APIRouter, File, Form, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 from starlette.exceptions import HTTPException
 
-from fehlerheft import memory, tutor
+from fehlerheft import audio, memory, tutor
 from fehlerheft.languages import LEVELS, LanguageDataError, Scenario, load_scenarios
 from fehlerheft.models import ModelError
 from fehlerheft.store import ConflictError, Session, Turn
@@ -34,6 +34,8 @@ _logger = logging.getLogger(__name__)
 MAX_TURN_CHARS = 1000
 """The longest typed turn, in characters; a longer one is rejected with a message."""
 
+_NOT_HEARD = "Nothing was heard, try again or type your turn."
+_SNIFF_BYTES = 12
 _EDITABLE = ("active", "ended", "review_failed")
 _LISTED = ("ended", "review_failed", "reviewing")
 
@@ -80,8 +82,9 @@ def start_session(
     level: Annotated[str, Form()],
     scenario: Annotated[str, Form()] = "",
     recasts: Annotated[bool, Form()] = False,
+    keep_audio: Annotated[bool, Form()] = False,
 ) -> Response:
-    """Save level and recasts to the profile, start a session and store the partner's opening line as turn 0.
+    """Save level, recasts and keep-audio to the profile, start a session and store the partner's opening line as turn 0.
 
     An active session is continued instead. If the model cannot answer, the session is still created and its page
     offers to try the opening line again.
@@ -97,7 +100,7 @@ def start_session(
             msg = f"Choose a level: {', '.join(LEVELS)}."
             raise Refusal(422, msg)
         chosen = _scenario(request, scenario)
-        store.update_profile(level=level, recasts_enabled=recasts)
+        store.update_profile(level=level, recasts_enabled=recasts, keep_audio=keep_audio)
         session = store.start_session(level=level, scenario_key=chosen.key, live_model=settings_of(request).live_model)
     focus = memory.top_focus_patterns(store, settings_of(request), datetime.now(UTC))
     store.set_session_focus(session.id, [p.pattern_key for p in focus])
@@ -112,10 +115,28 @@ def show_session(request: Request, session_id: int) -> Response:
 
 
 @router.post("/sessions/{session_id}/turns", name="add_turn")
-def add_turn(request: Request, session_id: int, text: Annotated[str, Form()] = "") -> Response:
-    """Store a typed learner turn and the partner's reply; a model error keeps the turn and offers a retry."""
+def add_turn(
+    request: Request,
+    session_id: int,
+    text: Annotated[str, Form()] = "",
+    audio_file: Annotated[UploadFile | None, File(alias="audio")] = None,
+) -> Response:
+    """Store a typed or spoken learner turn and the partner's reply; a model error keeps the turn and offers a retry.
+
+    A spoken turn is a recording in the multipart field ``audio``: it is saved, transcribed, and the transcript is the
+    turn's heard and final text. Sending both ``text`` and ``audio`` answers 422.
+    """
     store = store_of(request)
     session = _active(request, session_id)
+    if audio_file is not None and text.strip():
+        msg = "Send either text or a recording, not both."
+        raise Refusal(422, msg)
+    if audio_file is not None:
+        failure = _store_voice_turn(request, session, audio_file.file)
+        if failure is not None:
+            return failure
+        answer_error = _answer(request, session)
+        return _after_change(request, session_id, error=answer_error)
     cleaned = text.strip()
     if problem := _turn_problem(cleaned):
         return _session_page(request, session_id, error=problem, status=422, draft=text)
@@ -195,6 +216,51 @@ def end_session(request: Request, session_id: int) -> Response:
 
 def _see_session(session_id: int) -> Response:
     return RedirectResponse(f"/sessions/{session_id}", status_code=303)
+
+
+def _store_voice_turn(request: Request, session: Session, upload: BinaryIO) -> Response | None:
+    """Save and transcribe a recording and store the learner turn; return an error response, or ``None`` on success."""
+    transcriber = request.app.state.transcriber
+    if transcriber is None:
+        msg = "Voice input is not available. Type your turn instead."
+        raise Refusal(503, msg)
+    dirs: audio.AudioDirs = request.app.state.audio_dirs
+    try:
+        audio.sniff(upload.read(_SNIFF_BYTES))
+    except audio.AudioError as error:
+        msg = "That file is not a supported audio type. Type your turn instead."
+        raise Refusal(415, msg) from error
+    upload.seek(0)
+    try:
+        name = audio.save_upload(upload, dirs, session.id)
+    except audio.AudioError as error:
+        msg = "That recording is too large."
+        raise Refusal(413, msg) from error
+    path = audio.path_for(dirs, session, name)
+    try:
+        heard = transcriber.transcribe(path)
+    except ModelError as error:
+        path.unlink(missing_ok=True)
+        _logger.warning("Speech-to-text failed in session %s: %s", session.id, error)
+        return _session_page(request, session.id, error=f"{_NOT_HEARD} ({error})", status=502)
+    text = heard.text.strip()
+    problem = _turn_problem(text) if text else _NOT_HEARD
+    if problem is not None:
+        path.unlink(missing_ok=True)
+        return _session_page(request, session.id, error=problem, status=422)
+    try:
+        store_of(request).add_turn(
+            session.id,
+            role="learner",
+            text=text,
+            input_mode="voice",
+            audio_path=name,
+            stt_ms=round(heard.elapsed_ms),
+        )
+    except ConflictError:
+        path.unlink(missing_ok=True)
+        raise
+    return None
 
 
 def _scenarios(request: Request) -> list[Scenario]:
@@ -305,6 +371,7 @@ def _session_page(
         "help_kind": help_kind,
         "help_kinds": tutor.HELP_KINDS,
         "max_chars": MAX_TURN_CHARS,
+        "max_recording_seconds": settings_of(request).max_recording_seconds,
     }
     if is_htmx(request):
         headers = FRAGMENT_HEADER if error else None

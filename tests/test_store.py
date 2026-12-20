@@ -1,6 +1,6 @@
 """Tests for the SQLite store.
 
-Covers: FR2, FR4, FR4.2, NFR8
+Covers: FR2, FR2.2, FR4, FR4.2, NFR8
 """
 
 from __future__ import annotations
@@ -263,6 +263,20 @@ def test_add_turn_indexes_from_zero_and_stores_timings(tmp_path: Path) -> None:
     assert store.get_turn(learner.id) == learner
     with pytest.raises(NotFoundError):
         store.get_turn(404)
+
+
+def test_clear_audio_paths_clears_partner_and_optionally_learner(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    session = store.start_session(level="A2", scenario_key=None, live_model="m")
+    other = store.start_session(level="A2", scenario_key=None, live_model="m")
+    store.add_turn(session.id, role="partner", text="Hallo", audio_path="reply-1.wav")
+    store.add_turn(session.id, role="learner", text="Hi", input_mode="voice", audio_path="rec-0123456789abcdef.webm")
+    store.add_turn(other.id, role="partner", text="Hallo", audio_path="reply-3.wav")
+    assert store.clear_audio_paths(session.id, keep_learner=True) == 1
+    assert [t.audio_path for t in store.list_turns(session.id)] == [None, "rec-0123456789abcdef.webm"]
+    assert store.clear_audio_paths(session.id, keep_learner=False) == 1
+    assert [t.audio_path for t in store.list_turns(session.id)] == [None, None]
+    assert store.list_turns(other.id)[0].audio_path == "reply-3.wav"
 
 
 def test_add_turn_expected_last_role_mismatch_conflicts(tmp_path: Path) -> None:

@@ -14,6 +14,13 @@
       <button type="submit">Try again</button>
     </form>
     {% endif %}
+    <div class="ptt">
+      <button type="button" id="ptt-button" aria-pressed="false"
+              data-ptt-url="{{ url_for('add_turn', session_id=session.id) }}"
+              data-ptt-max-seconds="{{ max_recording_seconds }}" data-ptt-min-seconds="0.3">Hold to talk</button>
+      <span id="ptt-indicator" class="recording" role="status" hidden>Recording...</span>
+      <p class="hint">Hold the button, or hold Space, while you speak. You can also type below.</p>
+    </div>
     <form method="post" action="{{ url_for('add_turn', session_id=session.id) }}"
           hx-post="{{ url_for('add_turn', session_id=session.id) }}" hx-target="#conversation" hx-swap="outerHTML"
           hx-sync="this:drop" hx-disabled-elt="find button">
