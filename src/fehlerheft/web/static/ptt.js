@@ -169,6 +169,7 @@
     if (window.htmx && fresh) { window.htmx.process(fresh); }
     setBusy(false);
     prepareReplies();
+    applyTextToggle();
   }
 
   function isTextField(element) {
@@ -263,6 +264,42 @@
       if (!response.ok) { say("The playback speed could not be saved."); }
     }).catch(function () { say("The playback speed could not be saved."); });
   });
+  // "Hide partner text" (listening practice): the choice is kept in localStorage and applied to the whole page, so it
+  // survives the conversation being swapped. A "Show text" button reveals one reply.
+  var HIDE_KEY = "fehlerheft.hidePartnerText";
+
+  function textHidden() {
+    try { return window.localStorage.getItem(HIDE_KEY) === "1"; } catch (e) { return false; }
+  }
+
+  function applyTextToggle() {
+    var hidden = textHidden();
+    document.documentElement.classList.toggle("hide-partner-text", hidden);
+    var toggle = document.getElementById("toggle-partner-text");
+    if (toggle) {
+      toggle.textContent = hidden ? "Show partner text" : "Hide partner text";
+      toggle.setAttribute("aria-pressed", hidden ? "true" : "false");
+    }
+  }
+
+  document.addEventListener("click", function (event) {
+    var target = event.target;
+    if (!target || !target.classList) { return; }
+    if (target.id === "toggle-partner-text") {
+      try { window.localStorage.setItem(HIDE_KEY, textHidden() ? "0" : "1"); } catch (e) { /* storage blocked: it lasts until reload */ }
+      document.documentElement.classList.toggle("hide-partner-text");
+      document.querySelectorAll(".turn.text-shown").forEach(function (li) { li.classList.remove("text-shown"); });
+      var now = document.documentElement.classList.contains("hide-partner-text");
+      target.textContent = now ? "Show partner text" : "Hide partner text";
+      target.setAttribute("aria-pressed", now ? "true" : "false");
+    } else if (target.classList.contains("show-text")) {
+      var turn = target.closest(".turn");
+      if (turn) { turn.classList.add("text-shown"); }
+    }
+  });
+  document.addEventListener("htmx:afterSwap", applyTextToggle);
+  document.addEventListener("DOMContentLoaded", applyTextToggle);
+  if (document.readyState !== "loading") { applyTextToggle(); }
   document.addEventListener("htmx:afterSwap", prepareReplies);
   document.addEventListener("DOMContentLoaded", prepareReplies);
   if (document.readyState !== "loading") { prepareReplies(); }

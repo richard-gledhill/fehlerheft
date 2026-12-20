@@ -20,6 +20,7 @@ __all__ = ["router"]
 # region Constants and types
 
 _MEDIA_TYPES = {".webm": "audio/webm", ".ogg": "audio/ogg", ".mp4": "audio/mp4", ".wav": "audio/wav"}
+_VARIANTS = ("slow", "simpler")
 _NOT_FOUND = "There is no recording for this turn."
 
 router = APIRouter()
@@ -33,19 +34,29 @@ MAX_PLAYBACK_SPEED = 1.5
 
 
 @router.get("/turns/{turn_id}/audio", name="turn_audio")
-def turn_audio(request: Request, turn_id: int) -> Response:
+def turn_audio(request: Request, turn_id: int, variant: str | None = None) -> Response:
     """Serve the turn's own audio file with an explicit media type, ``nosniff`` and a same-origin resource policy.
 
+    ``variant`` is ``slow`` or ``simpler`` for a partner turn's help audio; the file name is built from the turn id,
+    never taken from the client.
+
     Raises:
-        Refusal: The turn has no audio, its name is not a valid audio name, or the file is gone (404).
+        Refusal: The variant is unknown, the turn has no audio, its name is not a valid audio name, or the file is
+            gone (404).
     """
     store = store_of(request)
     turn = store.get_turn(turn_id)
-    if turn.audio_path is None:
+    if variant is None:
+        name = turn.audio_path
+    elif variant in _VARIANTS and turn.role == "partner":
+        name = f"reply-{turn.id}-{variant}.wav"
+    else:
+        name = None
+    if name is None:
         raise Refusal(404, _NOT_FOUND)
     dirs: audio.AudioDirs = request.app.state.audio_dirs
     try:
-        path = audio.path_for(dirs, store.get_session(turn.session_id), turn.audio_path)
+        path = audio.path_for(dirs, store.get_session(turn.session_id), name)
     except audio.AudioError as error:
         raise Refusal(404, _NOT_FOUND) from error
     if not path.is_file():

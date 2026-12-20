@@ -337,12 +337,21 @@ def test_help_reply_kinds(settings: Settings, kind: HelpKind, expected: str) -> 
 
 
 def test_help_kinds_listed() -> None:
-    assert HELP_KINDS == ("explain", "simpler")
+    assert HELP_KINDS == ("slower", "simpler", "explain")
 
 
 def test_help_reply_unknown_kind_raises(settings: Settings) -> None:
     with pytest.raises(ValueError, match="Help kind"):
-        help_reply(FakeChatModel(), settings, _session(), cast("HelpKind", "slower"), "Hallo!")
+        help_reply(FakeChatModel(), settings, _session(), cast("HelpKind", "dance"), "Hallo!")
+
+
+def test_help_reply_slower_needs_no_model_raises(settings: Settings) -> None:
+    chat = FakeChatModel()
+
+    with pytest.raises(ValueError, match="Help kind"):
+        help_reply(chat, settings, _session(), "slower", "Hallo!")
+
+    assert chat.calls == []
 
 
 def test_help_reply_empty_partner_text_raises(settings: Settings) -> None:

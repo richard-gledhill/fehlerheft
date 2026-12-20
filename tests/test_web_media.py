@@ -92,6 +92,34 @@ def test_turn_audio_after_review_start_not_found(rig: Rig) -> None:
     assert rig.client.get(f"/turns/{turn.id}/audio").status_code == 404
 
 
+def test_turn_audio_slow_and_simpler_variants_served(rig: Rig) -> None:
+    session = _session(rig)
+    partner = rig.store.add_turn(session.id, role="partner", text="Hallo", expected_last_role="none")
+    folder = rig.dirs.work / f"session-{session.id}"
+    folder.mkdir(parents=True)
+    (folder / f"reply-{partner.id}-slow.wav").write_bytes(WAV)
+
+    assert rig.client.get(f"/turns/{partner.id}/audio?variant=slow").content == WAV
+    assert rig.client.get(f"/turns/{partner.id}/audio?variant=simpler").status_code == 404  # not made yet
+
+
+@pytest.mark.parametrize("variant", ["fast", "../x", "", "SLOW"])
+def test_turn_audio_unknown_variant_not_found(rig: Rig, variant: str) -> None:
+    session = _session(rig)
+    partner = rig.store.add_turn(session.id, role="partner", text="Hallo", expected_last_role="none")
+    folder = rig.dirs.work / f"session-{session.id}"
+    folder.mkdir(parents=True)
+    (folder / f"reply-{partner.id}-slow.wav").write_bytes(WAV)
+
+    assert rig.client.get(f"/turns/{partner.id}/audio", params={"variant": variant}).status_code == 404
+
+
+def test_turn_audio_variant_of_learner_turn_not_found(rig: Rig) -> None:
+    turn = rig.voice_turn(_session(rig))
+
+    assert rig.client.get(f"/turns/{turn.id}/audio?variant=slow").status_code == 404
+
+
 def test_turn_audio_other_session_file_not_found(rig: Rig) -> None:
     first = _session(rig)
     rig.voice_turn(first)

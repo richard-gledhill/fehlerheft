@@ -8,7 +8,9 @@
     {% if error %}<span role="alert" class="error">{{ error }}</span>{% endif %}
   </form>
   {% else %}
-  <span class="who">{{ 'You' if turn.role == 'learner' else 'Partner' }}:</span> {{ turn.text_final }}
+  <span class="who">{{ 'You' if turn.role == 'learner' else 'Partner' }}:</span>
+  {% if turn.role == 'partner' %}<span class="partner-text">{{ turn.text_final }}</span>
+  <button type="button" class="show-text">Show text</button>{% else %}{{ turn.text_final }}{% endif %}
   {% if error %}<span role="alert" class="error">{{ error }}</span>{% endif %}
   {% endif %}
   {% if turn.role == 'learner' and turn.text_heard and turn.text_heard != turn.text_final %}

@@ -121,14 +121,17 @@ class FakeSynthesizer:
     calls: list[tuple[str, float]] = field(default_factory=list)
     errors: list[Exception] = field(default_factory=list)
     elapsed_ms: float = 1.0
+    on_call: Callable[[str, float], None] | None = None
 
     def queue(self, *errors: Exception) -> None:
         """Append errors to raise, in order, on later calls."""
         self.errors.extend(errors)
 
     def synthesize(self, text: str, *, length_scale: float = 1.0) -> Synthesis:
-        """Record the call and return a short silent WAV, or raise the next queued error."""
+        """Record the call, run ``on_call`` if set, and return a short silent WAV, or raise the next queued error."""
         self.calls.append((text, length_scale))
+        if self.on_call is not None:
+            self.on_call(text, length_scale)
         if self.errors:
             raise self.errors.pop(0)
         return Synthesis(silent_wav(), self.elapsed_ms)

@@ -25,7 +25,7 @@ from fehlerheft.models import ModelError
 from fehlerheft.store import ConflictError, Session, Turn
 from fehlerheft.web.common import FRAGMENT_HEADER, is_htmx, render, settings_of, store_of
 
-__all__ = ["MAX_TURN_CHARS", "Refusal", "router"]
+__all__ = ["MAX_TURN_CHARS", "SLOW_LENGTH_SCALE", "Refusal", "router"]
 
 # region Constants and types
 
@@ -36,6 +36,9 @@ MAX_TURN_CHARS = 1000
 
 _NOT_HEARD = "Nothing was heard, try again or type your turn."
 _SNIFF_BYTES = 12
+_SPEAKABLE = ("active", "ended")  # the statuses whose work folder exists; a review deletes it
+SLOW_LENGTH_SCALE = 1.5
+"""Piper ``length_scale`` for "Repeat more slowly"; about 1.4 times longer speech on the owner's machine."""
 _EDITABLE = ("active", "ended", "review_failed")
 _LISTED = ("ended", "review_failed", "reviewing")
 
@@ -192,13 +195,26 @@ def help_command(request: Request, session_id: int, kind: str) -> Response:
     partner = [t for t in store_of(request).list_turns(session.id) if t.role == "partner"]
     if not partner:
         return _session_page(request, session_id, error="There is no reply to help with yet.", status=409)
+    last = partner[-1]
+    if kind == "slower":
+        return _help_slower(request, session, last)
     try:
         answer = tutor.help_reply(
-            request.app.state.chat_model, settings_of(request), session, kind, partner[-1].text_final
+            request.app.state.chat_model, settings_of(request), session, kind, last.text_final
         ).text
     except ModelError as error:
         _logger.warning("Help %s failed in session %s: %s", kind, session_id, error)
         return _session_page(request, session_id, error=f"The help could not be written: {error}", status=502)
+    if kind == "simpler":  # German, so it is spoken as well as shown; the voice failing leaves the text
+        _name, problem = _speak_variant(request, session, last, answer, "simpler")
+        return _session_page(
+            request,
+            session_id,
+            help_text=answer,
+            help_kind=kind,
+            notice=problem,
+            help_audio=(last.id, "simpler") if problem is None else None,
+        )
     return _session_page(request, session_id, help_text=answer, help_kind=kind)
 
 
@@ -339,17 +355,62 @@ def _answer(request: Request, session: Session) -> tuple[str | None, str | None]
 
 def _speak(request: Request, turn: Turn) -> str | None:
     """Synthesize a stored partner turn; return a message when the voice failed (the text reply stays either way)."""
-    synthesizer = request.app.state.synthesizer
-    if synthesizer is None:
+    if request.app.state.synthesizer is None:
         return None
     try:
-        synthesis = synthesizer.synthesize(turn.text_final)
-        name = audio.save_reply(request.app.state.audio_dirs, turn.session_id, turn.id, synthesis.audio)
+        synthesis = request.app.state.synthesizer.synthesize(turn.text_final)
+        name = _save_reply(request, turn, synthesis.audio, None)
     except (ModelError, audio.AudioError, OSError) as error:
         _logger.warning("The partner's line in session %s could not be spoken: %s", turn.session_id, error)
         return f"The voice is not available: {error}"
-    store_of(request).set_turn_audio(turn.id, name, round(synthesis.elapsed_ms))
+    if name is not None:
+        store_of(request).set_turn_audio(turn.id, name, round(synthesis.elapsed_ms))
     return None
+
+
+def _save_reply(request: Request, turn: Turn, wav: bytes, variant: str | None) -> str | None:
+    """Save synthesized speech unless the session has moved on; return the file name, or ``None`` if it was dropped.
+
+    Synthesis can finish after the review has started, which deletes the session's work folder. Saving then would
+    recreate it, so the status is checked again right before the write.
+    """
+    if store_of(request).get_session(turn.session_id).status not in _SPEAKABLE:
+        _logger.info("Dropped audio for turn %s: session %s no longer takes audio", turn.id, turn.session_id)
+        return None
+    return audio.save_reply(request.app.state.audio_dirs, turn.session_id, turn.id, wav, variant)
+
+
+def _speak_variant(
+    request: Request, session: Session, turn: Turn, text: str, variant: str, length_scale: float = 1.0
+) -> tuple[str | None, str | None]:
+    """Synthesize help audio for a partner turn into its ``variant`` file.
+
+    Returns:
+        ``(name, problem)``: ``problem`` is the message when the voice failed or is off; ``name`` is ``None`` then,
+        and also when the session ended its audio while the voice was working.
+    """
+    if request.app.state.synthesizer is None:
+        return None, "Voice replies are not available."
+    try:
+        synthesis = request.app.state.synthesizer.synthesize(text, length_scale=length_scale)
+        name = _save_reply(request, turn, synthesis.audio, variant)
+    except (ModelError, audio.AudioError, OSError) as error:
+        _logger.warning("Help audio in session %s could not be made: %s", session.id, error)
+        return None, f"The voice is not available: {error}"
+    if name is None:
+        return None, "The session has moved on, so the audio was not saved."
+    return name, None
+
+
+def _help_slower(request: Request, session: Session, turn: Turn) -> Response:
+    """Say the partner's last reply again at ``SLOW_LENGTH_SCALE``; the file is made once and reused. No model call."""
+    dirs: audio.AudioDirs = request.app.state.audio_dirs
+    cached = audio.path_for(dirs, session, f"reply-{turn.id}-slow.wav")
+    if not cached.is_file():
+        _name, problem = _speak_variant(request, session, turn, turn.text_final, "slow", SLOW_LENGTH_SCALE)
+        if problem is not None:
+            return _session_page(request, session.id, error=problem, status=502)
+    return _session_page(request, session.id, help_kind="slower", help_audio=(turn.id, "slow"))
 
 
 def _scenario_of(request: Request, session: Session) -> Scenario:
@@ -379,6 +440,7 @@ def _session_page(
     draft: str = "",
     help_text: str | None = None,
     help_kind: str | None = None,
+    help_audio: tuple[int, str] | None = None,
 ) -> Response:
     store = store_of(request)
     session = store.get_session(session_id)
@@ -398,6 +460,7 @@ def _session_page(
         "draft": draft,
         "help_text": help_text,
         "help_kind": help_kind,
+        "help_audio": help_audio,
         "help_kinds": tutor.HELP_KINDS,
         "max_chars": MAX_TURN_CHARS,
         "max_recording_seconds": settings_of(request).max_recording_seconds,
