@@ -20,13 +20,13 @@ from pathlib import Path
 import httpx
 import platformdirs
 
+from fehlerheft.config import DEFAULT_TTS_URL
 from fehlerheft.models import DEFAULT_OLLAMA_URL
 from fehlerheft.models.chat import ModelError
 from fehlerheft.models.stt import DEFAULT_WHISPER_MODEL, register_cublas_dll_dir
 
 _logger = logging.getLogger(__name__)
 
-DEFAULT_TTS_URL = "http://127.0.0.1:5000"
 MIN_PYTHON = (3, 12)
 MIN_FREE_GB = 10.0
 _GB = 1024**3

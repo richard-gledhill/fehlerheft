@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import struct
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from fehlerheft.models import ChatMessage, ModelError, Think, Transcription
+from fehlerheft.models import ChatMessage, ModelError, Synthesis, Think, Transcription
 
 
 @dataclass
@@ -100,3 +101,34 @@ class FakeTranscriber:
         if isinstance(reply, Exception):
             raise reply
         return Transcription(reply, self.elapsed_ms)
+
+
+def silent_wav(frames: int = 8) -> bytes:
+    """Return a minimal valid mono 16-bit 22050 Hz WAV file of silence, for tests."""
+    data = b"\x00\x00" * frames
+    header = b"RIFF" + (36 + len(data)).to_bytes(4, "little") + b"WAVE"
+    fmt = b"fmt " + (16).to_bytes(4, "little") + struct.pack("<HHIIHH", 1, 1, 22050, 44100, 2, 16)
+    return header + fmt + b"data" + len(data).to_bytes(4, "little") + data
+
+
+@dataclass
+class FakeSynthesizer:
+    """A :class:`~fehlerheft.models.Synthesizer` that returns a minimal WAV and records ``(text, length_scale)``.
+
+    A queued ``Exception`` is raised by the next call, then discarded.
+    """
+
+    calls: list[tuple[str, float]] = field(default_factory=list)
+    errors: list[Exception] = field(default_factory=list)
+    elapsed_ms: float = 1.0
+
+    def queue(self, *errors: Exception) -> None:
+        """Append errors to raise, in order, on later calls."""
+        self.errors.extend(errors)
+
+    def synthesize(self, text: str, *, length_scale: float = 1.0) -> Synthesis:
+        """Record the call and return a short silent WAV, or raise the next queued error."""
+        self.calls.append((text, length_scale))
+        if self.errors:
+            raise self.errors.pop(0)
+        return Synthesis(silent_wav(), self.elapsed_ms)

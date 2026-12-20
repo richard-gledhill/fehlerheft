@@ -71,7 +71,7 @@ def _build_parser() -> argparse.ArgumentParser:
 def _add_doctor(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p = sub.add_parser("doctor", help="check the local setup and print fixes")
     p.add_argument("--ollama-url", default=None, help="Ollama base URL (default: from config)")
-    p.add_argument("--tts-url", default=doctor.DEFAULT_TTS_URL, help="TTS server base URL (default: %(default)s)")
+    p.add_argument("--tts-url", default=config.DEFAULT_TTS_URL, help="TTS server base URL (default: %(default)s)")
     p.add_argument(
         "--model",
         action="append",

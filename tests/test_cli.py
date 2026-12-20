@@ -63,7 +63,7 @@ def test_main_doctor_defaults_passed_to_checks(monkeypatch: pytest.MonkeyPatch, 
     calls = _patch(monkeypatch, [])
     cli.main(["doctor"])
     # Both roles default to one model, so it is checked once.
-    assert calls.args == (doctor.DEFAULT_OLLAMA_URL, doctor.DEFAULT_TTS_URL, ["gemma4:12b"], None)
+    assert calls.args == (doctor.DEFAULT_OLLAMA_URL, config.DEFAULT_TTS_URL, ["gemma4:12b"], None)
 
 
 def test_main_doctor_options_passed_to_checks(monkeypatch: pytest.MonkeyPatch) -> None:
