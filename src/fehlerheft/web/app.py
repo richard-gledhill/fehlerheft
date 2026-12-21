@@ -193,6 +193,7 @@ def serve(
         StoreError: If the database cannot be opened.
     """
     url = f"http://{settings.host}:{settings.port}/"
+    # Narrow race: a second ``serve`` started while Piper starts passes this check before uvicorn binds the port.
     if (port_in_use or _port_in_use)(settings.host, settings.port):
         print(f"Fehlerheft is already running at {url} (or another program uses port {settings.port}). Not starting.")
         return 1
@@ -276,7 +277,7 @@ def _templates(request: Request) -> Jinja2Templates:
 def _error_page(request: Request, status_code: int, message: str) -> Response:
     if request.headers.get("hx-request") == "true":
         # HTMX: show the message in the page's flash slot instead of swapping a whole page into the conversation.
-        headers = {"X-Fragment": "1", "HX-Retarget": "#flash", "HX-Reswap": "innerHTML"}
+        headers = {"X-Fragment": "1", "HX-Retarget": "#flash", "HX-Reswap": "innerHTML", "HX-Reselect": "unset"}
         return _templates(request).TemplateResponse(
             request, "_flash.html", {"message": message}, status_code=status_code, headers=headers
         )

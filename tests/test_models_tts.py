@@ -10,14 +10,13 @@ import json
 import socket
 import wave
 from collections.abc import Iterator
-from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 from fakes import silent_wav
 
-from fehlerheft.config import DEFAULT_TTS_URL, DEFAULT_TTS_VOICE, Settings
+from fehlerheft.config import DEFAULT_TTS_URL, DEFAULT_TTS_VOICE, Settings, load_settings
 from fehlerheft.models import HttpSynthesizer, ModelError
 from fehlerheft.services import start_tts
 
@@ -146,12 +145,12 @@ def piper_url(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     root = tmp_path_factory.mktemp("piper")
-    voices = Path.home() / "AppData" / "Local" / "fehlerheft" / "voices"
+    voices = load_settings().voice_dir  # the owner's installed voices, wherever platformdirs puts them
     settings = Settings(
         tts_url=f"http://127.0.0.1:{port}",
         data_dir=root / "data",
         cache_dir=root / "cache",
-        voice_dir=voices if voices.exists() else None,
+        voice_dir=voices if voices is not None and voices.exists() else None,
         tts_start_timeout_s=60,
     )
     server = start_tts(settings)

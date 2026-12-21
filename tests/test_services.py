@@ -446,6 +446,7 @@ def test_start_tts_stale_server_still_healthy_reused_as_external(tmp_path: Path)
 
 
 def _write_owned_pid(rig: _Rig, serve: tuple[int, int]) -> None:
+    """Write a pid file owning two server processes and naming ``serve`` (pid, created) as the running serve."""
     rig.probe.created.update({200: 5, 201: 6})
     _write_pid(rig, pgid=None, processes=[(200, 5), (201, 6)])
     data = json.loads(rig.pid_file.read_text(encoding="utf-8"))
@@ -465,7 +466,7 @@ def test_start_tts_server_of_running_serve_left_alone_and_reused(tmp_path: Path)
     assert rig.pid_file.exists()  # still the other serve's file
 
 
-def test_start_tts_server_of_running_serve_not_answering_yet_raises(tmp_path: Path) -> None:
+def test_start_tts_server_serve_not_answering_raises(tmp_path: Path) -> None:
     rig = _Rig(tmp_path, _WIN)
     rig.probe.created[4242] = 77
     _write_owned_pid(rig, (4242, 77))

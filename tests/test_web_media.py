@@ -90,7 +90,7 @@ def test_turn_audio_serves_own_file_with_nosniff(rig: Rig) -> None:
     assert response.headers["cross-origin-resource-policy"] == "same-origin"
 
 
-def test_turn_audio_range_request_returns_206_with_content_range(rig: Rig) -> None:
+def test_turn_audio_range_request_partial_content(rig: Rig) -> None:
     turn = rig.voice_turn(_session(rig))
 
     response = rig.client.get(f"/turns/{turn.id}/audio", headers={"Range": "bytes=4-11"})
@@ -103,7 +103,7 @@ def test_turn_audio_range_request_returns_206_with_content_range(rig: Rig) -> No
     assert response.headers["content-type"] == "audio/wav"
 
 
-def test_turn_audio_range_from_zero_open_ended_serves_whole_file(rig: Rig) -> None:
+def test_turn_audio_range_open_ended_whole_file(rig: Rig) -> None:
     turn = rig.voice_turn(_session(rig))
 
     response = rig.client.get(f"/turns/{turn.id}/audio", headers={"Range": "bytes=0-"})
@@ -113,7 +113,7 @@ def test_turn_audio_range_from_zero_open_ended_serves_whole_file(rig: Rig) -> No
     assert response.headers["content-range"] == f"bytes 0-{len(WAV) - 1}/{len(WAV)}"
 
 
-def test_turn_audio_range_past_end_returns_416(rig: Rig) -> None:
+def test_turn_audio_range_past_end_not_satisfiable(rig: Rig) -> None:
     turn = rig.voice_turn(_session(rig))
 
     response = rig.client.get(f"/turns/{turn.id}/audio", headers={"Range": "bytes=900-"})

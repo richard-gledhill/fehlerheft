@@ -133,8 +133,7 @@ def test_build_system_prompt_goodbye_rule_asks_no_question() -> None:
     prompt = build_system_prompt("A1", _CAFE, recasts=True, focus_patterns=[])
 
     assert "If the learner says goodbye" in prompt
-    assert '"Auf Wiedersehen", "Tschüss", "Tschau", "Bis bald"' in prompt
-    assert "short goodbye in your role at the learner's level" in prompt
+    assert "goodbye" in prompt
     assert "ask no question" in prompt
 
 

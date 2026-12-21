@@ -1,5 +1,5 @@
 <!--
-Live partner prompts, version 1.
+Live partner prompts, version 2.
 Serves FR1.2 (replies at the learner's level), FR1.3 (scenario or free chat), FR1.4 (help: explain in English, say
 it more simply), FR3.3 (recasts when enabled, never explicit correction) and FR4.1 (steer towards focus patterns
 without naming them). Implements the live partner behaviour of SPEC.md §6: German at the learner's level, one
