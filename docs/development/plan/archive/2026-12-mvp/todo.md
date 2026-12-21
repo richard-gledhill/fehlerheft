@@ -135,7 +135,7 @@ Carry-over for Phase 1 and 2:
 | Phase 1 Checkpoint 1, Tasks 1–5 | Done: `config`, `store`, scenarios and overrides, carry-overs, docs; 759 tests, 99.95% coverage | #12 | Schema additions to SPEC.md §4 for the owner (see plan Decisions). A re-run review keeps decided mistakes but does not de-duplicate new proposals against them; reachable only if re-review from `reviewed` is ever allowed (today only `review_failed` retries, which store nothing). |
 | Phase 1 Checkpoint 2, Tasks 1–4 | Done: partner prompt and `tutor`, web app with Host/Origin guards and vendored HTMX 2.0.11, typed sessions with edits, help and retry, `fehlerheft serve`; 892 tests, 99.89% coverage | #13 | Smoke run on gemma4:12b (A2, café): in role, natural recast, 0.24–0.3 s replies. Prompt notes: not every mistake is recast; "say it more simply" barely simplifies simple lines. `opentelemetry-api` (Apache-2.0, API only, no exporter) arrives with fastapi; note in the phase PR. deptry ignores `python-multipart` (runtime import by FastAPI). |
 | Phase 1 Checkpoint 3, Tasks 1–5 | Done: whole-session review with pattern identity and correct uses, focus selection, review flow with decisions and the patterns page, `eval-corrections` on the shipped prompt, docs; 993 tests, 99.64% coverage | #14 | NFR6 on gemma4:12b (shipped prompt, `.temp/phase-1-corrections-r2.md`): matched precision 96% (81/84), judged about 98% (vo-01 *zum Arzt gehen* right; pa-08 misses *bin→habe*, tw-07 changes tense: wrong), recall 94% (81/86), 0/20 false positives, median 1.0 s per turn, about 20 s per 20 turns, 0 suggestions dropped for a bad pattern key. Pattern identity changed from the plan's difflib ≥ 0.85 to an exact word multiset (any order, no typo tolerance): the ratio and typo rules merged opposite rules (sein/haben, einen/einem, separable/inseparable). The live model is unloaded at review start, not at session end. |
-| Phase 1 Checkpoint 3, Task 6 | Done by the owner (2026-12-20): two real typed sessions on gemma4:12b | — | Review 1 took 11 s, review 2 (shorter) 6 s, well inside NFR5. Owner found it quick and responsive; no wrong corrections reported. Feature request (in-session review of a turn) recorded in [backlog.md](../backlog.md). |
+| Phase 1 Checkpoint 3, Task 6 | Done by the owner (2026-12-20): two real typed sessions on gemma4:12b | — | Review 1 took 11 s, review 2 (shorter) 6 s, well inside NFR5. Owner found it quick and responsive; no wrong corrections reported. Feature request (in-session review of a turn) recorded in [backlog.md](../../../backlog.md). |
 
 ## Phase 2: Voice
 
@@ -246,8 +246,8 @@ Owner decisions (2026-12-20; plan.md "Proposals for the owner"): all four approv
   14. Review the phase PR from `phase-2` to `main` when it is opened.
 - [x] Task 6: Record the outcomes (NFR3, NFR4, NFR5). Waits on Task 5. Then the acceptance-verifier and the phase PR
   to `main`.
-- [ ] **NEEDS YOU, later, owner-approved (not part of this phase's run):** once the phase PR is merged and the MVP is
-  accepted, approve archiving this spec per [`plan/README.md`](README.md): move `SPEC.md`, `plan.md` and `todo.md`
+- [x] **NEEDS YOU, later, owner-approved (not part of this phase's run):** approved and done 2026-12-21. Once the phase PR is merged and the MVP is
+  accepted, approve archiving this spec per [`plan/README.md`](../../README.md): move `SPEC.md`, `plan.md` and `todo.md`
   together into `plan/archive/<YYYY-MM>-mvp/`, set SPEC.md's status to `Done` and fill its Delivery section, and set
   the PRD's Status to `Done` and fill its Delivery section (the PRD is edited only with your approval).
 

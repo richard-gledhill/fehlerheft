@@ -1,8 +1,8 @@
 # Plan: Fehlerheft MVP
 
 Implementation plan for [`SPEC.md`](SPEC.md) (Fehlerheft MVP, Phases 0–2). Requirements are cited as `FR…`/`NFR…`
-from [`speaking-tutor-prd.md`](../requirements/speaking-tutor-prd.md). Code style and gates:
-[`conventions.md`](../conventions.md), [`constraints.md`](../constraints.md). Build rules: SPEC.md §9.
+from [`speaking-tutor-prd.md`](../../../requirements/speaking-tutor-prd.md). Code style and gates:
+[`conventions.md`](../../../conventions.md), [`constraints.md`](../../../constraints.md). Build rules: SPEC.md §9.
 
 This file is written one phase at a time. Task state lives in [`todo.md`](todo.md).
 

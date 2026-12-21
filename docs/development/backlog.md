@@ -1,7 +1,7 @@
 # Backlog
 
 Features outside the current plan's scope, recorded once so they are not lost. Small gaps in the current work go
-in [plan/todo.md](plan/todo.md) instead. Each entry says where it came from and what it would touch; a feature here
+in the current plan's `plan/todo.md` instead (see [plan/README.md](plan/README.md)). Each entry says where it came from and what it would touch; a feature here
 gets a requirement and a plan only when the owner picks it up.
 
 ## In-session review of a turn
@@ -63,7 +63,7 @@ pass or fail against NFR3 to NFR6.
 - **Scope:** no PRD requirement covers re-evaluation after release; it needs a new one, or an addition to FR7.1.
   Open question: a learner-facing command, or a documented developer workflow.
 - **Data:** the 23-mistake recordings exist only in an ad hoc folder on the owner's PC; Phase 0 and Phase 1 figures
-  are prose in `plan/todo.md` and raw output in `.temp/`. A baseline needs a machine-readable results file.
+  are prose in `plan/archive/2026-12-mvp/todo.md` and raw output in `.temp/`. A baseline needs a machine-readable results file.
 - **Reuse:** a thin layer over `eval_stt`, `eval_live` and `eval_corrections`. By the deletion test it earns its
   place only through the kept set, the baseline and the NFR verdict. Kept learner recordings (audio plus the
   corrected final text) could grow the set.

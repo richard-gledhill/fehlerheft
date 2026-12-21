@@ -15,7 +15,7 @@ It runs entirely on your own computer: no audio, transcript or mistake data leav
 
 - **GitHub repository**: <https://github.com/richard-gledhill/fehlerheft/>
 - **Requirements**: [speaking-tutor PRD](https://github.com/richard-gledhill/fehlerheft/blob/main/docs/development/requirements/speaking-tutor-prd.md)
-- **Technical spec**: [SPEC.md](https://github.com/richard-gledhill/fehlerheft/blob/main/docs/development/plan/SPEC.md)
+- **Technical spec**: [SPEC.md](https://github.com/richard-gledhill/fehlerheft/blob/main/docs/development/plan/archive/2026-12-mvp/SPEC.md) (the MVP, archived)
 
 ___
 

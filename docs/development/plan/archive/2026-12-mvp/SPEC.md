@@ -1,14 +1,14 @@
 ---
 title: Fehlerheft MVP (Phases 0–2)
-status: Accepted            # Draft | Accepted | Done | Superseded
+status: Done                # Draft | Accepted | Done | Superseded
 owner: Richard Gledhill
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-21
 links:
   issue:
   prd: requirements/speaking-tutor-prd.md
   rfcs:
-  adrs: ADR-001, ADR-002, ADR-003, ADR-004 (to be written in Phase 0)
+  adrs: ADR-001, ADR-002, ADR-003, ADR-004, ADR-005
   supersedes:
   superseded-by:
 ---
@@ -16,9 +16,9 @@ links:
 # SPEC: Fehlerheft MVP
 
 The technical spec for building Fehlerheft to its minimum viable product (MVP). Requirements come from
-[`speaking-tutor-prd.md`](../requirements/speaking-tutor-prd.md) and are cited as `FR…`/`NFR…` (short for
+[`speaking-tutor-prd.md`](../../../requirements/speaking-tutor-prd.md) and are cited as `FR…`/`NFR…` (short for
 `speaking-tutor-prd FR…`). Code style, quality gates and test layout are in
-[`conventions.md`](../conventions.md), [`constraints.md`](../constraints.md) and [`testing/`](../testing/README.md);
+[`conventions.md`](../../../conventions.md), [`constraints.md`](../../../constraints.md) and [`testing/`](../../../testing/README.md);
 this spec does not restate them.
 
 Abbreviations: speech-to-text (STT), text-to-speech (TTS), large language model (LLM), graphics processing unit
@@ -362,4 +362,20 @@ PRD questions QU-1 to QU-5 are answered. Numbering continues here.
   Gledhill, needed by: Phase 0 start, default if unanswered: no; stop and mark NEEDS YOU instead)
 
 ## Delivery
-<Filled in as work ships.>
+
+Shipped 2026-12-21. The MVP (Phases 0–2) is on `main`.
+
+| Phase | Merged to main | PRs |
+|---|---|---|
+| 0: Foundations and spike | 2026-12-19 | #9 (phase), #11 (spike results and decisions; ADR-005) |
+| 1: Text tutor | 2026-12-20 | #16 (checkpoints #12–#14) |
+| 2: Voice | 2026-12-21 | #26 (checkpoints #18, #19, #20; owner feedback #25; acceptance fixes #27) |
+
+Measured on the owner's PC (RTX 5070 Ti, 16 GB) with `gemma4:12b` for both roles:
+- **NFR3:** a median of 1.0 s from releasing the talk button to the spoken reply.
+- **NFR4:** 12.9 GB of VRAM used during a session.
+- **NFR5:** reviews took 5–12.5 s on sessions of up to 5 minutes. A full 15-minute session was not measured; about 40 s is estimated.
+- **NFR6:** 96% matched precision (Phase 1).
+
+Deviations and their approvals are recorded in this spec and in `todo.md`. Later work is in
+[`backlog.md`](../../backlog.md) and the Phase 3 list.
