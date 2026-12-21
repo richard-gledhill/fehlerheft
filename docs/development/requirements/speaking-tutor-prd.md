@@ -3,7 +3,7 @@ title: Fehlerheft, a German speaking tutor with mistake memory
 status: Accepted            # Draft | Accepted | Done | Superseded
 owner: Richard Gledhill
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-21
 links:                   # leave blank any that don't apply
   issue:
   prd: requirements/speaking-tutor-prd.md
@@ -150,4 +150,12 @@ All answered by the owner on 2026-12-16.
   package and no project found under that name.
 
 ## Delivery
-<Filled in as work ships: SPEC/plan archive folder(s) (`plan/archive/YYYY-MM-<feature>/`), release version, and anything deferred.>
+- **MVP (FR1–FR4, FR7, FR7.1, FR7.3, FR9; NFR1–NFR8):** shipped 2026-12-21 in PR #26. The spec, plan and task list
+  are in [`plan/archive/2026-12-mvp/`](../plan/archive/2026-12-mvp/SPEC.md). Package version 0.2.0 (no release tag yet).
+- **Measured on the owner's PC** with `gemma4:12b`:
+  - **NFR3:** a median of 1.0 s for the reply.
+  - **NFR4:** 12.9 GB of VRAM.
+  - **NFR5:** reviews took 5–12.5 s; a 15-minute session was not measured, and about 40 s is estimated.
+  - **NFR6:** 96% matched precision.
+- **Deferred:** FR5, FR5.1, FR6, FR7.2, FR8 and FR10 (Phase 3), plus the backlog items in `backlog.md`
+  (#15, #17, #21, #22, #23, #24).
