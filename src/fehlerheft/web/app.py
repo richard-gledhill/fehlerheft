@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import socket
 import threading
 import webbrowser
 from collections.abc import Awaitable, Callable
@@ -46,12 +47,16 @@ _WEB_DIR = Path(__file__).parent
 _LOCAL_HOSTS = ("127.0.0.1", "localhost")
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _STARTUP_POLL_S = 0.05
+_PORT_CHECK_TIMEOUT_S = 1.0
 
 StartTts = Callable[[config.Settings], services.TtsServer]
 """Makes sure a Piper server answers and returns its handle (``services.start_tts``)."""
 
 OllamaCheck = Callable[[config.Settings], list[doctor.CheckResult]]
 """Checks that Ollama answers and the models are pulled."""
+
+PortInUse = Callable[[str, int], bool]
+"""Whether something already accepts connections on ``host:port``."""
 
 TEXT_ONLY_NOTICE = "Voice is off: replies are shown as text only."
 
@@ -161,10 +166,12 @@ def serve(
     start_tts: StartTts = services.start_tts,
     check_ollama: OllamaCheck | None = None,
     chat_model: ChatModel | None = None,
+    port_in_use: PortInUse | None = None,
 ) -> int:
     """Start everything the app needs, run the web app until stopped, then stop what was started.
 
-    Ollama is only checked (it runs as its own app). Piper is reused if it already answers, else started here; if it
+    If something already answers on the web port (usually another ``serve``), nothing is started or stopped: a second
+    run must not touch the first one's Piper server. Ollama is only checked (it runs as its own app). Piper is reused if it already answers, else started here; if it
     cannot start, the app runs with text-only replies and a banner. On exit (a normal stop, Ctrl+C or an error) a
     Piper process started here is stopped and the live model is unloaded.
 
@@ -177,15 +184,19 @@ def serve(
         start_tts: Starts or finds the Piper server; tests inject a stand-in.
         check_ollama: Checks Ollama; defaults to the ``doctor`` check. Tests inject a stand-in.
         chat_model: The language model adapter; defaults to an ``OllamaChatModel`` at ``ollama_url``.
+        port_in_use: Tells whether the web port is taken; defaults to a connection attempt. Tests inject a stand-in.
 
     Returns:
-        The process exit code (0 after a normal stop).
+        The process exit code: 0 after a normal stop, 1 if the web port is already in use.
 
     Raises:
         StoreError: If the database cannot be opened.
     """
-    store = Store(settings.database_path or settings.data_dir / config.DATABASE_FILE)
     url = f"http://{settings.host}:{settings.port}/"
+    if (port_in_use or _port_in_use)(settings.host, settings.port):
+        print(f"Fehlerheft is already running at {url} (or another program uses port {settings.port}). Not starting.")
+        return 1
+    store = Store(settings.database_path or settings.data_dir / config.DATABASE_FILE)
     _report_ollama((check_ollama or _check_ollama)(settings))
     tts: services.TtsServer | None = None
     notice: str | None = None
@@ -300,6 +311,14 @@ def _run(
     finally:
         if synthesizer is not None:
             synthesizer.close()
+
+
+def _port_in_use(host: str, port: int) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=_PORT_CHECK_TIMEOUT_S):
+            return True
+    except OSError:
+        return False
 
 
 def _check_ollama(settings: config.Settings) -> list[doctor.CheckResult]:

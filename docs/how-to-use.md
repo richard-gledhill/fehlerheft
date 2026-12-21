@@ -159,6 +159,10 @@ Stop it with Ctrl+C. On the way out `serve` stops the Piper server it started (t
 `tts.pid` file in the cache folder is removed) and asks Ollama to unload the live model, which frees GPU memory.
 If `serve` was killed without stopping Piper, the next `serve` finds and stops that stale server first.
 
+If Fehlerheft is already running, a second `serve` prints "Fehlerheft is already running at http://127.0.0.1:8765/"
+and exits without starting or stopping anything, so it never touches the first run's Piper server. A Piper server is
+treated as stale only when the `serve` that started it has ended.
+
 ### Install Piper and the Thorsten voice
 
 The partner's voice is [Piper](https://github.com/OHF-Voice/piper1-gpl) with the German Thorsten voice (CC0). Piper is
@@ -178,9 +182,13 @@ file is missing. `fehlerheft serve` starts and stops the Piper server for you (s
 ### Hear the partner
 
 - **Spoken replies.** Each partner reply (and the opening line) is spoken and has a player; the newest reply plays by
-  itself. "Replay" plays it again. If the voice fails, the text is kept and a message says so.
+  itself. The opening line starts a moment (under a second) after you press "Start session". "Replay" plays a reply
+  again from the start and stops any other audio that is playing; your own recorded turns have a "Replay" button too.
+  If your browser refuses to play a reply by itself, the button reads "Play" instead; press it. If the voice fails,
+  the text is kept and a message says so.
 - **Playback speed.** The "Playback speed" slider (0.5 to 1.5 times) changes how fast the replies play and is
-  remembered for next time. It only changes playback; it does not re-make the audio.
+  remembered for next time. The default is 0.8 times, slower than the voice's natural pace. It only changes
+  playback; it does not re-make the audio. "Repeat more slowly" is slower still.
 - **Hide partner text.** "Hide partner text" hides the partner's written replies so you practise listening; each
   reply has a "Show text" button to look when you are stuck, and the choice is remembered in your browser.
 - **Help buttons.** "Repeat more slowly" says the partner's last reply again, slower (no model call). "Say it more
@@ -194,7 +202,7 @@ You can speak your turns or type them. Ending a session leads to its review, des
 1. **Start.** On the start page choose your level (A1, A2 or B1), a scenario or free chat, whether the partner
    repeats your sentences correctly (recasts, on by default), and whether to keep your recordings (see
    [Keep or delete your recordings](#keep-or-delete-your-recordings)). Press "Start session". The partner opens the
-   conversation in German at your level, in character for the scenario. Only one session can be active at a time;
+   conversation in German at your level, in character for the scenario, and speaks the opening line. Only one session can be active at a time;
    the start page offers to continue it.
 2. **Speak your turns.** Hold the "Hold to talk" button, or hold Space, while you speak, and let go when you are
    done. The first time, your browser asks to use the microphone: allow it for this page (`http://127.0.0.1` counts

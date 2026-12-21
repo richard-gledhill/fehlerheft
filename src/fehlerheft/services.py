@@ -21,7 +21,9 @@ How the whole process tree is stopped:
 - **Linux.** The process starts in a new session and is stopped with ``os.killpg`` (SIGTERM, then SIGKILL after 5 s).
 - **Pid file.** ``<cache dir>/tts.pid`` lists the launcher and the serving interpreter, each with its creation time
   (and on Linux the process group). If ``serve`` died without stopping the server, the next ``start_tts`` stops the
-  listed processes whose creation time still matches; a PID reused by another process never matches.
+  listed processes whose creation time still matches; a PID reused by another process never matches. The file also
+  names the ``serve`` process that started the server (pid and creation time). While that process is alive the server
+  is its own, so a second ``serve`` leaves it running and never stops it as stale.
 
 ``stop()`` counts as done only once ``/health`` stops answering.
 
@@ -314,7 +316,8 @@ def start_tts(
     """Make sure a Piper server is answering, starting one if needed.
 
     In order: stop a stale server of ours listed in the pid file; reuse a server that already answers (never
-    stopped by us); otherwise start the process, wait for ``/health`` and write the pid file.
+    stopped by us); otherwise start the process, wait for ``/health`` and write the pid file. A pid file whose
+    ``serve`` process is still alive is never stale: its server belongs to that other run and is reused, not stopped.
 
     Args:
         settings: The settings (URL, voice, folders, command and timeout).
@@ -331,7 +334,8 @@ def start_tts(
         The server handle; call ``stop()`` on exit.
 
     Raises:
-        ServiceError: If Piper is not installed, cannot be started, exits early or does not answer in time.
+        ServiceError: If Piper is not installed, cannot be started, exits early or does not answer in time, or if
+            another running ``serve`` has started a server that does not answer yet.
     """
     url = settings.tts_url.rstrip("/")
     health = health or _http_health
@@ -346,10 +350,16 @@ def start_tts(
             url, pid_file=pid_file, health=health, win32=win32, probe=probe, clock=clock, platform=platform
         )
 
-    _clear_stale(pid_file, url, health, probe, clock)
+    owner_alive = _clear_stale(pid_file, url, health, probe, clock)
     if health(url):
         _logger.info("Using the TTS server already answering at %s", url)
         return external()
+    if owner_alive:
+        msg = (
+            f"Another Fehlerheft is running and has started a TTS server at {url} that does not answer yet. "
+            "Wait a moment and start again, or stop the other Fehlerheft first."
+        )
+        raise ServiceError(msg)
 
     command = _resolve_command(settings, tool_dir, platform)
     log_path = settings.data_dir / "logs" / LOG_FILE_NAME
@@ -700,26 +710,42 @@ def _write_pid_file(path: Path, platform: str, pids: list[int], probe: ProcessPr
         created = probe.creation_time(pid)
         if created is not None:
             processes.append({"pid": pid, "created": created})
-    data = {"platform": platform, "pgid": None if platform == _WIN32 else pids[0], "processes": processes}
+    data: dict[str, Any] = {
+        "platform": platform,
+        "pgid": None if platform == _WIN32 else pids[0],
+        "processes": processes,
+    }
+    serve_created = probe.creation_time(os.getpid())
+    if serve_created is not None:
+        data["serve"] = {"pid": os.getpid(), "created": serve_created}
     path.write_text(json.dumps(data), encoding="utf-8")
 
 
-def _read_pid_file(path: Path) -> tuple[int | None, list[tuple[int, int]]]:
-    """Return the process group and the (pid, creation time) pairs, or nothing if the file is unusable."""
+def _read_pid_file(path: Path) -> tuple[int | None, list[tuple[int, int]], tuple[int, int] | None]:
+    """Return the process group, the (pid, creation time) pairs and the owning ``serve``, or nothing if unusable."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         pgid = data["pgid"]
         entries = [(int(item["pid"]), int(item["created"])) for item in data["processes"]]
-        return (int(pgid) if pgid is not None else None), entries
+        owner = data.get("serve")
+        serve = None if owner is None else (int(owner["pid"]), int(owner["created"]))
+        return (int(pgid) if pgid is not None else None), entries, serve
     except (OSError, ValueError, KeyError, TypeError):
-        return None, []
+        return None, [], None
 
 
-def _clear_stale(pid_file: Path, url: str, health: Health, probe: ProcessProbe, clock: Clock) -> None:
-    """Stop the processes a previous ``serve`` left behind (matched by creation time), then delete the pid file."""
+def _clear_stale(pid_file: Path, url: str, health: Health, probe: ProcessProbe, clock: Clock) -> bool:
+    """Stop the processes a dead ``serve`` left behind (matched by creation time), then delete the pid file.
+
+    Returns:
+        ``True`` if the pid file belongs to another ``serve`` that is still alive: nothing was stopped or deleted.
+    """
     if not pid_file.exists():
-        return
-    pgid, entries = _read_pid_file(pid_file)
+        return False
+    pgid, entries, serve = _read_pid_file(pid_file)
+    if serve is not None and serve[0] != os.getpid() and probe.creation_time(serve[0]) == serve[1]:
+        _logger.info("The TTS server belongs to a running Fehlerheft (pid %s); leaving it alone", serve[0])
+        return True
     ours = [(pid, created) for pid, created in entries if probe.creation_time(pid) == created]
     if ours:
         _logger.warning("A TTS server from an earlier run is still running; stopping it")
@@ -736,6 +762,7 @@ def _clear_stale(pid_file: Path, url: str, health: Health, probe: ProcessProbe, 
         if not _wait_until_down(health, url, clock, _STOP_WAIT_S):
             _logger.warning("Something still answers at %s after stopping our old server; treating it as external", url)
     pid_file.unlink(missing_ok=True)
+    return False
 
 
 # endregion

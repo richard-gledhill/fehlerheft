@@ -129,6 +129,15 @@ def test_build_system_prompt_one_question_german_only() -> None:
     assert "Use English only if the learner explicitly asks" in prompt
 
 
+def test_build_system_prompt_goodbye_rule_asks_no_question() -> None:
+    prompt = build_system_prompt("A1", _CAFE, recasts=True, focus_patterns=[])
+
+    assert "If the learner says goodbye" in prompt
+    assert '"Auf Wiedersehen", "Tschüss", "Tschau", "Bis bald"' in prompt
+    assert "short goodbye in your role at the learner's level" in prompt
+    assert "ask no question" in prompt
+
+
 def test_build_system_prompt_recasts_on() -> None:
     prompt = build_system_prompt("A2", _CAFE, recasts=True, focus_patterns=[])
 
@@ -160,7 +169,7 @@ def test_build_system_prompt_no_focus_patterns() -> None:
     prompt = build_system_prompt("A2", _CAFE, recasts=True, focus_patterns=[])
 
     assert "Forms to bring into the conversation" not in prompt
-    assert prompt.endswith("ask a simple question to find out, as a person would.")
+    assert prompt.endswith("ask no question. Do not start a new topic.")
 
 
 def test_build_system_prompt_fully_filled() -> None:
