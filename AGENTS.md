@@ -11,13 +11,14 @@ language model, text-to-speech, storage) runs on the learner's own computer and 
 it runs natively on Windows 11 (NFR7); the code is MIT-licensed, so no GPL package is ever imported (ADR-003).
 The requirements are in
 [docs/development/requirements/speaking-tutor-prd.md](docs/development/requirements/speaking-tutor-prd.md) and the
-build plan for the first release is [docs/development/plan/SPEC.md](docs/development/plan/SPEC.md).
+build plan for the first release (the MVP, shipped 2026-12-21) is archived at [docs/development/plan/archive/2026-12-mvp/SPEC.md](docs/development/plan/archive/2026-12-mvp/SPEC.md).
+New work starts with a fresh `docs/development/plan/SPEC.md`.
 Full design rationale: [docs/development/architecture/](docs/development/architecture/README.md).
 Domain language (turn, session, mistake, pattern, focus pattern, recast, review) is defined in [CONTEXT.md](CONTEXT.md) — use those terms.
 
-**Before assuming a described feature is fully wired, check
-[docs/development/plan/todo.md](docs/development/plan/todo.md)** — it tracks what's
-actually implemented vs. still partial or deferred. See
+**Before assuming a described feature is fully wired, check the current `docs/development/plan/todo.md`** (the MVP's
+is [docs/development/plan/archive/2026-12-mvp/todo.md](docs/development/plan/archive/2026-12-mvp/todo.md)) and [docs/development/backlog.md](docs/development/backlog.md) — they track
+what's actually implemented vs. still partial or deferred. See
 [docs/development/README.md](docs/development/README.md) for the full doc index.
 
 ## Development docs location
@@ -127,7 +128,7 @@ your local interpreter are what you want day to day.
 ## Architecture
 
 Single package `src/fehlerheft` (not a uv workspace), a local FastAPI web app plus a CLI, with every model behind a
-seam. Modules are from SPEC.md §5.1; check `src/fehlerheft/` and `docs/development/plan/todo.md` for what
+seam. Modules are from the MVP SPEC.md §5.1 (archived in `docs/development/plan/archive/2026-12-mvp/`); check `src/fehlerheft/` for what
 exists.
 
 ```
@@ -205,7 +206,7 @@ Exist now (Phases 0 to 2):
   `FasterWhisperTranscriber` and `HttpSynthesizer`, starts Piper unless `--no-tts` (text-only replies with a banner if
   it fails) and stops it and unloads the live model on exit.
 
-Nothing planned for Phase 2 is left; later work is in `docs/development/plan/todo.md` and the backlog.
+The MVP (Phases 0 to 2) is done; later work is in `docs/development/backlog.md` and the archived SPEC.md's Phase 3 list.
 
 ### Config resolution
 

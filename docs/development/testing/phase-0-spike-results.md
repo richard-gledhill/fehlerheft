@@ -2,7 +2,7 @@
 
 This file records the Phase 0 spike tests: what was run, on which machine, and what was found. The model choice that
 followed is in [ADR-005](../adr/ADR-005-live-and-review-models.md). The carry-over items for later phases are in
-`plan/todo.md`, in the section "Phase 0 spike results".
+[`plan/archive/2026-12-mvp/todo.md`](../plan/archive/2026-12-mvp/todo.md), in the section "Phase 0 spike results".
 
 - **Date:** 2026-12-19
 - **Machine:** the owner's PC, Windows 11, 16 GB VRAM GPU, 64 GB RAM. Ollama runs locally.
