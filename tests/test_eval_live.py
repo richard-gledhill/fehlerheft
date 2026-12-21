@@ -399,14 +399,26 @@ def test_main_eval_live_options_passed_and_json_written(
 ) -> None:
     seen = _capture(monkeypatch, _good_report())
     out = tmp_path / "r.json"
-    argv = ["eval-live", "rec", "--model", "a", "--model", "b", "--turns", "7", "--ollama-url", "http://o", "--json"]
+    argv = [
+        "eval-live",
+        "rec",
+        "--model",
+        "a",
+        "--model",
+        "b",
+        "--turns",
+        "7",
+        "--ollama-url",
+        "http://localhost:1",
+        "--json",
+    ]
     assert cli.main([*argv, str(out)]) == 0
     assert seen.pop("seams").transcriber is not None
     assert seen == {
         "folder": Path("rec"),
         "models": ["a", "b"],
         "turns": 7,
-        "ollama_url": "http://o",
+        "ollama_url": "http://localhost:1",
         "think": False,
     }
     assert "Model m" in capsys.readouterr().out

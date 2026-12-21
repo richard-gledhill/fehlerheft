@@ -166,7 +166,7 @@ Piper voice file exists.
 | Option | Default | Meaning |
 |---|---|---|
 | `--model NAME` | none | An Ollama model that must be pulled; repeat the option for several models. |
-| `--ollama-url URL` | the configured `ollama_url` (`http://127.0.0.1:11434`) | Where Ollama is listening. |
+| `--ollama-url URL` | the configured `ollama_url` (`http://127.0.0.1:11434`) | Where Ollama is listening; must be on this computer (`127.0.0.1` or `localhost`). |
 | `--tts-url URL` | the configured `tts_url` (`http://127.0.0.1:5000`) | Where the text-to-speech server is listening. |
 | `--voice-file PATH` | `voice_dir/<tts_voice>.onnx` from the settings | The Piper voice file (`.onnx`) that must exist. |
 

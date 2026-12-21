@@ -1,6 +1,6 @@
 """Tests for the command-line entry point.
 
-Covers: FR1, FR7, NFR2, NFR7
+Covers: FR1, FR7, NFR1, NFR2, NFR7
 """
 
 from __future__ import annotations
@@ -73,7 +73,7 @@ def test_main_doctor_options_passed_to_checks(monkeypatch: pytest.MonkeyPatch) -
     cli.main([
         "doctor",
         "--ollama-url",
-        "http://o",
+        "http://localhost:1",
         "--tts-url",
         "http://t",
         "--model",
@@ -83,7 +83,7 @@ def test_main_doctor_options_passed_to_checks(monkeypatch: pytest.MonkeyPatch) -
         "--voice-file",
         "v.onnx",
     ])
-    assert calls.args[:4] == ("http://o", "http://t", ["a", "b"], Path("v.onnx"))
+    assert calls.args[:4] == ("http://localhost:1", "http://t", ["a", "b"], Path("v.onnx"))
 
 
 def test_main_doctor_unreachable_services_exit_nonzero(
@@ -97,6 +97,14 @@ def test_main_doctor_unreachable_services_exit_nonzero(
     out = capsys.readouterr().out
     assert "[FAIL] Ollama" in out
     assert "fix:" in out
+
+
+def test_main_ollama_url_off_this_computer_refused(capsys: pytest.CaptureFixture[str]) -> None:
+    # NFR1: transcripts must not be sent to another machine.
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["doctor", "--ollama-url", "http://192.168.1.5:11434"])
+    assert exc.value.code == 2
+    assert "127.0.0.1 or localhost" in capsys.readouterr().err
 
 
 def test_main_no_command_exits_with_usage_error(capsys: pytest.CaptureFixture[str]) -> None:
