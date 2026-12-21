@@ -45,6 +45,90 @@ def test_load_settings_missing_file_uses_defaults(tmp_path: Path) -> None:
     assert s.database_path == s.data_dir / "fehlerheft.db"
 
 
+def test_load_settings_live_keep_alive_default_and_validation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert load_settings(tmp_path).live_keep_alive == "30m"
+    monkeypatch.setenv("FEHLERHEFT_LIVE_KEEP_ALIVE", "soon")
+    with pytest.raises(ConfigError):
+        load_settings(tmp_path)
+
+
+@pytest.mark.parametrize(("raw", "expected"), [("-1", -1), ("0", 0), ("30", 30), ("1h", "1h"), ("90s", "90s")])
+def test_load_settings_live_keep_alive_bare_number_becomes_int(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, raw: str, expected: str | int
+) -> None:
+    # Ollama rejects "-1" as a string ("missing unit in duration"), so a bare number must reach it as an int.
+    monkeypatch.setenv("FEHLERHEFT_LIVE_KEEP_ALIVE", raw)
+    value = load_settings(tmp_path).live_keep_alive
+    assert value == expected
+    assert type(value) is type(expected)
+
+
+@pytest.mark.parametrize("raw", ["-5", "5x", "m"])
+def test_load_settings_live_keep_alive_bad_value_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, raw: str
+) -> None:
+    monkeypatch.setenv("FEHLERHEFT_LIVE_KEEP_ALIVE", raw)
+    with pytest.raises(ConfigError):
+        load_settings(tmp_path)
+
+
+def test_load_settings_live_keep_alive_toml_integer(tmp_path: Path) -> None:
+    (tmp_path / "config.toml").write_text("live_keep_alive = -1\n", encoding="utf-8")
+    assert load_settings(tmp_path).live_keep_alive == -1
+
+
+@pytest.mark.parametrize("raw", ["true", "false"])
+def test_load_settings_live_keep_alive_toml_bool_raises(tmp_path: Path, raw: str) -> None:
+    (tmp_path / "config.toml").write_text(f"live_keep_alive = {raw}\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="not true or false"):
+        load_settings(tmp_path)
+
+
+def test_settings_live_keep_alive_bool_raises() -> None:
+    with pytest.raises(ValueError, match="not true or false"):
+        Settings(live_keep_alive=True)
+
+
+def test_load_settings_audio_defaults_use_cache_and_data_dirs(tmp_path: Path) -> None:
+    s = load_settings(tmp_path)
+    assert s.max_recording_seconds == 60
+    assert s.audio_work_dir == s.cache_dir / "audio"
+    assert s.audio_keep_dir == s.data_dir / "audio"
+    assert "fehlerheft" in s.cache_dir.parts
+
+
+def test_load_settings_whisper_defaults(tmp_path: Path) -> None:
+    s = load_settings(tmp_path)
+    assert (s.whisper_model, s.whisper_device, s.whisper_compute_type) == ("large-v3-turbo", "cuda", "float16")
+
+
+def test_load_settings_whisper_file_values_override(tmp_path: Path) -> None:
+    _write(tmp_path, 'whisper_model = "small"\nwhisper_device = "cpu"\nwhisper_compute_type = "int8"\n')
+    s = load_settings(tmp_path)
+    assert (s.whisper_model, s.whisper_device, s.whisper_compute_type) == ("small", "cpu", "int8")
+
+
+def test_load_settings_bad_whisper_device_rejected(tmp_path: Path) -> None:
+    _write(tmp_path, 'whisper_device = "tpu"\n')
+    with pytest.raises(ConfigError):
+        load_settings(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "text", ["max_recording_seconds = 4\n", "max_recording_seconds = 301\n", 'max_recording_seconds = "x"\n']
+)
+def test_load_settings_bad_recording_limit_rejected(tmp_path: Path, text: str) -> None:
+    _write(tmp_path, text)
+    with pytest.raises(ConfigError):
+        load_settings(tmp_path)
+
+
+@pytest.mark.parametrize("seconds", [5, 300])
+def test_load_settings_recording_limit_bounds_accepted(tmp_path: Path, seconds: int) -> None:
+    _write(tmp_path, f"max_recording_seconds = {seconds}\n")
+    assert load_settings(tmp_path).max_recording_seconds == seconds
+
+
 def test_load_settings_file_values_override_defaults(tmp_path: Path) -> None:
     _write(tmp_path, 'live_model = "other"\nport = 9000\nthink = "low"\ndatabase_path = "x.db"\n')
     s = load_settings(tmp_path)
@@ -172,6 +256,71 @@ def test_main_bad_config_exits_two(
     _write(tmp_path, "port = 0\n")
     assert cli.main(["config"]) == 2
     assert "Invalid settings" in capsys.readouterr().err
+
+
+# endregion
+
+
+# region tts settings
+
+
+def test_settings_tts_defaults(tmp_path: Path) -> None:
+    s = Settings(config_dir=tmp_path, data_dir=tmp_path / "data")
+    assert (s.tts_url, s.tts_voice, s.tts_command, s.tts_start_timeout_s) == (
+        "http://127.0.0.1:5000",
+        "de_DE-thorsten-high",
+        None,
+        30,
+    )
+    assert s.voice_dir == tmp_path / "data" / "voices"
+
+
+def test_load_settings_tts_file_values_override(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        'tts_url = "http://localhost:6000"\ntts_voice = "v"\nvoice_dir = "x"\ntts_command = ["a", "b"]\n'
+        "tts_start_timeout_s = 5\n",
+    )
+    s = load_settings(tmp_path)
+    assert (s.tts_url, s.tts_voice, s.voice_dir, s.tts_command, s.tts_start_timeout_s) == (
+        "http://localhost:6000",
+        "v",
+        Path("x"),
+        ["a", "b"],
+        5,
+    )
+
+
+@pytest.mark.parametrize("url", ["http://example.com:11434", "http://10.0.0.2:11434", "ftp://127.0.0.1"])
+def test_settings_non_loopback_ollama_url_rejected(tmp_path: Path, url: str) -> None:
+    # NFR1: the live and review models must run on this computer.
+    _write(tmp_path, f'ollama_url = "{url}"\n')
+    with pytest.raises(ConfigError, match="ollama_url"):
+        load_settings(tmp_path)
+
+
+def test_settings_localhost_ollama_url_accepted(tmp_path: Path) -> None:
+    _write(tmp_path, 'ollama_url = "http://localhost:11500"\n')
+    assert load_settings(tmp_path).ollama_url == "http://localhost:11500"
+
+
+@pytest.mark.parametrize("url", ["http://example.com:5000", "http://192.168.1.5:5000", "ftp://127.0.0.1", "127.0.0.1"])
+def test_settings_non_loopback_tts_url_rejected(tmp_path: Path, url: str) -> None:
+    _write(tmp_path, f'tts_url = "{url}"\n')
+    with pytest.raises(ConfigError, match="tts_url"):
+        load_settings(tmp_path)
+
+
+def test_settings_malformed_tts_url_rejected(tmp_path: Path) -> None:
+    _write(tmp_path, 'tts_url = "http://[::1"\n')
+    with pytest.raises(ConfigError, match="tts_url"):
+        load_settings(tmp_path)
+
+
+def test_load_settings_bad_tts_timeout_rejected(tmp_path: Path) -> None:
+    _write(tmp_path, "tts_start_timeout_s = 0\n")
+    with pytest.raises(ConfigError):
+        load_settings(tmp_path)
 
 
 # endregion

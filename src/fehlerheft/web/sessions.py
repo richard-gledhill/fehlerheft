@@ -11,21 +11,22 @@ Learner turns are edited with ``PATCH /turns/{id}``, which needs HTMX. The revie
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, BinaryIO
 
-from fastapi import APIRouter, Form, Request, Response
+from fastapi import APIRouter, File, Form, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
-from starlette.exceptions import HTTPException
 
-from fehlerheft import memory, tutor
+from fehlerheft import audio, memory, tutor
 from fehlerheft.languages import LEVELS, LanguageDataError, Scenario, load_scenarios
 from fehlerheft.models import ModelError
 from fehlerheft.store import ConflictError, Session, Turn
-from fehlerheft.web.common import FRAGMENT_HEADER, is_htmx, render, settings_of, store_of
+from fehlerheft.web.common import FRAGMENT_HEADER, Refusal, is_htmx, render, settings_of, store_of
+from fehlerheft.web.media import timing_summary
 
-__all__ = ["MAX_TURN_CHARS", "Refusal", "router"]
+__all__ = ["MAX_TURN_CHARS", "SLOW_LENGTH_SCALE", "router"]
 
 # region Constants and types
 
@@ -34,22 +35,15 @@ _logger = logging.getLogger(__name__)
 MAX_TURN_CHARS = 1000
 """The longest typed turn, in characters; a longer one is rejected with a message."""
 
+_NOT_HEARD = "Nothing was heard, try again or type your turn."
+_SNIFF_BYTES = 12
+_SPEAKABLE = ("active", "ended")  # the statuses whose work folder exists; a review deletes it
+SLOW_LENGTH_SCALE = 1.5
+"""Piper ``length_scale`` for "Repeat more slowly"; about 1.4 times longer speech on the owner's machine."""
 _EDITABLE = ("active", "ended", "review_failed")
 _LISTED = ("ended", "review_failed", "reviewing")
 
 router = APIRouter()
-
-
-# endregion
-
-# region Errors
-
-
-class Refusal(HTTPException):
-    """A refused request; ``detail`` is the message shown to the learner."""
-
-    def __init__(self, status_code: int, message: str) -> None:
-        super().__init__(status_code=status_code, detail=message)
 
 
 # endregion
@@ -80,16 +74,21 @@ def start_session(
     level: Annotated[str, Form()],
     scenario: Annotated[str, Form()] = "",
     recasts: Annotated[bool, Form()] = False,
+    keep_audio: Annotated[bool, Form()] = False,
 ) -> Response:
-    """Save level and recasts to the profile, start a session and store the partner's opening line as turn 0.
+    """Save level, recasts and keep-audio to the profile, start a session and store the partner's opening line as turn 0.
 
     An active session is continued instead. If the model cannot answer, the session is still created and its page
     offers to try the opening line again.
+
+    A plain form post is answered with a redirect to the session page. The start form also sends it with HTMX, which
+    swaps the session page in without leaving the page, so the learner's click still counts as a user gesture and the
+    browser lets the opening line play by itself (a full page load loses the gesture, and Firefox then refuses).
     """
     store = store_of(request)
     with request.app.state.review_lock:  # a review cannot start between the check and the new session
         if (active := store.active_session()) is not None:
-            return _see_session(active.id)
+            return _open_session(request, active.id, autoplay=False)
         if store.active_review() is not None:
             msg = "A review is still running. Start a new session when it has finished."
             raise Refusal(409, msg)
@@ -97,12 +96,13 @@ def start_session(
             msg = f"Choose a level: {', '.join(LEVELS)}."
             raise Refusal(422, msg)
         chosen = _scenario(request, scenario)
-        store.update_profile(level=level, recasts_enabled=recasts)
+        store.update_profile(level=level, recasts_enabled=recasts, keep_audio=keep_audio)
         session = store.start_session(level=level, scenario_key=chosen.key, live_model=settings_of(request).live_model)
     focus = memory.top_focus_patterns(store, settings_of(request), datetime.now(UTC))
     store.set_session_focus(session.id, [p.pattern_key for p in focus])
-    _answer(request, session)
-    return _see_session(session.id)
+    request.app.state.handover.start_warm_up(lambda: store.get_session(session.id).status == "active")
+    _answer(request, session)  # a failure shows on the session page, which offers a retry
+    return _open_session(request, session.id, autoplay=True)
 
 
 @router.get("/sessions/{session_id}", response_class=HTMLResponse, name="show_session")
@@ -112,24 +112,42 @@ def show_session(request: Request, session_id: int) -> Response:
 
 
 @router.post("/sessions/{session_id}/turns", name="add_turn")
-def add_turn(request: Request, session_id: int, text: Annotated[str, Form()] = "") -> Response:
-    """Store a typed learner turn and the partner's reply; a model error keeps the turn and offers a retry."""
+def add_turn(
+    request: Request,
+    session_id: int,
+    text: Annotated[str, Form()] = "",
+    audio_file: Annotated[UploadFile | None, File(alias="audio")] = None,
+) -> Response:
+    """Store a typed or spoken learner turn and the partner's reply; a model error keeps the turn and offers a retry.
+
+    A spoken turn is a recording in the multipart field ``audio``: it is saved, transcribed, and the transcript is the
+    turn's heard and final text. Sending both ``text`` and ``audio`` answers 422.
+    """
     store = store_of(request)
     session = _active(request, session_id)
+    if audio_file is not None and text.strip():
+        msg = "Send either text or a recording, not both."
+        raise Refusal(422, msg)
+    if audio_file is not None:
+        failure = _store_voice_turn(request, session, audio_file.file)
+        if failure is not None:
+            return failure
+        answer_error, notice = _answer(request, session)
+        return _after_change(request, session_id, error=answer_error, notice=notice)
     cleaned = text.strip()
     if problem := _turn_problem(cleaned):
         return _session_page(request, session_id, error=problem, status=422, draft=text)
     store.add_turn(session.id, role="learner", text=cleaned, input_mode="typed")  # a ConflictError answers 409
-    answer_error = _answer(request, session)
-    return _after_change(request, session_id, error=answer_error)
+    answer_error, notice = _answer(request, session)
+    return _after_change(request, session_id, error=answer_error, notice=notice)
 
 
 @router.post("/sessions/{session_id}/reply", name="retry_reply")
 def retry_reply(request: Request, session_id: int) -> Response:
     """Ask the partner again for the opening line or the reply to the learner's last turn."""
     session = _active(request, session_id)
-    error = _answer(request, session)
-    return _after_change(request, session_id, error=error)
+    error, notice = _answer(request, session)
+    return _after_change(request, session_id, error=error, notice=notice)
 
 
 @router.patch("/turns/{turn_id}", response_class=HTMLResponse, name="edit_turn")
@@ -171,13 +189,26 @@ def help_command(request: Request, session_id: int, kind: str) -> Response:
     partner = [t for t in store_of(request).list_turns(session.id) if t.role == "partner"]
     if not partner:
         return _session_page(request, session_id, error="There is no reply to help with yet.", status=409)
+    last = partner[-1]
+    if kind == "slower":
+        return _help_slower(request, session, last)
     try:
         answer = tutor.help_reply(
-            request.app.state.chat_model, settings_of(request), session, kind, partner[-1].text_final
+            request.app.state.chat_model, settings_of(request), session, kind, last.text_final
         ).text
     except ModelError as error:
         _logger.warning("Help %s failed in session %s: %s", kind, session_id, error)
         return _session_page(request, session_id, error=f"The help could not be written: {error}", status=502)
+    if kind == "simpler":  # German, so it is spoken as well as shown; the voice failing leaves the text
+        _name, problem = _speak_variant(request, session, last, answer, "simpler")
+        return _session_page(
+            request,
+            session_id,
+            help_text=answer,
+            help_kind=kind,
+            notice=problem,
+            help_audio=(last.id, "simpler") if problem is None else None,
+        )
     return _session_page(request, session_id, help_text=answer, help_kind=kind)
 
 
@@ -195,6 +226,60 @@ def end_session(request: Request, session_id: int) -> Response:
 
 def _see_session(session_id: int) -> Response:
     return RedirectResponse(f"/sessions/{session_id}", status_code=303)
+
+
+def _open_session(request: Request, session_id: int, *, autoplay: bool) -> Response:
+    """Redirect to the session page, or (HTMX) answer with the whole page and tell the browser its new address."""
+    if not is_htmx(request):
+        return _see_session(session_id)
+    page = _session_page(request, session_id, autoplay=autoplay, full_page=True)
+    page.headers["HX-Push-Url"] = f"/sessions/{session_id}"
+    return page
+
+
+def _store_voice_turn(request: Request, session: Session, upload: BinaryIO) -> Response | None:
+    """Save and transcribe a recording and store the learner turn; return an error response, or ``None`` on success."""
+    transcriber = request.app.state.transcriber
+    if transcriber is None:
+        msg = "Voice input is not available. Type your turn instead."
+        raise Refusal(503, msg)
+    dirs: audio.AudioDirs = request.app.state.audio_dirs
+    try:
+        audio.sniff(upload.read(_SNIFF_BYTES))
+    except audio.AudioError as error:
+        msg = "That file is not a supported audio type. Type your turn instead."
+        raise Refusal(415, msg) from error
+    upload.seek(0)
+    try:
+        name = audio.save_upload(upload, dirs, session.id)
+    except audio.AudioError as error:
+        msg = "That recording is too large."
+        raise Refusal(413, msg) from error
+    path = audio.path_for(dirs, session, name)
+    try:
+        heard = transcriber.transcribe(path)
+    except ModelError as error:
+        path.unlink(missing_ok=True)
+        _logger.warning("Speech-to-text failed in session %s: %s", session.id, error)
+        return _session_page(request, session.id, error=f"{_NOT_HEARD} ({error})", status=502)
+    text = heard.text.strip()
+    problem = _turn_problem(text) if text else _NOT_HEARD
+    if problem is not None:
+        path.unlink(missing_ok=True)
+        return _session_page(request, session.id, error=problem, status=422)
+    try:
+        store_of(request).add_turn(
+            session.id,
+            role="learner",
+            text=text,
+            input_mode="voice",
+            audio_path=name,
+            stt_ms=round(heard.elapsed_ms),
+        )
+    except ConflictError:
+        path.unlink(missing_ok=True)
+        raise
+    return None
 
 
 def _scenarios(request: Request) -> list[Scenario]:
@@ -231,8 +316,13 @@ def _turn_problem(text: str) -> str | None:
     return None
 
 
-def _answer(request: Request, session: Session) -> str | None:
-    """Store the partner's opening line or reply to the last learner turn; return a message if the model failed."""
+def _answer(request: Request, session: Session) -> tuple[str | None, str | None]:
+    """Store and speak the partner's opening line or reply to the last learner turn.
+
+    Returns:
+        ``(error, notice)``: ``error`` says the model failed or the line was dropped (nothing was stored); ``notice``
+        says the line is stored as text only because the voice failed.
+    """
     store = store_of(request)
     turns = store.list_turns(session.id)
     if turns and turns[-1].role == "partner":
@@ -251,9 +341,9 @@ def _answer(request: Request, session: Session) -> str | None:
             partner = tutor.opening_line(chat_model, settings, session, prompt)
     except ModelError as error:
         _logger.warning("The partner could not answer in session %s: %s", session.id, error)
-        return f"The partner could not answer: {error}"
+        return f"The partner could not answer: {error}", None
     try:
-        store.add_turn(
+        stored = store.add_turn(
             session.id,
             role="partner",
             text=partner.text,
@@ -262,8 +352,91 @@ def _answer(request: Request, session: Session) -> str | None:
         )
     except ConflictError as error:
         _logger.warning("The partner's line was dropped in session %s: %s", session.id, error)
-        return str(error)
+        return str(error), None
+    notice = _speak(request, stored)
+    if turns and turns[-1].input_mode == "voice":
+        spoken = store.get_turn(stored.id)
+        _logger.info(
+            "Voice turn in session %s: stt_ms=%s llm_ms=%s tts_ms=%s",
+            session.id,
+            turns[-1].stt_ms,
+            spoken.llm_ms,
+            spoken.tts_ms,
+        )
+    return None, notice
+
+
+def _speak(request: Request, turn: Turn) -> str | None:
+    """Synthesize a stored partner turn; return a message when the voice failed (the text reply stays either way)."""
+    if request.app.state.synthesizer is None:
+        return None
+    try:
+        synthesis = request.app.state.synthesizer.synthesize(turn.text_final)
+        name = _save_reply(request, turn, synthesis.audio, None)
+    except (ModelError, audio.AudioError, OSError) as error:
+        _logger.warning("The partner's line in session %s could not be spoken: %s", turn.session_id, error)
+        return f"The voice is not available: {error}"
+    if name is not None and not store_of(request).set_turn_audio(turn.id, name, round(synthesis.elapsed_ms)):
+        _discard_reply(request, turn, name)  # a review started while the voice was working
     return None
+
+
+def _save_reply(request: Request, turn: Turn, wav: bytes, variant: str | None) -> str | None:
+    """Save synthesized speech unless the session has moved on; return the file name, or ``None`` if it was dropped.
+
+    Synthesis can finish after the review has started, which deletes the session's work folder. Saving then would
+    recreate it, so the status is checked twice. Before the write it only avoids needless work. After the write it is
+    the only guard on the help-variant path; on the ``_speak`` path ``set_turn_audio`` is the atomic guard.
+    """
+    if store_of(request).get_session(turn.session_id).status not in _SPEAKABLE:
+        _logger.info("Dropped audio for turn %s: session %s no longer takes audio", turn.id, turn.session_id)
+        return None
+    name = audio.save_reply(request.app.state.audio_dirs, turn.session_id, turn.id, wav, variant)
+    if store_of(request).get_session(turn.session_id).status not in _SPEAKABLE:  # a review began during the write
+        _discard_reply(request, turn, name)
+        return None
+    return name
+
+
+def _discard_reply(request: Request, turn: Turn, name: str) -> None:
+    """Delete a reply file written just as its session moved on, and its session folder if that leaves it empty."""
+    dirs: audio.AudioDirs = request.app.state.audio_dirs
+    audio.discard_reply(dirs, turn.session_id, name)
+    with contextlib.suppress(OSError):  # not empty, or already gone
+        (dirs.work / f"session-{turn.session_id}").rmdir()
+
+
+def _speak_variant(
+    request: Request, session: Session, turn: Turn, text: str, variant: str, length_scale: float = 1.0
+) -> tuple[str | None, str | None]:
+    """Synthesize help audio for a partner turn into its ``variant`` file.
+
+    Returns:
+        ``(name, problem)``: ``problem`` is the message when the voice failed or is off; ``name`` is ``None`` then,
+        and also when the session ended its audio while the voice was working.
+    """
+    if request.app.state.synthesizer is None:
+        return None, "Voice replies are not available."
+    try:
+        synthesis = request.app.state.synthesizer.synthesize(text, length_scale=length_scale)
+        name = _save_reply(request, turn, synthesis.audio, variant)
+    except (ModelError, audio.AudioError, OSError) as error:
+        _logger.warning("Help audio in session %s could not be made: %s", session.id, error)
+        return None, f"The voice is not available: {error}"
+    if name is None:
+        return None, "The session has moved on, so the audio was not saved."
+    return name, None
+
+
+def _help_slower(request: Request, session: Session, turn: Turn) -> Response:
+    """Say the partner's last reply again at ``SLOW_LENGTH_SCALE``; the file is made once and reused. No model call."""
+    dirs: audio.AudioDirs = request.app.state.audio_dirs
+    cached = audio.path_for(dirs, session, f"reply-{turn.id}-slow.wav")
+    if not cached.is_file():
+        _name, problem = _speak_variant(request, session, turn, turn.text_final, "slow", SLOW_LENGTH_SCALE)
+        if problem is not None:
+            return _session_page(request, session.id, error=problem, status=502)
+    return _session_page(request, session.id, help_kind="slower", help_audio=(turn.id, "slow"))
 
 
 def _scenario_of(request: Request, session: Session) -> Scenario:
@@ -274,9 +447,11 @@ def _scenario_of(request: Request, session: Session) -> Scenario:
     return next(s for s in _scenarios(request) if s.is_free_chat)
 
 
-def _after_change(request: Request, session_id: int, *, error: str | None) -> Response:
-    if is_htmx(request) or error:
-        return _session_page(request, session_id, error=error, status=502 if error else 200)
+def _after_change(request: Request, session_id: int, *, error: str | None, notice: str | None = None) -> Response:
+    if is_htmx(request) or error or notice:
+        return _session_page(
+            request, session_id, error=error, notice=notice, status=502 if error else 200, autoplay=True
+        )
     return _see_session(session_id)
 
 
@@ -285,14 +460,20 @@ def _session_page(
     session_id: int,
     *,
     error: str | None = None,
+    notice: str | None = None,
+    autoplay: bool | None = None,
     status: int = 200,
     draft: str = "",
     help_text: str | None = None,
     help_kind: str | None = None,
+    help_audio: tuple[int, str] | None = None,
+    full_page: bool = False,
 ) -> Response:
     store = store_of(request)
     session = store.get_session(session_id)
     turns = store.list_turns(session_id)
+    if autoplay is None:  # only a full page load (never a fragment or an error response) plays the opening line
+        autoplay = request.method == "GET" and not is_htmx(request) and len(turns) == 1
     context = {
         "session": session,
         "turns": turns,
@@ -300,16 +481,29 @@ def _session_page(
         "scenario": _scenario_of(request, session),
         "pending": _pending(turns) if session.status == "active" else False,
         "error": error,
+        "notice": notice,
+        "profile": store.get_profile(),
+        "autoplay_turn": _newest_partner_turn(turns) if autoplay and session.status == "active" else None,
         "draft": draft,
         "help_text": help_text,
         "help_kind": help_kind,
+        "help_audio": help_audio,
         "help_kinds": tutor.HELP_KINDS,
+        "timing": timing_summary(turns, session),
         "max_chars": MAX_TURN_CHARS,
+        "max_recording_seconds": settings_of(request).max_recording_seconds,
     }
-    if is_htmx(request):
+    if is_htmx(request) and not full_page:
         headers = FRAGMENT_HEADER if error else None
         return render(request, "_conversation.html", context, status, headers=headers)
     return render(request, "session.html", context, status)
+
+
+def _newest_partner_turn(turns: list[Turn]) -> int | None:
+    """The id of the partner turn to play on its own: the last turn, when it is the partner's and has audio."""
+    if turns and turns[-1].role == "partner" and turns[-1].audio_path:
+        return turns[-1].id
+    return None
 
 
 def _pending(turns: list[Turn]) -> bool:

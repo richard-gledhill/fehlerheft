@@ -1,12 +1,14 @@
 """Tests for the Transcriber seam and the faster-whisper adapter.
 
-Covers: FR1, FR7, NFR2, NFR4, NFR7
+Covers: FR1, FR7, NFR2, NFR4, NFR7 (``load``, ``unload``, the lock and the settings: FR1, FR7, NFR4)
 """
 
 from __future__ import annotations
 
 import os
 import sys
+import threading
+import time
 from collections.abc import Iterable
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,6 +16,7 @@ from typing import Any
 
 import pytest
 
+from fehlerheft.config import Settings
 from fehlerheft.models import FasterWhisperTranscriber, ModelError, stt
 from fehlerheft.models.stt import register_cublas_dll_dir
 
@@ -32,6 +35,24 @@ class _StandInModel:
         if isinstance(self.texts, Exception):
             raise self.texts
         return iter(SimpleNamespace(text=t) for t in self.texts), SimpleNamespace(language=language)
+
+
+class _OverlapModel:
+    """Records whether two transcriptions ever ran at the same time."""
+
+    def __init__(self) -> None:
+        self.active = 0
+        self.max_active = 0
+        self._guard = threading.Lock()
+
+    def transcribe(self, audio: str, language: str | None = None) -> tuple[Iterable[Any], Any]:
+        with self._guard:
+            self.active += 1
+            self.max_active = max(self.max_active, self.active)
+        time.sleep(0.05)
+        with self._guard:
+            self.active -= 1
+        return iter([SimpleNamespace(text="a")]), SimpleNamespace(language=language)
 
 
 def _audio(tmp_path: Path) -> Path:
@@ -83,6 +104,69 @@ def test_unload_drops_model_so_next_call_reloads(tmp_path: Path) -> None:
     assert built == [1, 1]
 
 
+def test_faster_whisper_load_lazy_and_idempotent(tmp_path: Path) -> None:
+    built: list[int] = []
+
+    def factory() -> _StandInModel:
+        built.append(1)
+        return _StandInModel(["a"])
+
+    transcriber = FasterWhisperTranscriber(model_factory=factory)
+    assert built == []  # constructing loads nothing
+    transcriber.load()
+    transcriber.load()
+    transcriber.transcribe(_audio(tmp_path))
+    assert built == [1]
+
+
+def test_faster_whisper_load_failure_raises_model_error() -> None:
+    def factory() -> _StandInModel:
+        msg = "not installed"
+        raise ModelError(msg)
+
+    with pytest.raises(ModelError, match="not installed"):
+        FasterWhisperTranscriber(model_factory=factory).load()
+
+
+def test_faster_whisper_unload_then_transcribe_reloads(tmp_path: Path) -> None:
+    built: list[int] = []
+
+    def factory() -> _StandInModel:
+        built.append(1)
+        return _StandInModel(["a"])
+
+    transcriber = FasterWhisperTranscriber(model_factory=factory)
+    transcriber.load()
+    transcriber.unload()
+    assert transcriber.transcribe(_audio(tmp_path)).text == "a"
+    assert built == [1, 1]
+
+
+def test_faster_whisper_concurrent_transcribe_serialised(tmp_path: Path) -> None:
+    model = _OverlapModel()
+    transcriber = FasterWhisperTranscriber(model_factory=lambda: model)
+    audio = _audio(tmp_path)
+    threads = [threading.Thread(target=transcriber.transcribe, args=(audio,)) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert model.max_active == 1
+
+
+def test_faster_whisper_from_settings_passes_model_device_compute_type(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[tuple[str, str, str]] = []
+
+    def fake_load(model_name: str, device: str, compute_type: str) -> _StandInModel:
+        seen.append((model_name, device, compute_type))
+        return _StandInModel([])
+
+    monkeypatch.setattr(stt, "_load_whisper", fake_load)
+    settings = Settings(whisper_model="small", whisper_device="cpu", whisper_compute_type="int8")
+    FasterWhisperTranscriber.from_settings(settings).load()
+    assert seen == [("small", "cpu", "int8")]
+
+
 def test_transcribe_missing_file_raises_model_error(tmp_path: Path) -> None:
     with pytest.raises(ModelError, match="not found"):
         FasterWhisperTranscriber(model_factory=lambda: _StandInModel([])).transcribe(tmp_path / "none.wav")
@@ -111,6 +195,41 @@ def test_faster_whisper_gpu_transcribes_recording() -> None:
     result = FasterWhisperTranscriber().transcribe(Path(audio))
     assert result.text
     assert result.elapsed_ms > 0
+
+
+def _encode_tone(path: Path, codec: str, container: str) -> None:
+    """Write one second of a 440 Hz tone with PyAV, the way a browser would wrap Opus or AAC."""
+    import av
+    import numpy as np
+
+    rate = 48000
+    tone = (0.3 * np.sin(2 * np.pi * 440 * np.arange(rate) / rate)).astype(np.float32)
+    with av.open(str(path), "w", format=container) as out:
+        stream = out.add_stream(codec, rate=rate)
+        stream.layout = "mono"
+        frame_size = 960
+        for pos in range(0, rate, frame_size):
+            chunk = tone[pos : pos + frame_size].reshape(1, -1)
+            frame = av.AudioFrame.from_ndarray(chunk, format="flt", layout="mono")
+            frame.sample_rate = rate
+            frame.pts = pos
+            for packet in stream.encode(frame):
+                out.mux(packet)
+        for packet in stream.encode(None):
+            out.mux(packet)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize(
+    ("suffix", "codec", "container"),
+    [(".webm", "libopus", "webm"), (".ogg", "libopus", "ogg"), (".mp4", "aac", "mp4")],
+)
+def test_faster_whisper_decodes_browser_formats(tmp_path: Path, suffix: str, codec: str, container: str) -> None:
+    # Shows the decoder reads these containers; it is not evidence for real MediaRecorder output (plan Decisions).
+    path = tmp_path / f"tone{suffix}"
+    _encode_tone(path, codec, container)
+    result = FasterWhisperTranscriber.from_settings(Settings()).transcribe(path)
+    assert result.elapsed_ms > 0  # a pure tone may transcribe to empty text; the point is that decoding succeeds
 
 
 # endregion

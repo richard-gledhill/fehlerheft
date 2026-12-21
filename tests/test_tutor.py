@@ -129,6 +129,14 @@ def test_build_system_prompt_one_question_german_only() -> None:
     assert "Use English only if the learner explicitly asks" in prompt
 
 
+def test_build_system_prompt_goodbye_rule_asks_no_question() -> None:
+    prompt = build_system_prompt("A1", _CAFE, recasts=True, focus_patterns=[])
+
+    assert "If the learner says goodbye" in prompt
+    assert "goodbye" in prompt
+    assert "ask no question" in prompt
+
+
 def test_build_system_prompt_recasts_on() -> None:
     prompt = build_system_prompt("A2", _CAFE, recasts=True, focus_patterns=[])
 
@@ -160,7 +168,7 @@ def test_build_system_prompt_no_focus_patterns() -> None:
     prompt = build_system_prompt("A2", _CAFE, recasts=True, focus_patterns=[])
 
     assert "Forms to bring into the conversation" not in prompt
-    assert prompt.endswith("ask a simple question to find out, as a person would.")
+    assert prompt.endswith("ask no question. Do not start a new topic.")
 
 
 def test_build_system_prompt_fully_filled() -> None:
@@ -306,6 +314,26 @@ def test_reply_passes_think_setting(tmp_path: Path) -> None:
     assert chat.calls[0].think == "low"
 
 
+def test_reply_passes_live_keep_alive_setting(tmp_path: Path) -> None:
+    chat = FakeChatModel()
+    chat.queue("Hallo!")
+
+    reply(
+        chat, Settings(config_dir=tmp_path, live_keep_alive="10m"), _session(), [_turn(0, "learner", "Hallo.")], _PROMPT
+    )
+
+    assert chat.calls[0].keep_alive == "10m"
+
+
+def test_opening_line_passes_default_keep_alive(settings: Settings) -> None:
+    chat = FakeChatModel()
+    chat.queue("Hallo!")
+
+    opening_line(chat, settings, _session(), _PROMPT)
+
+    assert chat.calls[0].keep_alive == "30m"
+
+
 # endregion
 
 # region help_reply
@@ -337,12 +365,21 @@ def test_help_reply_kinds(settings: Settings, kind: HelpKind, expected: str) -> 
 
 
 def test_help_kinds_listed() -> None:
-    assert HELP_KINDS == ("explain", "simpler")
+    assert HELP_KINDS == ("slower", "simpler", "explain")
 
 
 def test_help_reply_unknown_kind_raises(settings: Settings) -> None:
     with pytest.raises(ValueError, match="Help kind"):
-        help_reply(FakeChatModel(), settings, _session(), cast("HelpKind", "slower"), "Hallo!")
+        help_reply(FakeChatModel(), settings, _session(), cast("HelpKind", "dance"), "Hallo!")
+
+
+def test_help_reply_slower_needs_no_model_raises(settings: Settings) -> None:
+    chat = FakeChatModel()
+
+    with pytest.raises(ValueError, match="Help kind"):
+        help_reply(chat, settings, _session(), "slower", "Hallo!")
+
+    assert chat.calls == []
 
 
 def test_help_reply_empty_partner_text_raises(settings: Settings) -> None:

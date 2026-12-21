@@ -86,10 +86,11 @@ file, the default. An invalid value is reported with the setting's name and the 
 
 | Field | Default | Meaning |
 |---|---|---|
-| `ollama_url` | `http://127.0.0.1:11434` | Where Ollama is listening. |
+| `ollama_url` | `http://127.0.0.1:11434` | Where Ollama is listening. Must be `127.0.0.1` or `localhost`, so your conversations stay on this computer. |
 | `live_model` | `gemma4:12b` | The conversation partner's model. |
 | `review_model` | `gemma4:12b` | The model that reviews a finished session. |
 | `think` | `false` | Thinking mode for both models: `false`, `true`, or a level (`"low"`, `"medium"`, `"high"`). |
+| `live_keep_alive` | `30m` | How long Ollama keeps the live model loaded after a call (a duration with a unit, such as `30m` or `1h`, or the number `-1` for always; in `config.toml` write `live_keep_alive = -1` without quotes), so a long pause in a session does not unload it. |
 | `review_threshold` | `0.7` | Minimum confidence (0 to 1) for a proposed mistake to be shown. |
 | `focus_count` | `3` | Focus patterns given to each session. |
 | `mastery_threshold` | `3` | Correct uses since the last mistake that master a pattern. |
@@ -97,11 +98,22 @@ file, the default. An invalid value is reported with the setting's name and the 
 | `port` | `8765` | Port of the local web server. |
 | `database_path` | the user data folder | The SQLite file with your sessions and mistakes. |
 | `language` | `de` | Target language, a folder name under `languages/`. |
+| `whisper_model` | `large-v3-turbo` | The faster-whisper model that turns your speech into text (downloaded on first use). |
+| `whisper_device` | `cuda` | `cuda` (NVIDIA GPU) or `cpu`. Use `cpu` where there is no NVIDIA GPU; it is slower. |
+| `whisper_compute_type` | `float16` | The CTranslate2 compute type, for example `float16` on a GPU or `int8` on a CPU. |
+| `max_recording_seconds` | `60` | The longest push-to-talk recording, 5 to 300 seconds; the browser stops it by itself. |
+| `tts_url` | `http://127.0.0.1:5000` | Where the Piper text-to-speech server listens; the host must be `127.0.0.1` or `localhost`. |
+| `tts_voice` | `de_DE-thorsten-high` | The Piper voice name (the file is `<tts_voice>.onnx` in `voice_dir`). |
+| `voice_dir` | `voices` in the user data folder | The folder holding the voice files. |
+| `tts_command` | none | A command (a list of arguments) that starts the Piper server, replacing the default. |
+| `tts_start_timeout_s` | `30` | Seconds to wait for a started Piper server to answer. |
+| `cache_dir` | the user cache folder | Where recordings wait until the review starts (in its `audio` folder). Safe to delete. |
 
 The server always binds to `127.0.0.1` (nothing is reachable from the network), so `host` is not changeable: any other
 value is rejected. The model defaults, `gemma4:12b` for both roles with thinking off, come from the Phase 0
 measurements ([ADR-005](https://github.com/richard-gledhill/fehlerheft/blob/main/docs/development/adr/ADR-005-live-and-review-models.md)).
-`doctor`, `eval-live` and `eval-corrections` use these settings for any option you leave out.
+`doctor`, `eval-stt`, `eval-live` and `eval-corrections` use these settings for any option you leave out
+(`eval-stt` and `eval-live` build their speech-to-text model from the `whisper_*` settings).
 
 ### Edit the mistake categories and conversation scenarios
 
@@ -124,34 +136,132 @@ and the problem.
 ### Start the web app with `serve`
 
 ```bash
-uv run fehlerheft serve [--no-browser]
+uv run fehlerheft serve [--no-browser] [--no-tts]
 ```
 
-`serve` starts the app on `127.0.0.1` at the configured `port` (default 8765) and opens it in your browser unless
-you pass `--no-browser`. It never listens on the network, and it refuses requests that did not come from its own
-address. Stop it with Ctrl+C. Ollama must be running with the live model pulled (`fehlerheft doctor` checks this).
+`serve` starts everything a session needs and opens the app in your browser unless you pass `--no-browser`:
 
-### Hold a typed session
+- **The web app** on `127.0.0.1` at the configured `port` (default 8765). It never listens on the network, and it
+  refuses requests that did not come from its own address.
+- **Ollama is only checked.** It runs as its own app, so `serve` does not start it. If it is not reachable, or the
+  live model is not pulled, `serve` prints what to fix and carries on; replies then fail with a readable message
+  until Ollama is up (`fehlerheft doctor` checks this too).
+- **Piper, the voice server.** If a server already answers at `tts_url`, `serve` uses it and leaves it running when
+  you stop. Otherwise it starts Piper itself and stops it again when you stop `serve`.
+- **Text only, if the voice cannot start.** If Piper cannot start (not installed, the voice file is missing, or it
+  does not answer within `tts_start_timeout_s`), `serve` prints the reason and carries on. The app then shows
+  "Voice is off: replies are shown as text only." and you can still type or speak your turns and read the replies.
+  Run `fehlerheft doctor` for the fix.
+- **`--no-tts`** does the same on purpose: `serve` does not start or use a voice server, and replies are text only.
+  Use it when you do not want the voice, or to save the memory Piper uses.
 
-The conversation is typed for now; speaking arrives in a later phase. Ending a session leads to its review, described
-in the next section.
+Stop it with Ctrl+C. On the way out `serve` stops the Piper server it started (the whole process tree, and its
+`tts.pid` file in the cache folder is removed) and asks Ollama to unload the live model, which frees GPU memory.
+If `serve` was killed without stopping Piper, the next `serve` finds and stops that stale server first.
 
-1. **Start.** On the start page choose your level (A1, A2 or B1), a scenario or free chat, and whether the partner
-   repeats your sentences correctly (recasts, on by default). Press "Start session". The partner opens the
-   conversation in German at your level, in character for the scenario. Only one session can be active at a time;
+If Fehlerheft is already running, a second `serve` prints "Fehlerheft is already running at http://127.0.0.1:8765/"
+and exits without starting or stopping anything, so it never touches the first run's Piper server. A Piper server is
+treated as stale only when the `serve` that started it has ended.
+
+### Install Piper and the Thorsten voice
+
+The partner's voice is [Piper](https://github.com/OHF-Voice/piper1-gpl) with the German Thorsten voice (CC0). Piper is
+GPL-licensed, so Fehlerheft never imports it; it runs as its own server process and Fehlerheft talks to it over HTTP
+on `127.0.0.1`. Install it as a uv tool, then download the voice into `voice_dir` (by default the `voices` folder in
+the user data folder; `fehlerheft config` shows it):
+
+```bash
+uv tool install "piper-tts[http]"
+uv tool run --from "piper-tts[http]" python -m piper_tts.download_voices de_DE-thorsten-high --download-dir "<voice_dir>"
+```
+
+`fehlerheft doctor` checks both and prints the download command with your own `voice_dir` filled in if the voice
+file is missing. `fehlerheft serve` starts and stops the Piper server for you (see
+[Start the web app with `serve`](#start-the-web-app-with-serve)), so you do not run it yourself.
+
+### Hear the partner
+
+- **Spoken replies.** Each partner reply (and the opening line) is spoken and has a player; the newest reply plays by
+  itself. The opening line starts a moment (under a second) after you press "Start session". "Replay" plays a reply
+  again from the start and stops any other audio that is playing; your own recorded turns have a "Replay" button too.
+  If your browser refuses to play a reply by itself, the button reads "Play" instead; press it. If the voice fails,
+  the text is kept and a message says so.
+- **Playback speed.** The "Playback speed" slider (0.5 to 1.5 times) changes how fast the replies play and is
+  remembered for next time. The default is 0.8 times, slower than the voice's natural pace. It only changes
+  playback; it does not re-make the audio. "Repeat more slowly" is slower still.
+- **Hide partner text.** "Hide partner text" hides the partner's written replies so you practise listening; each
+  reply has a "Show text" button to look when you are stuck, and the choice is remembered in your browser.
+- **Help buttons.** "Repeat more slowly" says the partner's last reply again, slower (no model call). "Say it more
+  simply" restates it in easier German, shown and spoken. "Explain in English" is text only. None of these is a turn:
+  they are not stored in the transcript or reviewed.
+
+### Hold a session
+
+You can speak your turns or type them. Ending a session leads to its review, described in the next section.
+
+1. **Start.** On the start page choose your level (A1, A2 or B1), a scenario or free chat, whether the partner
+   repeats your sentences correctly (recasts, on by default), and whether to keep your recordings (see
+   [Keep or delete your recordings](#keep-or-delete-your-recordings)). Press "Start session". The partner opens the
+   conversation in German at your level, in character for the scenario, and speaks the opening line. Only one session can be active at a time;
    the start page offers to continue it.
-2. **Type your turns.** Write German in "Your turn" and press "Send". The partner answers the text you sent. If the
-   model fails or times out, your turn is kept and an error is shown: press "Try again" to ask for the answer again
-   (the same button appears if the opening line failed).
-3. **Edit a turn.** Each of your turns has its own text box. Correct it and press "Save" if you meant to write
-   something else. An edit never changes the conversation or triggers a new reply: the partner has already answered
-   what you sent. It only changes the text the review will read.
-4. **Ask for help.** After a partner reply, "Explain in English" gives a short English explanation of the reply and
-   "Say it more simply" restates it in easier German. The answer appears under the conversation and is not a turn,
+2. **Speak your turns.** Hold the "Hold to talk" button, or hold Space, while you speak, and let go when you are
+   done. The first time, your browser asks to use the microphone: allow it for this page (`http://127.0.0.1` counts
+   as a secure page, so the browser offers the choice). The recording stops by itself after `max_recording_seconds`.
+   A press shorter than a third of a second is ignored. Your recording is turned into text on your computer, and
+   the partner answers the text it heard. If the microphone is blocked or unavailable, a message says so; you can
+   always type instead.
+3. **Or type.** Write German in "Your turn" and press "Send". If the model fails or times out, your turn is kept and
+   an error is shown: press "Try again" to ask for the answer again (the same button appears if the opening line
+   failed).
+4. **Check and correct what was heard.** Each of your turns has its own text box. Speech-to-text can hear something
+   other than what you said; correct the text and press "Save" if so (or if you meant to write something else). The
+   turn then shows "Heard: ..." with what the computer first heard, next to your corrected text. An edit never
+   changes the conversation or triggers a new reply: the partner has already answered what was heard. It only
+   changes the text the review will read, so correct the text to what you actually said.
+5. **Replay a turn.** A spoken turn has a player ("Replay your turn") on the conversation page and on the
+   transcript page, until the review starts (or for good, if you keep your recordings). A typed turn has no audio.
+6. **Ask for help.** After a partner reply, "Repeat more slowly" says it again slowly, "Explain in English" gives a
+   short English explanation of the reply and "Say it more simply" restates it in easier German (see
+   [Hear the partner](#hear-the-partner)). The answer appears under the conversation and is not a turn,
    so it is not stored in the transcript or reviewed.
-5. **End the session.** "End session" opens the transcript page, where you can make last edits to your turns before
+7. **End the session.** "End session" opens the transcript page, where you can make last edits to your turns before
    starting the review (see below). Once the review has started, turns can no longer be edited, so every proposed
    mistake still matches the text that was reviewed.
+
+### Read the Timing section and GPU memory
+
+**Timing.** After at least one spoken turn, the conversation and transcript pages have a "Timing" section. It shows
+the median and the longest time for each stage of a spoken turn, from you letting go of the button to the partner's
+voice starting:
+
+- **Speech to text**: turning your recording into text.
+- **Partner reply (model)**: the language model writing the reply.
+- **Voice (text to speech)**: Piper making the audio.
+- **End to end**: measured in your browser, from letting go of the button to the reply starting to play.
+- **Not covered above**: end to end minus the three stages, that is the upload, decoding and playback start.
+
+The requirement (NFR3) is a median of at most 3 seconds from the end of your speech to the start of the reply's
+audio; the section says "within the target" or "over the target" for the end-to-end median. If it is over, the stage
+rows show where the time goes. Only spoken turns are counted: a stage with no measurement (for example when the voice failed) shows "no data". Once
+a review has run, the section also shows how long it took against the 2 minute target (NFR5).
+
+**GPU memory.** When a session starts, `serve` loads the speech-to-text model and the live model in the background, so
+your first turn is not slow, and Ollama keeps the live model loaded for `live_keep_alive` (default 30 minutes) after
+each call. Speech-to-text, the live model and Piper must fit in 16 GB together (NFR4). With the default settings
+(`gemma4:12b` for both roles) the review uses the model that is already loaded and nothing is unloaded. If
+`review_model` is a different model, then when you start a review, the live model and the speech-to-text model are
+unloaded first, the review model runs alone, and it is unloaded when the review finishes; the next session loads the
+live model again in the background when the session starts, so its first turn is only slower if you speak before the load has finished. You cannot start a new session while a review runs.
+
+### Keep or delete your recordings
+
+While a session runs, and after you end it, your recordings wait in the `audio` folder inside `cache_dir`, one folder
+per session. When you press "Start review", that folder is deleted, so the replay players disappear, unless
+"Keep my recordings after the review starts" was ticked on the start page. Then your recordings (not the partner's
+audio) are moved to an `audio` folder in the user data folder (`fehlerheft config` prints it), one folder per session,
+and stay replayable from the transcript. The choice is remembered for the next session. Ending a session deletes
+nothing. A recording from a session that was never ended is cleaned up the next time the app starts. Nothing is ever
+uploaded: recordings stay on your computer.
 
 ### Review a session
 
@@ -195,14 +305,17 @@ correctly, and whether it is mastered.
 ### Check your local setup with `doctor`
 
 ```bash
-uv run fehlerheft doctor [--model NAME] [--ollama-url URL] [--tts-url URL]
+uv run fehlerheft doctor [--model NAME] [--ollama-url URL] [--tts-url URL] [--voice-file PATH]
 ```
 
 Prints one line per check with a fix for anything that is not fine, and exits non-zero if a check fails. Checks:
-Python version and platform (NFR7), Ollama reachable and each `--model` pulled, a TTS server reachable (a warning
-only until Phase 2), and free disk space in the user data folder. `--model` may be repeated; `--ollama-url` defaults
-to the configured `ollama_url` (normally `http://127.0.0.1:11434`) and `--tts-url` to `http://127.0.0.1:5000`. GPU, CUDA and voice-file checks arrive in
-Phase 0 Checkpoint 2.
+Python version and platform (NFR7), Ollama reachable and each `--model` pulled, the Piper tool installed (the fix is
+`uv tool install "piper-tts[http]"`), the TTS server reachable (a warning only, since `serve` will start it), free
+disk space in the user data folder, CUDA and its DLLs, the Whisper model, and the Piper voice file (the fix is the
+download command into `voice_dir`, see [Install Piper and the Thorsten voice](#install-piper-and-the-thorsten-voice)).
+`--model` may be repeated; `--ollama-url` defaults to the configured `ollama_url` (normally
+`http://127.0.0.1:11434`), `--tts-url` to the configured `tts_url` (`http://127.0.0.1:5000`) and `--voice-file` to
+`voice_dir/<tts_voice>.onnx`.
 
 ### Measure speech-to-text with `eval-stt`
 

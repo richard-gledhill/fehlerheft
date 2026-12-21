@@ -127,7 +127,7 @@ your local interpreter are what you want day to day.
 ## Architecture
 
 Single package `src/fehlerheft` (not a uv workspace), a local FastAPI web app plus a CLI, with every model behind a
-seam. Planned modules are from SPEC.md §5.1; check `src/fehlerheft/` and `docs/development/plan/todo.md` for what
+seam. Modules are from SPEC.md §5.1; check `src/fehlerheft/` and `docs/development/plan/todo.md` for what
 exists.
 
 ```
@@ -161,7 +161,7 @@ Tooling follows the layout: coverage measures `src` (branch coverage, at least 9
 
 ### Modules (SPEC.md §5.1)
 
-Exist now (Phase 0, Phase 1 Checkpoints 1 to 3):
+Exist now (Phases 0 to 2):
 
 - **`cli`**: entry point, `argparse` subcommands. Add a command by writing an `_add_<name>` function and listing it
   in `_COMMANDS`.
@@ -174,7 +174,12 @@ Exist now (Phase 0, Phase 1 Checkpoints 1 to 3):
   with loaders that take an override folder in the config folder. `languages.LEVELS` is the one list of learner
   levels.
 - **`models`**: the `ChatModel` and `Transcriber` seam `Protocol`s with `OllamaChatModel` and
-  `FasterWhisperTranscriber` (`Synthesizer` arrives in Phase 2). See below.
+  `FasterWhisperTranscriber`, and the `Synthesizer` seam with `HttpSynthesizer` for the Piper server. The `Transcriber` has `load()` and `unload()`
+  (warm-up and the VRAM handover) and `FasterWhisperTranscriber.from_settings` builds it from the `whisper_*`
+  settings; the `eval-stt` and `eval-live` commands use it too. See below.
+- **`audio`**: session-scoped audio files: `save_upload` (size limit, container sniffing, atomic write),
+  `path_for` (name and containment checks), `finish_session` (deletes the working folder under `cache_dir`, first
+  moving the learner's recordings to the data folder if the learner keeps them) and `clean_orphans` (at app start).
 - **`review`**: `review_turn` analyses one learner turn (with the partner's turn before it as context) into structured
   `Mistake` records with pattern keys, and may answer "no mistakes"; `review_session` runs every learner turn and
   returns the mistakes, new patterns and correct uses that `store.record_review` stores.
@@ -184,16 +189,23 @@ Exist now (Phase 0, Phase 1 Checkpoints 1 to 3):
 - **`tutor`**: builds the live prompt from level, scenario and recast setting and the focus patterns `memory` picks,
   runs the partner's opening line and replies, and answers the help commands.
 - **`web`**: the FastAPI app (`127.0.0.1` only, Host and Origin checks), Jinja2 templates and vendored HTMX behind
-  `fehlerheft serve`; sessions, typed turns, turn edits, help and the transcript page, plus the review routes
-  (`web.reviews`: start and retry a review in a background thread, decide on mistakes, the patterns page).
+  `fehlerheft serve`; sessions, typed and voice turns (`POST /sessions/{id}/turns` takes `text` or an `audio`
+  upload; the guard checks the size of every multipart request first), turn edits, help and the transcript page,
+  `web.media` (`GET /turns/{id}/audio` replays a turn's own recording), push-to-talk in `static/ptt.js`, plus the
+  review routes (`web.reviews`: start and retry a review in a background thread, delete or keep recordings, decide on
+  mistakes, the patterns page).
 - **`eval_stt`, `eval_corrections`, `eval_live`**: the Phase 0 spike commands.
 
-Planned (phase in brackets):
+- **`services`**: starts, checks and stops the Piper server process tree (`tts_command`, `start_tts`, `TtsServer`: a
+  Windows job object and a pid file for stale servers), and `Handover` unloads and loads Ollama models and Whisper so
+  the live and review models never share VRAM (NFR4): a warm-up at session start, `before_review` and `after_review`
+  around the review job, and `loaded_models` (`/api/ps`). `serve` calls them.
+- **`web`** extensions: reply audio, replay, playback speed, spoken help, hiding partner text, push-to-talk, and the
+  Timing section (`web.media.timing_summary`; `turn.reply_ms` is posted by `ptt.js`). `serve` builds the
+  `FasterWhisperTranscriber` and `HttpSynthesizer`, starts Piper unless `--no-tts` (text-only replies with a banner if
+  it fails) and stops it and unloads the live model on exit.
 
-- **`web`** extensions (P2): audio and push-to-talk.
-- **`audio`** (P2): session-scoped audio files, deleted at session end unless the learner keeps them.
-- **`services`** (P2): starts, checks and stops the TTS server process, and unloads and loads Ollama models so the
-  live and review models never share VRAM (NFR4).
+Nothing planned for Phase 2 is left; later work is in `docs/development/plan/todo.md` and the backlog.
 
 ### Config resolution
 

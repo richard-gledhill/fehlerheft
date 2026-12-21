@@ -10,8 +10,8 @@ conversations steer you back to the mistakes you make most often, so you can pra
 It runs entirely on your own computer: no audio, transcript or mistake data leaves it, and there is no subscription.
 
 > **Status: early development.** The requirements are agreed and the technical spec for the first release is
-> written. Only the setup checker, `fehlerheft doctor`, exists so far; the tutor itself is built in the later phases.
-> The commands marked "planned" under [Usage](#usage) do not work yet.
+> written. Typed and spoken turns, the mistake review and the patterns page work in the local web app
+> (`fehlerheft serve`), which also starts the voice server so the partner's replies are spoken. See [Usage](#usage).
 
 - **GitHub repository**: <https://github.com/richard-gledhill/fehlerheft/>
 - **Requirements**: [speaking-tutor PRD](https://github.com/richard-gledhill/fehlerheft/blob/main/docs/development/requirements/speaking-tutor-prd.md)
@@ -110,36 +110,65 @@ Start the local web app (it listens on `127.0.0.1` only; the port is the `port` 
 uv run fehlerheft serve [--no-browser]       # --no-browser: don't open the browser
 ```
 
-Ollama must be running with the live model pulled. On the start page choose your level, a scenario (or free chat)
-and whether the partner uses recasts, then hold a typed conversation: the partner opens in German at your level, you
-type your turns, and "Try again" retries if the model failed. You can correct any of your turns (this changes only
-what the review will read, never the conversation), and ask for "Explain in English" or "Say it more simply" after a
-partner reply. "End session" shows the transcript, where you can make last edits and press "Start review". The review
+Ollama must be running with the live model pulled. On the start page choose your level, a scenario (or free chat),
+whether the partner uses recasts, and whether to keep your recordings, then hold a conversation. Speak your turns:
+hold the "Hold to talk" button (or Space) while you speak, and allow the microphone when the browser asks. Your speech
+is turned into text on your computer (the `whisper_model`, `whisper_device` and `whisper_compute_type` settings; a
+recording stops by itself after `max_recording_seconds`). You can also type, and "Try again" retries if the model
+failed. Each spoken turn shows what was heard and has a replay player; correct the text if it heard you wrongly (this
+changes only what the review will read, never the conversation). Ask for "Explain in English" or "Say it more simply"
+after a partner reply. Recordings wait in the `audio` folder of `cache_dir` and are deleted when the review starts,
+unless you ticked "Keep my recordings", which moves them to an `audio` folder in the data folder. "End session"
+shows the transcript, where you can make last edits and press "Start review". The review
 runs in the background; its page then lists each proposed mistake for you to accept or reject (you can change your
 mind), shows how long the review took, and offers a retry if it failed. "Patterns" shows your accepted mistakes per
 category and each pattern's times wrong, times right and whether it is mastered. Your top patterns (`focus_count`,
 ranked by count and recency; `recency_half_life_days`) are woven into your next session without being named, and a
 pattern is mastered after `mastery_threshold` correct uses since your last accepted mistake (correct uses are counted after the session's mistakes, so wrong early and right
 later in one session counts as wrong, then right); `review_threshold` is the
-confidence a proposed mistake needs to be shown. Speaking is Phase 2.
+confidence a proposed mistake needs to be shown. See [Spoken replies](#spoken-replies) for the voice.
 See [docs/how-to-use.md](https://github.com/richard-gledhill/fehlerheft/blob/main/docs/how-to-use.md) for a walkthrough.
+
+### Spoken replies
+
+The partner's voice is [Piper](https://github.com/OHF-Voice/piper1-gpl) with the German Thorsten voice. Piper is
+GPL-licensed, so Fehlerheft never imports it: it runs as a separate server process that Fehlerheft talks to over HTTP
+on your own computer. Install it once as a uv tool, then download the voice into `voice_dir`:
+
+```bash
+uv tool install "piper-tts[http]"
+uv tool run --from "piper-tts[http]" python -m piper_tts.download_voices de_DE-thorsten-high --download-dir "<voice_dir>"
+```
+
+`fehlerheft doctor` prints the exact download command for your `voice_dir` when the voice file is missing. The
+`tts_url` (default `http://127.0.0.1:5000`; the host must be `127.0.0.1` or `localhost`), `tts_voice`
+(default `de_DE-thorsten-high`), `voice_dir` (default: `voices` in the data folder), `tts_command` (replaces the
+default command that starts the server) and `tts_start_timeout_s` settings are in
+[docs/how-to-use.md](https://github.com/richard-gledhill/fehlerheft/blob/main/docs/how-to-use.md#configure-fehlerheft-with-config).
+
+Once the voice is running, each partner reply is spoken (the opening line starts by itself a moment after "Start
+session"; each reply has a "Replay" button that restarts it and stops other audio) and the conversation page has a
+"Playback speed" slider (0.5 to 1.5, remembered; 0.8 until you change it), "Repeat more slowly", "Say it more simply" (spoken as well as
+shown), "Explain in English" (text only) and "Hide partner text" for listening practice.
 
 Check your local setup:
 
 ```bash
-uv run fehlerheft doctor [--model NAME] [--ollama-url URL] [--tts-url URL]
+uv run fehlerheft doctor [--model NAME] [--ollama-url URL] [--tts-url URL] [--voice-file PATH]
 ```
 
 `doctor` prints one line per check, with a suggested fix for anything that is not fine, and exits non-zero if a check
 fails. It checks the Python version and platform (Windows 11 or Linux), that Ollama is reachable and that each
-`--model` you name has been pulled, whether a text-to-speech server is reachable (only a warning for now), and free
-disk space for your data.
+`--model` you name has been pulled, that the Piper tool is installed, whether the text-to-speech server is reachable
+(only a warning, since `serve` will start it), free disk space for your data, CUDA and the Whisper model, and that the
+Piper voice file exists.
 
 | Option | Default | Meaning |
 |---|---|---|
 | `--model NAME` | none | An Ollama model that must be pulled; repeat the option for several models. |
-| `--ollama-url URL` | the configured `ollama_url` (`http://127.0.0.1:11434`) | Where Ollama is listening. |
-| `--tts-url URL` | `http://127.0.0.1:5000` | Where the text-to-speech server is listening. |
+| `--ollama-url URL` | the configured `ollama_url` (`http://127.0.0.1:11434`) | Where Ollama is listening; must be on this computer (`127.0.0.1` or `localhost`). |
+| `--tts-url URL` | the configured `tts_url` (`http://127.0.0.1:5000`) | Where the text-to-speech server is listening. |
+| `--voice-file PATH` | `voice_dir/<tts_voice>.onnx` from the settings | The Piper voice file (`.onnx`) that must exist. |
 
 Measure how many deliberate mistakes survive speech-to-text (a folder of `NN.<audio>` and `NN.txt` pairs, with each
 mistake in square brackets in the `.txt`; the format is described in
@@ -162,13 +191,20 @@ see the same guide):
 uv run fehlerheft eval-corrections --model NAME [--model NAME2 ...] [--data PATH] [--threshold 0.7] [--think off|on|low|medium|high] [--out PATH] [--json PATH]
 ```
 
-Planned, not built yet:
+Start the app:
 
 ```bash
-fehlerheft serve     # start the text-to-speech server and the web app, and open it in your browser
+uv run fehlerheft serve [--no-browser] [--no-tts]
 ```
 
-The web app will be served on your own computer only (`127.0.0.1`) and opened in your browser.
+`serve` runs the web app on `127.0.0.1`, checks that Ollama is reachable (it does not start it), starts the Piper
+server (or reuses one that is already running) and opens your browser. Stop it with Ctrl+C: it stops the Piper server
+it started and unloads the live model. If Piper cannot start, the app runs with text-only replies and says so;
+`--no-tts` chooses that on purpose. After a spoken turn, the conversation page has a "Timing" section with the median
+and longest time of each stage against the 3 second target (NFR3), and of the review against 2 minutes (NFR5). The
+`live_keep_alive` setting (default `30m`) is how long Ollama keeps the live model loaded; if `review_model` differs
+from `live_model`, the live model is unloaded for the review to free GPU memory. Details are in
+[docs/how-to-use.md](https://github.com/richard-gledhill/fehlerheft/blob/main/docs/how-to-use.md#start-the-web-app-with-serve).
 
 ## Development
 

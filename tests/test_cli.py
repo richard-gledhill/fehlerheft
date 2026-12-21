@@ -1,6 +1,6 @@
 """Tests for the command-line entry point.
 
-Covers: FR1, FR7, NFR2, NFR7
+Covers: FR1, FR7, NFR1, NFR2, NFR7
 """
 
 from __future__ import annotations
@@ -10,8 +10,9 @@ from pathlib import Path
 import httpx
 import pytest
 
-from fehlerheft import cli, config, doctor
+from fehlerheft import cli, config, doctor, eval_live, eval_stt
 from fehlerheft.doctor import CheckResult, Status
+from fehlerheft.models import FasterWhisperTranscriber
 
 # region Test helpers
 
@@ -62,7 +63,9 @@ def test_main_doctor_defaults_passed_to_checks(monkeypatch: pytest.MonkeyPatch, 
     calls = _patch(monkeypatch, [])
     cli.main(["doctor"])
     # Both roles default to one model, so it is checked once.
-    assert calls.args == (doctor.DEFAULT_OLLAMA_URL, doctor.DEFAULT_TTS_URL, ["gemma4:12b"], None)
+    assert calls.args[:3] == (doctor.DEFAULT_OLLAMA_URL, config.DEFAULT_TTS_URL, ["gemma4:12b"])
+    assert isinstance(calls.args[3], Path)
+    assert calls.args[3].name == f"{config.DEFAULT_TTS_VOICE}.onnx"
 
 
 def test_main_doctor_options_passed_to_checks(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -70,7 +73,7 @@ def test_main_doctor_options_passed_to_checks(monkeypatch: pytest.MonkeyPatch) -
     cli.main([
         "doctor",
         "--ollama-url",
-        "http://o",
+        "http://localhost:1",
         "--tts-url",
         "http://t",
         "--model",
@@ -80,7 +83,7 @@ def test_main_doctor_options_passed_to_checks(monkeypatch: pytest.MonkeyPatch) -
         "--voice-file",
         "v.onnx",
     ])
-    assert calls.args == ("http://o", "http://t", ["a", "b"], Path("v.onnx"))
+    assert calls.args[:4] == ("http://localhost:1", "http://t", ["a", "b"], Path("v.onnx"))
 
 
 def test_main_doctor_unreachable_services_exit_nonzero(
@@ -94,6 +97,14 @@ def test_main_doctor_unreachable_services_exit_nonzero(
     out = capsys.readouterr().out
     assert "[FAIL] Ollama" in out
     assert "fix:" in out
+
+
+def test_main_ollama_url_off_this_computer_refused(capsys: pytest.CaptureFixture[str]) -> None:
+    # NFR1: transcripts must not be sent to another machine.
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["doctor", "--ollama-url", "http://192.168.1.5:11434"])
+    assert exc.value.code == 2
+    assert "127.0.0.1 or localhost" in capsys.readouterr().err
 
 
 def test_main_no_command_exits_with_usage_error(capsys: pytest.CaptureFixture[str]) -> None:
@@ -111,6 +122,50 @@ def test_main_doctor_help_lists_options(capsys: pytest.CaptureFixture[str]) -> N
     assert "--ollama-url" in out
     assert "--model" in out
     assert "--voice-file" in out
+
+
+def _record_from_settings(monkeypatch: pytest.MonkeyPatch) -> list[config.Settings]:
+    """Make ``from_settings`` record the settings it was given and return a real, unloaded adapter."""
+    seen: list[config.Settings] = []
+    real = FasterWhisperTranscriber.from_settings
+
+    def record(settings: config.Settings) -> FasterWhisperTranscriber:
+        seen.append(settings)
+        return real(settings)
+
+    monkeypatch.setattr(FasterWhisperTranscriber, "from_settings", staticmethod(record))
+    return seen
+
+
+def test_main_eval_stt_transcriber_from_whisper_settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("FEHLERHEFT_WHISPER_MODEL", "tiny")
+    seen = _record_from_settings(monkeypatch)
+    received: list[object] = []
+
+    def fake_evaluate(folder: Path, transcriber: object = None) -> eval_stt.Report:
+        received.append(transcriber)
+        return eval_stt.Report()
+
+    monkeypatch.setattr(eval_stt, "evaluate", fake_evaluate)
+    cli.main(["eval-stt", str(tmp_path)])
+    assert [s.whisper_model for s in seen] == ["tiny"]
+    assert isinstance(received[0], FasterWhisperTranscriber)
+
+
+def test_main_eval_live_transcriber_from_whisper_settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("FEHLERHEFT_WHISPER_MODEL", "tiny")
+    seen = _record_from_settings(monkeypatch)
+    received: list[eval_live.Seams | None] = []
+
+    def fake_evaluate(*args: object, seams: eval_live.Seams | None = None, **kwargs: object) -> eval_live.Report:
+        received.append(seams)
+        return eval_live.Report()
+
+    monkeypatch.setattr(eval_live, "evaluate", fake_evaluate)
+    cli.main(["eval-live", str(tmp_path)])
+    assert [s.whisper_model for s in seen] == ["tiny"]
+    assert received[0] is not None
+    assert isinstance(received[0].transcriber, FasterWhisperTranscriber)
 
 
 # endregion

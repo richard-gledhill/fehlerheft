@@ -8,7 +8,21 @@
     {% if error %}<span role="alert" class="error">{{ error }}</span>{% endif %}
   </form>
   {% else %}
-  <span class="who">{{ 'You' if turn.role == 'learner' else 'Partner' }}:</span> {{ turn.text_final }}
+  <span class="who">{{ 'You' if turn.role == 'learner' else 'Partner' }}:</span>
+  {% if turn.role == 'partner' %}<span class="partner-text">{{ turn.text_final }}</span>
+  <button type="button" class="show-text">Show text</button>{% else %}{{ turn.text_final }}{% endif %}
   {% if error %}<span role="alert" class="error">{{ error }}</span>{% endif %}
+  {% endif %}
+  {% if turn.role == 'learner' and turn.text_heard and turn.text_heard != turn.text_final %}
+  <p class="heard">Heard: {{ turn.text_heard }}</p>
+  {% endif %}
+  {% if turn.role == 'learner' and turn.input_mode == 'voice' and turn.audio_path %}
+  <audio controls preload="none" src="{{ url_for('turn_audio', turn_id=turn.id) }}" aria-label="Replay your turn"></audio>
+  <button type="button" class="replay">Replay</button>
+  {% endif %}
+  {% if turn.role == 'partner' and turn.audio_path %}
+  <audio class="reply" controls preload="auto" src="{{ url_for('turn_audio', turn_id=turn.id) }}"
+         aria-label="Hear the partner's reply"{% if autoplay_turn == turn.id %} data-autoplay="true" data-timing-url="{{ url_for('turn_timing', turn_id=turn.id) }}"{% if turn.idx == 0 %} data-autoplay-delay="700"{% endif %}{% endif %}></audio>
+  <button type="button" class="replay">Replay</button>
   {% endif %}
 </li>

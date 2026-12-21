@@ -3,7 +3,56 @@
     {% for turn in turns %}{% include "_turn.html" %}{% endfor %}
   </ol>
   {% if error %}<p role="alert" class="error">{{ error }}</p>{% endif %}
+  {% if notice %}<p role="status" class="notice">{{ notice }}</p>{% endif %}
   {% if help_text %}<p role="status" class="help">{{ help_text }}</p>{% endif %}
+  {% if help_audio %}
+  <audio class="reply" controls preload="auto" data-autoplay="true"
+         src="{{ url_for('turn_audio', turn_id=help_audio[0]) }}?variant={{ help_audio[1] }}"
+         aria-label="Hear the help"></audio>
+  <button type="button" class="replay">Replay</button>
+  {% endif %}
+
+  {% if timing.voice_turns %}
+  <details class="timing">
+    <summary>Timing</summary>
+    {% macro stage(label, t) %}<tr><th scope="row">{{ label }}</th>{% if t %}<td>{{ '%.1f' | format(t.median_ms / 1000) }} s</td><td>{{ '%.1f' | format(t.max_ms / 1000) }} s</td>{% else %}<td colspan="2">no data</td>{% endif %}</tr>{% endmacro %}
+    <p>{{ timing.voice_turns }} spoken turn{{ '' if timing.voice_turns == 1 else 's' }}.</p>
+    <table>
+      <thead><tr><th scope="col">Stage</th><th scope="col">Median</th><th scope="col">Longest</th></tr></thead>
+      <tbody>
+        {{ stage('Speech to text', timing.stt) }}
+        {{ stage('Partner reply (model)', timing.llm) }}
+        {{ stage('Voice (text to speech)', timing.tts) }}
+        {{ stage('End to end', timing.end_to_end) }}
+        {{ stage('Not covered above (upload, decode, playback start)', timing.unexplained) }}
+      </tbody>
+    </table>
+    {% if timing.end_to_end %}
+    <p>End to end median is {{ '%.1f' | format(timing.end_to_end.median_ms / 1000) }} s against the 3 s target:
+      {{ 'over the target' if timing.end_to_end_over_target else 'within the target' }}.</p>
+    {% endif %}
+    {% if timing.review_ms is not none %}
+    <p>The review took {{ '%.0f' | format(timing.review_ms / 1000) }} s against the 2 minute target:
+      {{ 'over the target' if timing.review_over_target else 'within the target' }}.</p>
+    {% endif %}
+  </details>
+  {% elif timing.review_ms is not none %}
+  <details class="timing"><summary>Timing</summary>
+    <p>The review took {{ '%.0f' | format(timing.review_ms / 1000) }} s against the 2 minute target:
+      {{ 'over the target' if timing.review_over_target else 'within the target' }}.</p>
+  </details>
+  {% endif %}
+
+  <p class="text-toggle">
+    <button type="button" id="toggle-partner-text" aria-pressed="false">Hide partner text</button>
+  </p>
+
+  <p class="speed">
+    <label for="playback-speed">Playback speed</label>
+    <input type="range" id="playback-speed" min="0.5" max="1.5" step="0.1" value="{{ profile.playback_speed }}"
+           data-url="{{ url_for('playback_speed') }}" aria-valuetext="{{ profile.playback_speed }} times">
+    <output id="playback-speed-value">{{ profile.playback_speed }}&times;</output>
+  </p>
 
   {% if session.status == 'active' %}
     {% if pending %}
@@ -14,6 +63,13 @@
       <button type="submit">Try again</button>
     </form>
     {% endif %}
+    <div class="ptt">
+      <button type="button" id="ptt-button" aria-pressed="false"
+              data-ptt-url="{{ url_for('add_turn', session_id=session.id) }}"
+              data-ptt-max-seconds="{{ max_recording_seconds }}" data-ptt-min-seconds="0.3">Hold to talk</button>
+      <span id="ptt-indicator" class="recording" role="status" hidden>Recording...</span>
+      <p class="hint">Hold the button, or hold Space, while you speak. You can also type below.</p>
+    </div>
     <form method="post" action="{{ url_for('add_turn', session_id=session.id) }}"
           hx-post="{{ url_for('add_turn', session_id=session.id) }}" hx-target="#conversation" hx-swap="outerHTML"
           hx-sync="this:drop" hx-disabled-elt="find button">
@@ -27,7 +83,7 @@
       <form method="post" action="{{ url_for('help', session_id=session.id, kind=kind) }}"
             hx-post="{{ url_for('help', session_id=session.id, kind=kind) }}" hx-target="#conversation" hx-swap="outerHTML"
           hx-sync="this:drop" hx-disabled-elt="find button">
-        <button type="submit">{{ 'Explain in English' if kind == 'explain' else 'Say it more simply' }}</button>
+        <button type="submit">{{ {'slower': 'Repeat more slowly', 'simpler': 'Say it more simply', 'explain': 'Explain in English'}[kind] }}</button>
       </form>
       {% endfor %}
     </div>

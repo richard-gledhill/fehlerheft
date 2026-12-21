@@ -45,10 +45,11 @@ _HEADER_COMMENT = re.compile(r"\A\s*<!--.*?-->\s*", re.DOTALL)
 _SECTION_MARKER = re.compile(r"^<!-- section: (\w+) -->[ \t]*$", re.MULTILINE)
 _MS_PER_S = 1000
 
-HelpKind = Literal["explain", "simpler"]
-"""A help command: ``explain`` the last reply in English, or say it more ``simpler`` in German."""
+HelpKind = Literal["slower", "simpler", "explain"]
+"""A help command: repeat the last reply ``slower`` (speech only, no model), say it more ``simpler`` in German, or
+``explain`` it in English."""
 
-HELP_KINDS: tuple[HelpKind, ...] = ("explain", "simpler")
+HELP_KINDS: tuple[HelpKind, ...] = ("slower", "simpler", "explain")
 """The help commands, in the order the conversation page shows them."""
 
 _HELP_SECTIONS: dict[str, str] = {"explain": "help_explain", "simpler": "help_simpler"}
@@ -209,7 +210,7 @@ def help_reply(
         chat_model: The live model's backend.
         settings: Settings; ``think`` is passed to the model.
         session: The session; its ``level`` sets the help's language level and its ``live_model`` answers.
-        kind: ``explain`` (in English) or ``simpler`` (simpler German).
+        kind: ``explain`` (in English) or ``simpler`` (simpler German); ``slower`` needs no model, so it is refused.
         last_partner_text: The partner's last reply.
         clock: Seconds counter used to time the call.
 
@@ -269,7 +270,7 @@ def _ask(
     clock: Callable[[], float],
 ) -> PartnerReply:
     start = clock()
-    text = chat_model.chat(messages, model=model, think=settings.think)
+    text = chat_model.chat(messages, model=model, keep_alive=settings.live_keep_alive, think=settings.think)
     llm_ms = round((clock() - start) * _MS_PER_S)
     if not text.strip():
         msg = f"The live model {model} returned an empty reply."

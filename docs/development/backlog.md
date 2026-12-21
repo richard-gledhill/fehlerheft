@@ -47,3 +47,67 @@ Show an icon or emoji next to or under words in the conversation as a visual mem
   `article_gender` category directly.
 - **Licence:** emoji are Unicode text and need no assets. Icon sets need a licence compatible with MIT (ADR-003).
 - **Accessibility:** cues must not replace the words, and screen readers should skip them (`aria-hidden`).
+
+## Repeatable model benchmark
+
+**Source:** owner (2026-12-20). **Tracked in:** [#21](https://github.com/richard-gledhill/fehlerheft/issues/21) (`rfc`).
+
+Make the Phase 0 model evaluation repeatable, so a new LLM or Whisper model can be compared like for like with
+today's choice (ADR-005). Keep the evaluation recordings in a private `eval/` folder in the user data folder (not in
+git: the repo is public and the recordings are the owner's voice), and add a `fehlerheft benchmark --model …`
+command that runs the existing eval commands on that set and shows each candidate beside the ADR-005 baseline, with
+pass or fail against NFR3 to NFR6.
+
+**What it touches:**
+
+- **Scope:** no PRD requirement covers re-evaluation after release; it needs a new one, or an addition to FR7.1.
+  Open question: a learner-facing command, or a documented developer workflow.
+- **Data:** the 23-mistake recordings exist only in an ad hoc folder on the owner's PC; Phase 0 and Phase 1 figures
+  are prose in `plan/todo.md` and raw output in `.temp/`. A baseline needs a machine-readable results file.
+- **Reuse:** a thin layer over `eval_stt`, `eval_live` and `eval_corrections`. By the deletion test it earns its
+  place only through the kept set, the baseline and the NFR verdict. Kept learner recordings (audio plus the
+  corrected final text) could grow the set.
+- **Privacy (NFR1):** recordings and results stay on the learner's machine.
+- **Judgement:** matched precision from `eval-corrections` still needs a human read of the unmatched rows.
+
+## Re-record the current turn
+
+**Source:** owner, after the Phase 2 voice session (2026-12-21). **Tracked in:** [#22](https://github.com/richard-gledhill/fehlerheft/issues/22) (`issue`).
+
+Let the learner discard the recording for the current turn and record it again before the partner replies, for
+example after misspeaking or when Whisper mishears. Today the learner can only edit the heard text afterwards
+(FR2), and the partner has already replied to the first attempt.
+
+**What it touches:**
+
+- **Flow:** either a short preview of the heard text with **Re-record** and **Send** before the reply (an extra step
+  and latency, NFR3), or a **Redo last turn** action that deletes the learner turn and the partner's reply.
+- **Store and audio:** what happens to the discarded turn and recording, and that the review never sees them.
+
+## Choice of partner voice
+
+**Source:** owner, after the Phase 2 voice session (2026-12-21). **Tracked in:** [#23](https://github.com/richard-gledhill/fehlerheft/issues/23) (`issue`).
+
+Offer at least one male and one female partner voice, chosen on the start page or in the settings. Today one Piper
+voice is set by `tts_voice` (default `de_DE-thorsten-high`, male); switching means downloading another voice file
+and editing `config.toml`.
+
+**What it touches:**
+
+- **Voices:** which German Piper voices to offer (for example `de_DE-kerstin-low`, `de_DE-eva_k-x_low`,
+  `de_DE-ramona-low`), their quality, and that their licences suit MIT (ADR-003).
+- **Setup:** `doctor` checks for each offered voice, and how a missing one is downloaded.
+- **Scope:** a choice per session, or a setting only.
+
+## Group a turn's mistakes in the review
+
+**Source:** owner, after the Phase 2 voice session (2026-12-21). **Tracked in:** [#24](https://github.com/richard-gledhill/fehlerheft/issues/24) (`issue`).
+
+Show all the mistakes found in one learner turn together under that sentence, instead of repeating the sentence for
+each mistake. Each mistake keeps its own accept or reject decision (FR3).
+
+**What it touches:**
+
+- **Review page:** group the proposed mistakes by turn in the template; no change to the store.
+- **Open question:** whether to also show one fully corrected sentence with every accepted correction applied, which
+  the review model does not return today.

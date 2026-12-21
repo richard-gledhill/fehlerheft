@@ -12,8 +12,8 @@ import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from fehlerheft import config, doctor, eval_corrections, eval_live, eval_stt, store, web
-from fehlerheft.models import Think
+from fehlerheft import config, doctor, eval_corrections, eval_live, eval_stt, services, store, web
+from fehlerheft.models import FasterWhisperTranscriber, Think
 
 _THINK_CHOICES = ("off", "on", "low", "medium", "high")
 
@@ -35,6 +35,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     except config.ConfigError as exc:
         print(exc, file=sys.stderr)
         return 2
+
+
+def _local_url(text: str) -> str:
+    """Check an ``--ollama-url`` value for argparse: the host must be this computer (NFR1)."""
+    try:
+        return config.check_local_url(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
 
 
 def _think_value(text: str | None, default: Think) -> Think:
@@ -70,15 +78,19 @@ def _build_parser() -> argparse.ArgumentParser:
 # so annotations use it (mypy needs the annotation, nothing is called on it beyond the public ``add_parser``).
 def _add_doctor(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p = sub.add_parser("doctor", help="check the local setup and print fixes")
-    p.add_argument("--ollama-url", default=None, help="Ollama base URL (default: from config)")
-    p.add_argument("--tts-url", default=doctor.DEFAULT_TTS_URL, help="TTS server base URL (default: %(default)s)")
+    p.add_argument(
+        "--ollama-url", default=None, type=_local_url, help="Ollama base URL on this computer (default: from config)"
+    )
+    p.add_argument("--tts-url", default=None, help="TTS server base URL (default: from config)")
     p.add_argument(
         "--model",
         action="append",
         default=[],
         help="Ollama model that must be pulled (repeatable; default: the configured live and review models)",
     )
-    p.add_argument("--voice-file", type=Path, default=None, help="Piper voice file (.onnx) to look for")
+    p.add_argument(
+        "--voice-file", type=Path, default=None, help="Piper voice file (.onnx) to look for (default: from config)"
+    )
     p.set_defaults(func=_run_doctor)
 
 
@@ -87,7 +99,12 @@ def _run_doctor(args: argparse.Namespace) -> int:
     models = args.model or list(dict.fromkeys([settings.live_model, settings.review_model]))
     with doctor.make_client() as client:
         results = doctor.run_checks(
-            client, args.ollama_url or settings.ollama_url, args.tts_url, models, args.voice_file
+            client,
+            args.ollama_url or settings.ollama_url,
+            args.tts_url or settings.tts_url,
+            models,
+            args.voice_file or doctor.default_voice_file(settings),
+            lambda: services.tts_command(settings, services.uv_tool_dir()),
         )
     print(doctor.format_report(results))
     return 1 if doctor.has_failure(results) else 0
@@ -101,7 +118,8 @@ def _add_eval_stt(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
 
 
 def _run_eval_stt(args: argparse.Namespace) -> int:
-    report = eval_stt.evaluate(args.folder)
+    transcriber = FasterWhisperTranscriber.from_settings(_settings())
+    report = eval_stt.evaluate(args.folder, transcriber)
     print(eval_stt.format_report(report))
     if args.json is not None:
         args.json.write_text(eval_stt.to_json(report), encoding="utf-8")
@@ -115,7 +133,9 @@ def _add_eval_live(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
         "--model", action="append", default=[], help="Ollama model to test (repeatable; default: the live model)"
     )
     p.add_argument("--turns", type=int, default=eval_live.DEFAULT_TURNS, help="turns per model (default: %(default)s)")
-    p.add_argument("--ollama-url", default=None, help="Ollama base URL (default: from config)")
+    p.add_argument(
+        "--ollama-url", default=None, type=_local_url, help="Ollama base URL on this computer (default: from config)"
+    )
     _add_think(p)
     p.add_argument("--json", type=Path, default=None, metavar="PATH", help="also write the results as JSON")
     p.set_defaults(func=_run_eval_live)
@@ -129,6 +149,7 @@ def _run_eval_live(args: argparse.Namespace) -> int:
         turns=args.turns,
         ollama_url=args.ollama_url or settings.ollama_url,
         think=_think_value(args.think, settings.think),
+        seams=eval_live.Seams(transcriber=FasterWhisperTranscriber.from_settings(settings)),
     )
     print(eval_live.format_report(report, args.turns))
     if args.json is not None:
@@ -147,7 +168,9 @@ def _add_eval_corrections(sub: argparse._SubParsersAction[argparse.ArgumentParse
     p.add_argument(
         "--model", action="append", default=[], help="Ollama model to test (repeatable; default: the review model)"
     )
-    p.add_argument("--ollama-url", default=None, help="Ollama base URL (default: from config)")
+    p.add_argument(
+        "--ollama-url", default=None, type=_local_url, help="Ollama base URL on this computer (default: from config)"
+    )
     p.add_argument(
         "--threshold",
         type=float,
@@ -216,12 +239,13 @@ def _run_config(args: argparse.Namespace) -> int:
 def _add_serve(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p = sub.add_parser("serve", help="start the local web app and open it in the browser")
     p.add_argument("--no-browser", action="store_true", help="do not open the browser")
+    p.add_argument("--no-tts", action="store_true", help="do not start or use the TTS server: replies are text only")
     p.set_defaults(func=_run_serve)
 
 
 def _run_serve(args: argparse.Namespace) -> int:
     try:
-        return web.serve(_settings(), open_browser=not args.no_browser)
+        return web.serve(_settings(), open_browser=not args.no_browser, no_tts=args.no_tts)
     except store.StoreError as exc:
         print(exc, file=sys.stderr)
         return 1

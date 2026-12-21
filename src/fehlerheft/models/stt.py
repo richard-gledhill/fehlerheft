@@ -11,13 +11,17 @@ from __future__ import annotations
 import logging
 import os
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from fehlerheft.models.chat import ModelError
+
+if TYPE_CHECKING:
+    from fehlerheft.config import Settings
 
 _logger = logging.getLogger(__name__)
 
@@ -43,6 +47,18 @@ class Transcription:
 
 class Transcriber(Protocol):
     """A speech-to-text model that turns an audio file into text."""
+
+    def load(self) -> None:
+        """Load the model now (warm-up), so the first turn does not pay for it. Does nothing if already loaded.
+
+        Raises:
+            ModelError: The model could not be loaded.
+        """
+        ...
+
+    def unload(self) -> None:
+        """Drop the model so its GPU memory can be freed (NFR4). A later :meth:`transcribe` loads it again."""
+        ...
 
     def transcribe(self, audio_path: Path) -> Transcription:
         """Transcribe an audio file.
@@ -152,6 +168,34 @@ class FasterWhisperTranscriber:
         self._language = language
         self._factory = model_factory or (lambda: _load_whisper(model_name, device, compute_type))
         self._model: _WhisperModel | None = None
+        # One lock for creating, using and dropping the model: requests run on worker threads, and CTranslate2
+        # models are not safe to share between concurrent transcriptions.
+        self._lock = threading.Lock()
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> FasterWhisperTranscriber:
+        """Build the adapter from ``whisper_model``, ``whisper_device`` and ``whisper_compute_type``.
+
+        Args:
+            settings: The effective settings.
+
+        Returns:
+            An adapter that has not loaded the model yet.
+        """
+        return cls(
+            settings.whisper_model,
+            device=settings.whisper_device,
+            compute_type=settings.whisper_compute_type,
+        )
+
+    def load(self) -> None:
+        """Build the model now if it is not loaded yet; calling it again does nothing.
+
+        Raises:
+            ModelError: faster-whisper is not installed or the model failed to load.
+        """
+        with self._lock:
+            self._ensure_model()
 
     def transcribe(self, audio_path: Path) -> Transcription:
         """Transcribe an audio file, loading the model on first use.
@@ -168,22 +212,30 @@ class FasterWhisperTranscriber:
         if not audio_path.is_file():
             msg = f"Audio file not found: {audio_path}"
             raise ModelError(msg)
-        start = time.perf_counter()
         try:
-            if self._model is None:
-                self._model = self._factory()
-            segments, _info = self._model.transcribe(str(audio_path), language=self._language)
-            text = "".join(segment.text for segment in segments).strip()
+            with self._lock:  # segments are produced lazily, so the text is joined inside the lock
+                start = time.perf_counter()  # after the wait for the lock, so a queued call is not billed for it
+                model = self._ensure_model()
+                segments, _info = model.transcribe(str(audio_path), language=self._language)
+                text = "".join(segment.text for segment in segments).strip()
+                elapsed_ms = (time.perf_counter() - start) * _MS_PER_S
         except ModelError:
             raise
         except Exception as exc:  # faster-whisper and CTranslate2 raise many unrelated types.
             msg = f"Transcription of {audio_path} failed: {exc}"
             raise ModelError(msg) from exc
-        return Transcription(text=text, elapsed_ms=(time.perf_counter() - start) * _MS_PER_S)
+        return Transcription(text=text, elapsed_ms=elapsed_ms)
 
     def unload(self) -> None:
-        """Drop the model so its GPU memory can be freed (NFR4)."""
-        self._model = None
+        """Drop the model so its GPU memory can be freed (NFR4); waits for a running transcription to finish."""
+        with self._lock:
+            self._model = None
+
+    def _ensure_model(self) -> _WhisperModel:
+        """Return the model, building it first if needed. The caller holds the lock."""
+        if self._model is None:
+            self._model = self._factory()
+        return self._model
 
 
 # endregion

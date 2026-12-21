@@ -136,6 +136,10 @@ _MIGRATIONS: tuple[tuple[str, ...], ...] = (
         )
         """,
     ),
+    ("ALTER TABLE turn ADD COLUMN reply_ms INTEGER",),
+    # The owner found 1.0 too fast: the default playback speed is 0.8. A profile still at the old default moves to it;
+    # a speed the learner chose with the slider stays.
+    ("UPDATE learner_profile SET playback_speed = 0.8 WHERE playback_speed = 1.0",),
 )
 
 
@@ -182,6 +186,8 @@ class Turn:
     llm_ms: int | None
     tts_ms: int | None
     created_at: str
+    reply_ms: int | None = None
+    """Release of push-to-talk to the start of this partner reply's audio, measured by the browser (NFR3)."""
 
 
 @dataclass(frozen=True)
@@ -533,6 +539,65 @@ class Store:
         with self._tx() as conn:
             rows = conn.execute("SELECT * FROM turn WHERE session_id = ? ORDER BY idx", (session_id,))
             return [_turn(r) for r in rows]
+
+    def set_turn_audio(self, turn_id: int, audio_path: str, tts_ms: int) -> bool:
+        """Record a turn's synthesized audio file name and how long the synthesis took.
+
+        Nothing is recorded once the session has moved on (its status is neither ``active`` nor ``ended``), because a
+        review deletes the session's audio; the check and the update share one transaction.
+
+        Returns:
+            ``True`` if recorded, ``False`` if the session no longer takes audio (delete the file).
+
+        Raises:
+            NotFoundError: If there is no such turn.
+        """
+        with self._tx() as conn:
+            turn = _turn(_one(conn, "SELECT * FROM turn WHERE id = ?", (turn_id,), "turn"))
+            status = _one(conn, "SELECT status FROM session WHERE id = ?", (turn.session_id,), "session")["status"]
+            if status not in ("active", "ended"):
+                return False
+            conn.execute("UPDATE turn SET audio_path = ?, tts_ms = ? WHERE id = ?", (audio_path, tts_ms, turn_id))
+            return True
+
+    def set_reply_ms(self, turn_id: int, reply_ms: int) -> None:
+        """Record the browser-measured time from releasing push-to-talk to the start of a partner reply (NFR3).
+
+        Only a partner turn that answers a voice turn qualifies, and only the first value is kept; the check and the
+        update share one transaction.
+
+        Raises:
+            NotFoundError: If there is no such turn.
+            ConflictError: If the turn is not a partner turn answering a voice turn, or already has a value.
+        """
+        with self._tx() as conn:
+            turn = _turn(_one(conn, "SELECT * FROM turn WHERE id = ?", (turn_id,), "turn"))
+            previous = conn.execute(
+                "SELECT input_mode FROM turn WHERE session_id = ? AND idx = ?", (turn.session_id, turn.idx - 1)
+            ).fetchone()
+            if turn.role != "partner" or previous is None or previous["input_mode"] != "voice":
+                msg = "Only a reply to a spoken turn has a reply time."
+                raise ConflictError(msg)
+            if turn.reply_ms is not None:
+                msg = "This reply already has a reply time."
+                raise ConflictError(msg)
+            conn.execute("UPDATE turn SET reply_ms = ? WHERE id = ?", (reply_ms, turn_id))
+
+    def clear_audio_paths(self, session_id: int, *, keep_learner: bool) -> int:
+        """Set ``audio_path`` to NULL for the session's partner turns, and for learner turns unless kept.
+
+        Args:
+            session_id: The session whose audio files were deleted or moved.
+            keep_learner: Whether the learner recordings were kept, so their paths stay.
+
+        Returns:
+            How many turns were changed.
+        """
+        sql = "UPDATE turn SET audio_path = NULL WHERE session_id = ? AND audio_path IS NOT NULL"
+        if keep_learner:
+            sql += " AND role = 'partner'"
+        with self._tx() as conn:
+            return conn.execute(sql, (session_id,)).rowcount
 
     def edit_turn_text(self, turn_id: int, text: str) -> Turn:
         """Set a learner turn's ``text_final`` (never ``text_heard``); no reply is triggered.

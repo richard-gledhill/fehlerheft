@@ -1,6 +1,6 @@
 """Tests for the review routes: run, decide, patterns, and the focus carried into the next session.
 
-Covers: FR3, FR3.2, FR4, FR4.1, FR4.2, FR7.1, NFR4, NFR5
+Covers: FR1, FR2.2, FR3, FR3.2, FR4, FR4.1, FR4.2, FR7.1, NFR1, NFR4, NFR5
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fakes import FakeChatModel
+from fakes import FakeChatModel, FakeSynthesizer, FakeTranscriber
 from fastapi.testclient import TestClient
 
 from fehlerheft import config, web
@@ -52,6 +52,19 @@ class Rig:
 
 
 @dataclass
+class _SlowTranscriber(FakeTranscriber):
+    """``load`` signals ``entered``, then waits (at most 5 s) for ``release``."""
+
+    entered: threading.Event = field(default_factory=threading.Event)
+    release: threading.Event = field(default_factory=threading.Event)
+
+    def load(self) -> None:
+        self.entered.set()
+        self.release.wait(5)
+        super().load()
+
+
+@dataclass
 class _UnloadFails(FakeChatModel):
     error: Exception = field(default_factory=lambda: ModelError("cannot unload"))
 
@@ -74,8 +87,16 @@ class _Ordered(FakeChatModel):
         super().unload(model)
 
 
-def _rig(tmp_path: Path, model: FakeChatModel | None = None, **overrides: Any) -> Rig:
-    settings = config.Settings(port=PORT, config_dir=tmp_path / "config", data_dir=tmp_path / "data", **overrides)
+def _rig(
+    tmp_path: Path,
+    model: FakeChatModel | None = None,
+    synthesizer: FakeSynthesizer | None = None,
+    transcriber: FakeTranscriber | None = None,
+    **overrides: Any,
+) -> Rig:
+    settings = config.Settings(
+        port=PORT, config_dir=tmp_path / "config", data_dir=tmp_path / "data", cache_dir=tmp_path / "cache", **overrides
+    )
     store = Store(tmp_path / "data" / "test.db")
     held: list[Callable[[], None]] = []
     rig: Rig | None = None
@@ -89,7 +110,10 @@ def _rig(tmp_path: Path, model: FakeChatModel | None = None, **overrides: Any) -
             job()
 
     chat_model = model or FakeChatModel()
-    client = TestClient(web.create_app(settings, store, chat_model, runner), base_url=LOCAL)
+    client = TestClient(
+        web.create_app(settings, store, chat_model, runner, transcriber=transcriber, synthesizer=synthesizer),
+        base_url=LOCAL,
+    )
     rig = Rig(client, store, chat_model, held)
     return rig
 
@@ -353,7 +377,9 @@ def test_review_interrupted_review_failed_on_app_start(tmp_path: Path) -> None:
     store.end_session(session.id)
     store.set_session_status(session.id, "reviewing", expected="ended")
 
-    settings = config.Settings(port=PORT, config_dir=tmp_path / "config", data_dir=tmp_path / "data")
+    settings = config.Settings(
+        port=PORT, config_dir=tmp_path / "config", data_dir=tmp_path / "data", cache_dir=tmp_path / "cache"
+    )
     client = TestClient(web.create_app(settings, store, FakeChatModel()), base_url=LOCAL)
 
     assert store.get_session(session.id).status == "review_failed"
@@ -384,6 +410,54 @@ def test_review_live_model_unloaded_before_first_review_call(tmp_path: Path) -> 
     _review(rig, session_id, _reply())
 
     assert model.events == ["unload:live-m", "chat:review-m", "unload:review-m"]
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_review_unloads_review_model_before_session_leaves_reviewing(tmp_path: Path, fails: bool) -> None:
+    # Once the session is `reviewed` a new session may warm up the live model, so the review model must be gone first.
+    statuses: list[str] = []
+    holder: list[Rig] = []
+
+    class Watching(_Ordered):
+        def unload(self, model: str) -> None:
+            if model == "review-m":
+                statuses.append(holder[0].store.list_sessions()[0].status)
+            super().unload(model)
+
+    rig = _rig(tmp_path, Watching(), live_model="live-m", review_model="review-m")
+    holder.append(rig)
+    session_id = _ended(rig)
+
+    _review(rig, session_id, ModelError("review model down") if fails else _reply())
+
+    assert statuses == ["reviewing"]
+    assert rig.store.get_session(session_id).status == ("review_failed" if fails else "reviewed")
+
+
+def test_start_review_returns_before_warm_up_finishes(tmp_path: Path) -> None:
+    transcriber = _SlowTranscriber()
+    rig = _rig(tmp_path, transcriber=transcriber, live_model="live-m", review_model="review-m")
+    session_id = _ended(rig)
+    assert transcriber.entered.wait(5)  # the warm-up is inside its Whisper load
+    rig.hold = True
+
+    response = _review(rig, session_id, _reply())
+
+    # The request answered at once: the join on the warm-up belongs to the review job, which is still held.
+    assert response.status_code == 303
+    assert not transcriber.release.is_set()
+    assert rig.store.get_session(session_id).status == "reviewing"
+    job = threading.Thread(target=rig.run_held)
+    job.start()
+    job.join(0.3)
+    assert job.is_alive()  # the job waits for the warm-up before it unloads anything
+    assert rig.model.unloaded == []
+    transcriber.release.set()
+    job.join(5)
+
+    assert rig.store.get_session(session_id).status == "reviewed"
+    assert rig.model.loaded == []  # the cancelled warm-up never loaded the live model
+    assert rig.model.unloaded == ["live-m", "review-m"]
 
 
 @pytest.mark.parametrize("error", [ModelError("cannot unload"), RuntimeError("socket closed")])
@@ -588,6 +662,91 @@ def test_thread_runner_runs_job_on_another_thread() -> None:
 
     assert done.wait(timeout=5)
     assert names == ["fehlerheft-review"]
+
+
+# endregion
+
+
+# region Audio lifetime
+
+
+def _voice_session(tmp_path: Path, *, keep: bool) -> tuple[Rig, int, Path, Path]:
+    """An ended session with one recording and one partner file; returns the rig, the id and the two folders."""
+    rig = _rig(tmp_path)
+    session_id = _ended(rig)
+    rig.store.update_profile(keep_audio=keep)  # after the start form, which saves the setting itself
+    work = tmp_path / "cache" / "audio" / f"session-{session_id}"
+    work.mkdir(parents=True)
+    (work / "rec-0123456789abcdef.wav").write_bytes(b"RIFF")
+    (work / f"reply-{session_id}.wav").write_bytes(b"RIFF")
+    with closing(sqlite3.connect(rig.store.path)) as conn, conn:
+        conn.execute("UPDATE turn SET audio_path = 'rec-0123456789abcdef.wav' WHERE role = 'learner'")
+        conn.execute("UPDATE turn SET audio_path = ? WHERE role = 'partner'", (f"reply-{session_id}.wav",))
+    return rig, session_id, work, tmp_path / "data" / "audio" / f"session-{session_id}"
+
+
+@pytest.mark.parametrize("keep", [True, False])
+def test_start_review_partner_audio_deleted_whatever_keep(tmp_path: Path, keep: bool) -> None:
+    # Partner audio is made by the real spoken-reply path and is deleted at review start whatever keep_audio says.
+    rig = _rig(tmp_path, synthesizer=FakeSynthesizer())
+    session_id = _ended(rig)
+    rig.store.update_profile(keep_audio=keep)
+    work = tmp_path / "cache" / "audio" / f"session-{session_id}"
+    assert sorted(p.name for p in work.iterdir()) == [
+        f"reply-{t.id}.wav" for t in rig.store.list_turns(session_id) if t.role == "partner"
+    ]
+
+    _review(rig, session_id, _reply())
+
+    assert not work.exists()
+    assert not (tmp_path / "data" / "audio" / f"session-{session_id}").exists()
+    assert [t.audio_path for t in rig.store.list_turns(session_id) if t.role == "partner"] == [None, None]
+
+
+def test_start_review_keep_off_deletes_recordings(tmp_path: Path) -> None:
+    rig, session_id, work, kept = _voice_session(tmp_path, keep=False)
+
+    _review(rig, session_id, _reply())
+
+    assert not work.exists()
+    assert not kept.exists()
+    assert {t.audio_path for t in rig.store.list_turns(session_id)} == {None}
+
+
+def test_start_review_keep_on_keeps_recordings(tmp_path: Path) -> None:
+    rig, session_id, work, kept = _voice_session(tmp_path, keep=True)
+
+    _review(rig, session_id, _reply())
+
+    assert not work.exists()
+    assert [p.name for p in kept.iterdir()] == ["rec-0123456789abcdef.wav"]
+    turns = rig.store.list_turns(session_id)
+    assert [t.audio_path for t in turns if t.role == "learner"] == ["rec-0123456789abcdef.wav"]
+    assert [t.audio_path for t in turns if t.role == "partner"] == [None, None]
+    assert rig.client.get(f"/turns/{turns[1].id}/audio").status_code == 200  # replayable from the kept folder
+
+
+def test_start_review_audio_cleanup_crash_marks_failed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    rig, session_id, _, _ = _voice_session(tmp_path, keep=False)
+
+    def boom(*args: object, **kwargs: object) -> None:
+        msg = "boom"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr("fehlerheft.web.reviews.audio.finish_session", boom)
+    _review(rig, session_id, _reply())
+
+    session = rig.store.get_session(session_id)
+    assert session.status == "review_failed"
+    assert "boom" not in (session.review_error or "")
+
+
+def test_end_session_keeps_audio(tmp_path: Path) -> None:
+    rig, session_id, work, _ = _voice_session(tmp_path, keep=False)
+
+    assert rig.store.get_session(session_id).status == "ended"
+    assert len(list(work.iterdir())) == 2
+    assert all(t.audio_path for t in rig.store.list_turns(session_id))
 
 
 # endregion

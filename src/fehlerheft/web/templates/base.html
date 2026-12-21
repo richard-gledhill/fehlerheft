@@ -6,11 +6,14 @@
   <title>{% block title %}Fehlerheft{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', path='style.css') }}">
   <script src="{{ url_for('static', path='htmx.min.js') }}" defer></script>
+  <script src="{{ url_for('static', path='ptt.js') }}" defer></script>
+  {% block head %}{% endblock %}
 </head>
 <body>
   <header><a href="{{ url_for('start_page') }}">Fehlerheft</a>
     <a href="{{ url_for('show_patterns') }}" class="nav">Patterns</a></header>
   <main>
+    {% if request.app.state.notice %}<p class="notice" role="status">{{ request.app.state.notice }}</p>{% endif %}
     <div id="flash" aria-live="polite"></div>
     {% block content %}{% endblock %}
   </main>

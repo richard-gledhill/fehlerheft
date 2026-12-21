@@ -20,13 +20,14 @@ from pathlib import Path
 import httpx
 import platformdirs
 
+from fehlerheft.config import DEFAULT_TTS_URL, Settings
 from fehlerheft.models import DEFAULT_OLLAMA_URL
 from fehlerheft.models.chat import ModelError
 from fehlerheft.models.stt import DEFAULT_WHISPER_MODEL, register_cublas_dll_dir
+from fehlerheft.services import ServiceError, tts_command, uv_tool_dir
 
 _logger = logging.getLogger(__name__)
 
-DEFAULT_TTS_URL = "http://127.0.0.1:5000"
 MIN_PYTHON = (3, 12)
 MIN_FREE_GB = 10.0
 _GB = 1024**3
@@ -38,6 +39,7 @@ _CUDA_FIX = (
     "Run `uv sync`: the project depends on nvidia-cublas-cu12 on Windows. "
     "Alternatively install the CUDA 12 toolkit and put its bin folder on PATH."
 )
+_PIPER_INSTALL = 'uv tool install "piper-tts[http]"'
 
 
 class Status(enum.Enum):
@@ -124,7 +126,7 @@ def check_ollama(client: httpx.Client, url: str, models: list[str]) -> list[Chec
 
 
 def check_tts(client: httpx.Client, url: str) -> CheckResult:
-    """Check that the TTS server answers at ``url``. Only a warning: TTS arrives in Phase 2.
+    """Check that the TTS server answers at ``url``. Only a warning: ``fehlerheft serve`` starts it.
 
     Args:
         client: HTTP client used for ``GET``.
@@ -137,13 +139,29 @@ def check_tts(client: httpx.Client, url: str) -> CheckResult:
     try:
         client.get(url)
     except httpx.HTTPError as exc:
-        return CheckResult(
-            name,
-            Status.WARN,
-            f"not reachable at {url}: {exc}",
-            "Not needed until spoken replies are built; start the TTS server then.",
-        )
+        return CheckResult(name, Status.WARN, f"not reachable at {url}: {exc}", "`fehlerheft serve` starts it.")
     return CheckResult(name, Status.OK, f"reachable at {url}")
+
+
+def check_piper_tool(command: Callable[[], list[str]]) -> CheckResult:
+    """Check that the Piper tool is installed, using the command ``fehlerheft serve`` would run (FR1, FR7).
+
+    Args:
+        command: Returns the TTS server command, as :func:`fehlerheft.services.tts_command` does; may raise
+            :class:`~fehlerheft.services.ServiceError` when ``uv`` is missing.
+
+    Returns:
+        OK when the command's executable exists, FAIL with the install command otherwise.
+    """
+    name = "Piper tool"
+    fix = f"Install it with: {_PIPER_INSTALL}"
+    try:
+        exe = command()[0]
+    except ServiceError as exc:
+        return CheckResult(name, Status.FAIL, str(exc), fix)
+    if Path(exe).is_file() or shutil.which(exe):
+        return CheckResult(name, Status.OK, exe)
+    return CheckResult(name, Status.FAIL, f"not found: {exe}", fix)
 
 
 def check_disk(
@@ -262,21 +280,23 @@ def check_whisper_model(cache_dir: Path | None = None) -> CheckResult:
     )
 
 
-def check_voice_file(path: Path | None) -> CheckResult:
-    """Check that the Piper voice file exists. Only a warning: spoken replies arrive in Phase 2.
+def check_voice_file(path: Path) -> CheckResult:
+    """Check that the Piper voice file exists (FR1).
 
     Args:
-        path: Voice file from ``--voice-file``, or ``None`` when not given.
+        path: The voice file, ``voice_dir/<tts_voice>.onnx`` unless ``--voice-file`` says otherwise.
 
     Returns:
-        OK when the file exists, WARN when it is not configured or missing.
+        OK when the file exists, FAIL with the download command otherwise.
     """
     name = "Piper voice file"
-    if path is None:
-        return CheckResult(name, Status.WARN, "not configured", "Pass --voice-file once spoken replies are built.")
-    if not path.is_file():
-        return CheckResult(name, Status.WARN, f"not found: {path}", "Download a Piper .onnx voice and pass its path.")
-    return CheckResult(name, Status.OK, str(path))
+    if path.is_file():
+        return CheckResult(name, Status.OK, str(path))
+    download = (
+        f'uv tool run --from "piper-tts[http]" python -m piper_tts.download_voices {path.stem} '
+        f'--download-dir "{path.parent}"'
+    )
+    return CheckResult(name, Status.FAIL, f"not found: {path}", f"Download it with: {download}")
 
 
 def run_checks(
@@ -285,6 +305,7 @@ def run_checks(
     tts_url: str = DEFAULT_TTS_URL,
     models: list[str] | None = None,
     voice_file: Path | None = None,
+    piper_command: Callable[[], list[str]] | None = None,
 ) -> list[CheckResult]:
     """Run every check in report order.
 
@@ -293,19 +314,21 @@ def run_checks(
         ollama_url: Base URL of the Ollama server.
         tts_url: Base URL of the TTS server.
         models: Ollama models that must be pulled.
-        voice_file: Piper voice file to look for; ``None`` when not configured.
+        voice_file: Piper voice file to look for; defaults to ``voice_dir/<tts_voice>.onnx`` from the settings.
+        piper_command: Returns the TTS server command; defaults to the one ``serve`` runs for the default settings.
 
     Returns:
         All results; append new checks here.
     """
     results = [check_python()]
     results.extend(check_ollama(client, ollama_url, models or []))
+    results.append(check_piper_tool(piper_command or (lambda: tts_command(Settings(), uv_tool_dir()))))
     results.append(check_tts(client, tts_url))
     results.append(check_disk())
     results.append(check_cuda())
     results.append(check_cuda_dlls())
     results.append(check_whisper_model())
-    results.append(check_voice_file(voice_file))
+    results.append(check_voice_file(voice_file or default_voice_file(Settings())))
     for r in results:
         _logger.debug("check %s: %s (%s)", r.name, r.status.value, r.detail)
     return results
@@ -379,3 +402,15 @@ def _hf_cache_dir() -> Path:
         return Path(env)
     home = os.environ.get("HF_HOME")
     return Path(home) / "hub" if home else Path.home() / ".cache" / "huggingface" / "hub"
+
+
+def default_voice_file(settings: Settings) -> Path:
+    """Return the voice file the settings name: ``voice_dir/<tts_voice>.onnx``.
+
+    Args:
+        settings: The settings.
+
+    Returns:
+        The path, which need not exist.
+    """
+    return (settings.voice_dir or settings.data_dir / "voices") / f"{settings.tts_voice}.onnx"

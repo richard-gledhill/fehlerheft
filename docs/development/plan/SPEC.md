@@ -54,12 +54,14 @@ Each becomes an ADR in Phase 0 (ADR-001 to ADR-004). Options were weighed in thi
    package; it talks to a TTS server installed separately (`uv tool install`) and started by `fehlerheft serve`.
    See QU-6.
 4. **Storage: one SQLite file via the standard-library `sqlite3` module**, with a hand-written, versioned schema
-   (ADR-004). Meets NFR8 without an ORM dependency.
+   (ADR-004). Meets NFR8 without an ORM dependency. Exception: recordings the learner chooses to keep (`keep_audio`)
+   are audio files in the user data folder beside the database, referenced by `turn.audio_path`.
 5. **The conversation never waits for transcript editing.** The partner replies to the transcript as heard, so
    turn latency (NFR3) excludes human editing time. Edits (FR2) only change what the post-session review analyses.
 6. **Two LLM roles** (FR7.1): a *live* model for conversation (fast, fits in VRAM beside Whisper) and a *review*
    model for post-session analysis (stronger, slower, may run partly in system RAM). When the two differ, the live
-   model is unloaded when the review starts (after the learner's last edits), before the review model loads.
+   model and Whisper are unloaded when the review starts (after the learner's last edits), before the review model
+   loads.
 
 ## 3. Tech stack
 
@@ -72,7 +74,7 @@ Each becomes an ADR in Phase 0 (ADR-001 to ADR-004). Options were weighed in thi
 | LLM | Ollama over its local HTTP API, called with `httpx`; structured output via a JSON schema in the request's `format` field **[Inf]** | Candidate models are chosen by the Phase 0 evaluation (QU-8). |
 | TTS | Piper HTTP server with the German Thorsten voice (`de_DE-thorsten-high`, CC0 voice data **[Doc]**), run as a separate process | ADR-003, QU-6. Kokoro German is the fallback candidate. |
 | Storage | `sqlite3` (standard library) | ADR-004. |
-| Audio in browser | `MediaRecorder` (WebM/Opus) uploaded per turn; decoded by faster-whisper's own decoder **[Inf]** | No system ffmpeg if that holds; `doctor` checks. |
+| Audio in browser | `MediaRecorder` (WebM/Opus, else Ogg/Opus or MP4, whichever the browser records) uploaded per turn; decoded by faster-whisper's own decoder **[Inf]** | No system ffmpeg if that holds; `doctor` checks. |
 | CLI | `typer` or `argparse` (builder's choice; prefer `argparse` if it keeps dependencies down) | Commands in §5.4. |
 
 Pin versions when adding dependencies; run `uv lock`. Check each library's current release and Windows support
@@ -85,7 +87,7 @@ migrations. All timestamps are UTC ISO 8601 text.
 
 ```
 learner_profile   id (always 1), level ('A1'|'A2'|'B1'), recasts_enabled (bool, default true — PRD QU-3),
-                  keep_audio (bool, default false — PRD QU-2), playback_speed (real, default 1.0)
+                  keep_audio (bool, default false — PRD QU-2), playback_speed (real, default 0.8)
 
 session           id, started_at, ended_at, level, scenario_key (nullable = free chat), live_model,
                   status ('active'|'ended'|'reviewing'|'reviewed'|'review_failed'), review_model,
@@ -94,7 +96,8 @@ session           id, started_at, ended_at, level, scenario_key (nullable = free
 turn              id, session_id → session, idx, role ('learner'|'partner'),
                   text_heard (STT output, learner turns), text_final (after any edit; = text_heard if unedited),
                   input_mode ('voice'|'typed'), audio_path (nullable; session-scoped unless keep_audio),
-                  stt_ms, llm_ms, tts_ms, created_at
+                  stt_ms, llm_ms, tts_ms, reply_ms (nullable; release of push-to-talk to the reply starting to play,
+                  measured in the browser, NFR3), created_at
 
 mistake           id, turn_id → turn, original_span, corrected_span, corrected_sentence,
                   category_key, pattern_key → pattern, explanation_en, confidence (0–1),
@@ -141,8 +144,8 @@ Package `src/fehlerheft/`. Deep modules, seams only at the model boundaries.
   correct and incorrect uses of focus patterns (FR4.2). Allows "no mistakes" as an answer.
 - **`memory`**: recurrence counts, focus selection (top 3 unmastered patterns, weighted by recency), mastery rule
   (FR4, FR4.1, FR4.2). Pure logic over `store`.
-- **`audio`**: session-scoped audio files in a temp folder, deleted when the session ends unless `keep_audio`
-  (FR2.2, PRD QU-2).
+- **`audio`**: session-scoped audio files in a working folder under the user cache folder, deleted when the review
+  starts unless `keep_audio` (FR2.2, PRD QU-2); kept recordings move to the user data folder.
 - **`services`**: starts, checks and stops the TTS server process; asks Ollama to unload/load models (`keep_alive`)
   so the live and review models never share VRAM (NFR4).
 - **`web`**: FastAPI app, templates, static files. Routes in §5.3.
@@ -157,8 +160,8 @@ and plays the reply. Each stage's milliseconds are stored on the turn (NFR3 evid
 **Edit.** The learner edits any learner turn's text during or after the session → `text_final` updated. Edits never
 trigger a new partner reply.
 
-**Session end and review.** Learner ends the session → audio deleted unless kept → learner makes any last edits and
-starts the review → live model unloaded if the review model differs → review runs in a background task over all
+**Session end and review.** Learner ends the session → learner makes any last edits (replaying audio as needed) and
+starts the review → audio deleted unless kept → live model unloaded if the review model differs → review runs in a background task over all
 learner turns → mistakes stored as `proposed` → review page lists them →
 learner accepts or rejects each (FR3.2). Only accepted mistakes update `pattern` counts. Rejected ones are kept
 (status `rejected`) as evaluation data.
