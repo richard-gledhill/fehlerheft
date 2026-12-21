@@ -24,7 +24,15 @@ from pydantic_settings import (
 from fehlerheft.models import DEFAULT_OLLAMA_URL, Think
 from fehlerheft.models.stt import DEFAULT_COMPUTE_TYPE, DEFAULT_WHISPER_MODEL
 
-__all__ = ["CONFIG_FILE", "DEFAULT_TTS_URL", "ConfigError", "Settings", "init_config", "load_settings"]
+__all__ = [
+    "CONFIG_FILE",
+    "DEFAULT_TTS_URL",
+    "ConfigError",
+    "Settings",
+    "check_local_url",
+    "init_config",
+    "load_settings",
+]
 
 # region Constants and types
 
@@ -95,7 +103,7 @@ class Settings(BaseSettings):
     """The effective settings.
 
     Attributes:
-        ollama_url: Ollama base URL.
+        ollama_url: Ollama base URL; the host must be ``127.0.0.1`` or ``localhost`` (NFR1).
         live_model: Model that plays the conversation partner.
         review_model: Model that reviews a finished session.
         think: Thinking mode for both models (ADR-005: off).
@@ -152,19 +160,10 @@ class Settings(BaseSettings):
     tts_command: list[str] | None = None
     tts_start_timeout_s: float = Field(default=30, gt=0)
 
-    @field_validator("tts_url")
+    @field_validator("ollama_url", "tts_url")
     @classmethod
-    def _check_tts_url(cls, value: str) -> str:
-        try:
-            parts = urlsplit(value)
-            host = parts.hostname
-        except ValueError as exc:
-            msg = "must be a valid URL"
-            raise ValueError(msg) from exc
-        if parts.scheme not in ("http", "https") or host not in _LOOPBACK_HOSTS:
-            msg = "must be an http or https URL whose host is 127.0.0.1 or localhost (the partner's text stays on this computer)"
-            raise ValueError(msg)
-        return value
+    def _check_local_url(cls, value: str) -> str:
+        return check_local_url(value)
 
     @field_validator("live_keep_alive", mode="before")
     @classmethod
@@ -250,6 +249,30 @@ class ConfigError(Exception):
 # endregion
 
 # region Public API
+
+
+def check_local_url(value: str) -> str:
+    """Check that a service URL points at this computer (NFR1).
+
+    Args:
+        value: An http or https URL, such as ``http://127.0.0.1:11434``.
+
+    Returns:
+        ``value`` unchanged.
+
+    Raises:
+        ValueError: The URL is malformed, not http or https, or its host is not ``127.0.0.1`` or ``localhost``.
+    """
+    try:
+        parts = urlsplit(value)
+        host = parts.hostname
+    except ValueError as exc:
+        msg = "must be a valid URL"
+        raise ValueError(msg) from exc
+    if parts.scheme not in ("http", "https") or host not in _LOOPBACK_HOSTS:
+        msg = "must be an http or https URL whose host is 127.0.0.1 or localhost (learner data stays on this computer)"
+        raise ValueError(msg)
+    return value
 
 
 def load_settings(config_dir: Path | None = None) -> Settings:

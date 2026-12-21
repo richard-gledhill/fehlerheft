@@ -86,7 +86,7 @@ file, the default. An invalid value is reported with the setting's name and the 
 
 | Field | Default | Meaning |
 |---|---|---|
-| `ollama_url` | `http://127.0.0.1:11434` | Where Ollama is listening. |
+| `ollama_url` | `http://127.0.0.1:11434` | Where Ollama is listening. Must be `127.0.0.1` or `localhost`, so your conversations stay on this computer. |
 | `live_model` | `gemma4:12b` | The conversation partner's model. |
 | `review_model` | `gemma4:12b` | The model that reviews a finished session. |
 | `think` | `false` | Thinking mode for both models: `false`, `true`, or a level (`"low"`, `"medium"`, `"high"`). |

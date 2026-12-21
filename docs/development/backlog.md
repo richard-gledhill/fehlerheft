@@ -76,7 +76,7 @@ pass or fail against NFR3 to NFR6.
 
 Let the learner discard the recording for the current turn and record it again before the partner replies, for
 example after misspeaking or when Whisper mishears. Today the learner can only edit the heard text afterwards
-(FR2.3), and the partner has already replied to the first attempt.
+(FR2), and the partner has already replied to the first attempt.
 
 **What it touches:**
 

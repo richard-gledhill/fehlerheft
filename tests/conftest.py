@@ -7,7 +7,11 @@ from pathlib import Path
 
 import pytest
 
-_KEPT = ("FEHLERHEFT_TEST_AUDIO", "FEHLERHEFT_TEST_REVIEW_MODEL")  # inputs of the hardware tests
+_KEPT = (
+    "FEHLERHEFT_TEST_AUDIO",
+    "FEHLERHEFT_TEST_MODEL",
+    "FEHLERHEFT_TEST_REVIEW_MODEL",
+)  # inputs of the hardware tests
 
 
 @pytest.fixture(autouse=True)

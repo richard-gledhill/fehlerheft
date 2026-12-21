@@ -37,6 +37,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
 
+def _local_url(text: str) -> str:
+    """Check an ``--ollama-url`` value for argparse: the host must be this computer (NFR1)."""
+    try:
+        return config.check_local_url(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
 def _think_value(text: str | None, default: Think) -> Think:
     """Turn a ``--think`` choice into the ``think`` value: ``off`` is ``False``, ``on`` is ``True``, a level stays."""
     if text is None:
@@ -70,7 +78,9 @@ def _build_parser() -> argparse.ArgumentParser:
 # so annotations use it (mypy needs the annotation, nothing is called on it beyond the public ``add_parser``).
 def _add_doctor(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p = sub.add_parser("doctor", help="check the local setup and print fixes")
-    p.add_argument("--ollama-url", default=None, help="Ollama base URL (default: from config)")
+    p.add_argument(
+        "--ollama-url", default=None, type=_local_url, help="Ollama base URL on this computer (default: from config)"
+    )
     p.add_argument("--tts-url", default=None, help="TTS server base URL (default: from config)")
     p.add_argument(
         "--model",
@@ -123,7 +133,9 @@ def _add_eval_live(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
         "--model", action="append", default=[], help="Ollama model to test (repeatable; default: the live model)"
     )
     p.add_argument("--turns", type=int, default=eval_live.DEFAULT_TURNS, help="turns per model (default: %(default)s)")
-    p.add_argument("--ollama-url", default=None, help="Ollama base URL (default: from config)")
+    p.add_argument(
+        "--ollama-url", default=None, type=_local_url, help="Ollama base URL on this computer (default: from config)"
+    )
     _add_think(p)
     p.add_argument("--json", type=Path, default=None, metavar="PATH", help="also write the results as JSON")
     p.set_defaults(func=_run_eval_live)
@@ -156,7 +168,9 @@ def _add_eval_corrections(sub: argparse._SubParsersAction[argparse.ArgumentParse
     p.add_argument(
         "--model", action="append", default=[], help="Ollama model to test (repeatable; default: the review model)"
     )
-    p.add_argument("--ollama-url", default=None, help="Ollama base URL (default: from config)")
+    p.add_argument(
+        "--ollama-url", default=None, type=_local_url, help="Ollama base URL on this computer (default: from config)"
+    )
     p.add_argument(
         "--threshold",
         type=float,

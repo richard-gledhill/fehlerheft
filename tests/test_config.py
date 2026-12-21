@@ -291,6 +291,19 @@ def test_load_settings_tts_file_values_override(tmp_path: Path) -> None:
     )
 
 
+@pytest.mark.parametrize("url", ["http://example.com:11434", "http://10.0.0.2:11434", "ftp://127.0.0.1"])
+def test_settings_non_loopback_ollama_url_rejected(tmp_path: Path, url: str) -> None:
+    # NFR1: the live and review models must run on this computer.
+    _write(tmp_path, f'ollama_url = "{url}"\n')
+    with pytest.raises(ConfigError, match="ollama_url"):
+        load_settings(tmp_path)
+
+
+def test_settings_localhost_ollama_url_accepted(tmp_path: Path) -> None:
+    _write(tmp_path, 'ollama_url = "http://localhost:11500"\n')
+    assert load_settings(tmp_path).ollama_url == "http://localhost:11500"
+
+
 @pytest.mark.parametrize("url", ["http://example.com:5000", "http://192.168.1.5:5000", "ftp://127.0.0.1", "127.0.0.1"])
 def test_settings_non_loopback_tts_url_rejected(tmp_path: Path, url: str) -> None:
     _write(tmp_path, f'tts_url = "{url}"\n')
