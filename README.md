@@ -146,8 +146,9 @@ uv tool run --from "piper-tts[http]" python -m piper_tts.download_voices de_DE-t
 default command that starts the server) and `tts_start_timeout_s` settings are in
 [docs/how-to-use.md](https://github.com/richard-gledhill/fehlerheft/blob/main/docs/how-to-use.md#configure-fehlerheft-with-config).
 
-Once the voice is running, each partner reply is spoken (with a "Replay" button) and the conversation page has a
-"Playback speed" slider (0.5 to 1.5, remembered), "Repeat more slowly", "Say it more simply" (spoken as well as
+Once the voice is running, each partner reply is spoken (the opening line starts by itself a moment after "Start
+session"; each reply has a "Replay" button that restarts it and stops other audio) and the conversation page has a
+"Playback speed" slider (0.5 to 1.5, remembered; 0.8 until you change it), "Repeat more slowly", "Say it more simply" (spoken as well as
 shown), "Explain in English" (text only) and "Hide partner text" for listening practice.
 
 Check your local setup:

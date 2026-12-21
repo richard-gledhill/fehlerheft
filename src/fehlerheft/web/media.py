@@ -122,9 +122,13 @@ def timing_summary(turns: Sequence[Turn], session: Session) -> TimingSummary:
     )
 
 
-@router.get("/turns/{turn_id}/audio", name="turn_audio")
+@router.api_route("/turns/{turn_id}/audio", methods=["GET", "HEAD"], name="turn_audio")
 def turn_audio(request: Request, turn_id: int, variant: str | None = None) -> Response:
     """Serve the turn's own audio file with an explicit media type, ``nosniff`` and a same-origin resource policy.
+
+    The file is served with ``Accept-Ranges`` and answers a ``Range`` request with ``206`` (``FileResponse`` does both),
+    which browsers use to seek and to replay. ``Cache-Control: no-cache`` makes the browser ask again each time:
+    turn ids restart when the database is new, so a cached ``reply-1.wav`` could be another session's line.
 
     ``variant`` is ``slow`` or ``simpler`` for a partner turn's help audio; the file name is built from the turn id,
     never taken from the client.
@@ -150,7 +154,11 @@ def turn_audio(request: Request, turn_id: int, variant: str | None = None) -> Re
         raise Refusal(404, _NOT_FOUND) from error
     if not path.is_file():
         raise Refusal(404, _NOT_FOUND)
-    headers = {"X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin"}
+    headers = {
+        "X-Content-Type-Options": "nosniff",
+        "Cross-Origin-Resource-Policy": "same-origin",
+        "Cache-Control": "no-cache",
+    }
     return FileResponse(path, media_type=_MEDIA_TYPES[path.suffix], headers=headers)
 
 

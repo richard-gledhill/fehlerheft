@@ -87,7 +87,7 @@ migrations. All timestamps are UTC ISO 8601 text.
 
 ```
 learner_profile   id (always 1), level ('A1'|'A2'|'B1'), recasts_enabled (bool, default true — PRD QU-3),
-                  keep_audio (bool, default false — PRD QU-2), playback_speed (real, default 1.0)
+                  keep_audio (bool, default false — PRD QU-2), playback_speed (real, default 0.8)
 
 session           id, started_at, ended_at, level, scenario_key (nullable = free chat), live_model,
                   status ('active'|'ended'|'reviewing'|'reviewed'|'review_failed'), review_model,

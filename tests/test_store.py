@@ -91,7 +91,7 @@ def test_store_open_new_file_migrates_and_creates_default_profile(tmp_path: Path
         "A2",
         True,
         False,
-        1.0,
+        0.8,
     )
 
 
@@ -144,7 +144,9 @@ def test_store_failing_migration_leaves_no_partial_schema(tmp_path: Path, monkey
     with sqlite3.connect(store.path) as conn:
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         assert "half_done" not in tables
-        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 2
+        assert (
+            conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == len(store_module._MIGRATIONS) - 1
+        )
 
 
 def test_store_constraint_violation_raises_store_error(tmp_path: Path) -> None:
@@ -301,6 +303,31 @@ def test_migrate_v1_database_adds_reply_ms(tmp_path: Path) -> None:
     assert store.list_turns(1)[0].reply_ms is None
     with sqlite3.connect(path) as conn:
         assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == len(store_module._MIGRATIONS)
+
+
+def _database_at_version(path: Path, version: int, speed: float) -> None:
+    path.parent.mkdir(exist_ok=True)
+    with sqlite3.connect(path) as conn:
+        conn.execute("CREATE TABLE schema_version (version INTEGER NOT NULL)")
+        for number, statements in enumerate(store_module._MIGRATIONS[:version], start=1):
+            for statement in statements:
+                conn.execute(statement)
+            conn.execute("INSERT INTO schema_version (version) VALUES (?)", (number,))
+        conn.execute("UPDATE learner_profile SET playback_speed = ?", (speed,))
+
+
+def test_migrate_old_default_speed_moves_to_new_default(tmp_path: Path) -> None:
+    path = tmp_path / "data" / "old.db"
+    _database_at_version(path, 2, 1.0)
+
+    assert Store(path).get_profile().playback_speed == 0.8
+
+
+def test_migrate_chosen_speed_kept(tmp_path: Path) -> None:
+    path = tmp_path / "data" / "old.db"
+    _database_at_version(path, 2, 1.2)
+
+    assert Store(path).get_profile().playback_speed == 1.2
 
 
 def _voice_exchange(store: Store) -> tuple[int, int]:

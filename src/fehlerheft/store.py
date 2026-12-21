@@ -137,6 +137,9 @@ _MIGRATIONS: tuple[tuple[str, ...], ...] = (
         """,
     ),
     ("ALTER TABLE turn ADD COLUMN reply_ms INTEGER",),
+    # The owner found 1.0 too fast: the default playback speed is 0.8. A profile still at the old default moves to it;
+    # a speed the learner chose with the slider stays.
+    ("UPDATE learner_profile SET playback_speed = 0.8 WHERE playback_speed = 1.0",),
 )
 
 

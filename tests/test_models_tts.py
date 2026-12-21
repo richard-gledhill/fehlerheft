@@ -7,15 +7,18 @@ from __future__ import annotations
 
 import io
 import json
+import socket
 import wave
+from collections.abc import Iterator
 from typing import Any
 
 import httpx
 import pytest
 from fakes import silent_wav
 
-from fehlerheft.config import DEFAULT_TTS_URL, DEFAULT_TTS_VOICE
+from fehlerheft.config import DEFAULT_TTS_URL, DEFAULT_TTS_VOICE, Settings, load_settings
 from fehlerheft.models import HttpSynthesizer, ModelError
+from fehlerheft.services import start_tts
 
 # region Test helpers
 
@@ -132,12 +135,34 @@ def test_default_tts_url_is_loopback() -> None:
 
 # endregion
 
-# region Hardware tests (marked tts: need a running Piper server on 127.0.0.1:5000)
+# region Hardware tests (marked tts: each run starts its own Piper on a free port, so none needs to be running)
+
+
+@pytest.fixture(scope="module")
+def piper_url(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
+    """Start a Piper server through ``services.start_tts`` on a free port and stop it after the module's tests."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    root = tmp_path_factory.mktemp("piper")
+    voices = load_settings().voice_dir  # the owner's installed voices, wherever platformdirs puts them
+    settings = Settings(
+        tts_url=f"http://127.0.0.1:{port}",
+        data_dir=root / "data",
+        cache_dir=root / "cache",
+        voice_dir=voices if voices is not None and voices.exists() else None,
+        tts_start_timeout_s=60,
+    )
+    server = start_tts(settings)
+    try:
+        yield settings.tts_url
+    finally:
+        server.stop()
 
 
 @pytest.mark.tts
-def test_http_synthesizer_real_server_returns_wav() -> None:
-    with HttpSynthesizer(DEFAULT_TTS_URL, DEFAULT_TTS_VOICE) as synth:
+def test_http_synthesizer_real_server_returns_wav(piper_url: str) -> None:
+    with HttpSynthesizer(piper_url, DEFAULT_TTS_VOICE) as synth:
         result = synth.synthesize("Guten Tag, wie geht es Ihnen?")
     assert result.audio[:4] == b"RIFF"
     assert _wav_seconds(result.audio) > 0.5
@@ -145,9 +170,9 @@ def test_http_synthesizer_real_server_returns_wav() -> None:
 
 
 @pytest.mark.tts
-def test_http_synthesizer_larger_length_scale_longer() -> None:
+def test_http_synthesizer_larger_length_scale_longer(piper_url: str) -> None:
     text = "Guten Tag, wie geht es Ihnen heute?"
-    with HttpSynthesizer(DEFAULT_TTS_URL, DEFAULT_TTS_VOICE) as synth:
+    with HttpSynthesizer(piper_url, DEFAULT_TTS_VOICE) as synth:
         normal = _wav_seconds(synth.synthesize(text, length_scale=1.0).audio)
         slow = _wav_seconds(synth.synthesize(text, length_scale=1.5).audio)
     assert slow > normal * 1.2

@@ -80,11 +80,15 @@ def start_session(
 
     An active session is continued instead. If the model cannot answer, the session is still created and its page
     offers to try the opening line again.
+
+    A plain form post is answered with a redirect to the session page. The start form also sends it with HTMX, which
+    swaps the session page in without leaving the page, so the learner's click still counts as a user gesture and the
+    browser lets the opening line play by itself (a full page load loses the gesture, and Firefox then refuses).
     """
     store = store_of(request)
     with request.app.state.review_lock:  # a review cannot start between the check and the new session
         if (active := store.active_session()) is not None:
-            return _see_session(active.id)
+            return _open_session(request, active.id, autoplay=False)
         if store.active_review() is not None:
             msg = "A review is still running. Start a new session when it has finished."
             raise Refusal(409, msg)
@@ -98,7 +102,7 @@ def start_session(
     store.set_session_focus(session.id, [p.pattern_key for p in focus])
     request.app.state.handover.start_warm_up(lambda: store.get_session(session.id).status == "active")
     _answer(request, session)  # a failure shows on the session page, which offers a retry
-    return _see_session(session.id)
+    return _open_session(request, session.id, autoplay=True)
 
 
 @router.get("/sessions/{session_id}", response_class=HTMLResponse, name="show_session")
@@ -222,6 +226,15 @@ def end_session(request: Request, session_id: int) -> Response:
 
 def _see_session(session_id: int) -> Response:
     return RedirectResponse(f"/sessions/{session_id}", status_code=303)
+
+
+def _open_session(request: Request, session_id: int, *, autoplay: bool) -> Response:
+    """Redirect to the session page, or (HTMX) answer with the whole page and tell the browser its new address."""
+    if not is_htmx(request):
+        return _see_session(session_id)
+    page = _session_page(request, session_id, autoplay=autoplay, full_page=True)
+    page.headers["HX-Push-Url"] = f"/sessions/{session_id}"
+    return page
 
 
 def _store_voice_turn(request: Request, session: Session, upload: BinaryIO) -> Response | None:
@@ -454,6 +467,7 @@ def _session_page(
     help_text: str | None = None,
     help_kind: str | None = None,
     help_audio: tuple[int, str] | None = None,
+    full_page: bool = False,
 ) -> Response:
     store = store_of(request)
     session = store.get_session(session_id)
@@ -479,7 +493,7 @@ def _session_page(
         "max_chars": MAX_TURN_CHARS,
         "max_recording_seconds": settings_of(request).max_recording_seconds,
     }
-    if is_htmx(request):
+    if is_htmx(request) and not full_page:
         headers = FRAGMENT_HEADER if error else None
         return render(request, "_conversation.html", context, status, headers=headers)
     return render(request, "session.html", context, status)

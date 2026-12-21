@@ -1,6 +1,5 @@
 {% extends "base.html" %}
 {% block title %}Session {{ session.id }} - Fehlerheft{% endblock %}
-{% block head %}<script src="{{ url_for('static', path='ptt.js') }}" defer></script>{% endblock %}
 {% block content %}
 <h1>{{ scenario.title }}</h1>
 <p>Level {{ session.level }}. {{ session.started_at[:16] | replace('T', ' ') }}.</p>

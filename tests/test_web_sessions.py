@@ -5,6 +5,7 @@ Covers: FR1, FR1.1, FR1.5, FR1.2, FR1.3, FR1.4, FR2, FR2.1, FR2.2, FR3.3, FR7.1,
 
 from __future__ import annotations
 
+import re
 import shutil
 import threading
 from dataclasses import dataclass, field
@@ -258,6 +259,45 @@ def test_start_session_warms_up_whisper_and_live_model(rig: Rig) -> None:
     assert rig.model.load_done.wait(5)
     assert rig.transcriber.loads == 1
     assert rig.model.loaded == [("gemma4:12b", "30m")]
+
+
+def test_start_session_htmx_answers_with_session_page_that_autoplays_opening_after_delay(rig: Rig) -> None:
+    rig.model.queue(OPENING)
+
+    response = rig.client.post(
+        "/sessions", data={"level": "A2", "scenario": "cafe"}, headers=HTMX, follow_redirects=False
+    )
+
+    assert response.status_code == 200  # no redirect: the page stays, so the click still counts as a user gesture
+    active = rig.store.active_session()
+    assert active is not None
+    session_id = active.id
+    assert response.headers["hx-push-url"] == f"/sessions/{session_id}"
+    assert "<main>" in response.text  # the whole page, from which the start form selects <main>
+    assert response.text.count('data-autoplay="true"') == 1
+    assert 'data-autoplay-delay="700"' in response.text
+    assert OPENING in response.text
+
+
+def test_start_session_htmx_continuing_active_session_does_not_autoplay(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.model.queue(ANSWER)
+    rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Ein Kaffee"}, headers=HTMX)
+
+    response = rig.client.post("/sessions", data={"level": "A2"}, headers=HTMX, follow_redirects=False)
+
+    assert response.status_code == 200
+    assert response.headers["hx-push-url"] == f"/sessions/{session_id}"
+    assert 'data-autoplay="true"' not in response.text
+
+
+def test_start_session_htmx_refusal_shows_message_in_flash(rig: Rig) -> None:
+    response = rig.client.post("/sessions", data={"level": "C2"}, headers=HTMX, follow_redirects=False)
+
+    assert response.status_code == 422
+    assert response.headers["hx-retarget"] == "#flash"
+    assert response.headers["hx-reselect"] == "unset"  # the form's hx-select="main" must not empty the fragment
+    assert "Choose a level" in response.text
 
 
 # endregion
@@ -1134,6 +1174,44 @@ def test_start_session_opening_line_spoken(rig: Rig) -> None:
     assert opening.audio_path == f"reply-{opening.id}.wav"
     page = rig.client.get(f"/sessions/{session_id}")
     assert 'data-autoplay="true"' in page.text  # a fresh page plays the opening line
+
+
+def test_learner_recording_has_replay_button_after_its_audio(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.transcriber.replies.append(HEARD)
+    rig.model.queue(ANSWER)
+    _speak(rig, session_id)
+
+    page = rig.client.get(f"/sessions/{session_id}").text
+
+    assert 'class="replay"' in page
+
+
+def test_static_ptt_script_default_speed_matches_server_default(rig: Rig) -> None:
+    script = rig.client.get("/static/ptt.js").text
+
+    match = re.search(r"DEFAULT_SPEED = ([0-9.]+)", script)
+
+    assert match is not None
+    assert float(match.group(1)) == rig.store.get_profile().playback_speed
+
+
+def test_start_page_form_posts_with_htmx_and_loads_playback_script(rig: Rig) -> None:
+    page = rig.client.get("/").text
+
+    assert f'hx-post="{LOCAL}/sessions"' in page
+    assert 'hx-select="main"' in page
+    assert "/static/ptt.js" in page  # the script is already loaded when the session page is swapped in
+
+
+def test_reply_audio_after_turn_has_no_autoplay_delay(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.model.queue(ANSWER)
+
+    response = rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Ein Kaffee"}, headers=HTMX)
+
+    assert response.text.count('data-autoplay="true"') == 1
+    assert "data-autoplay-delay" not in response.text
 
 
 def test_add_turn_tts_error_keeps_text_reply_and_message(rig: Rig) -> None:

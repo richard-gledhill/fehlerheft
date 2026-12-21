@@ -221,9 +221,35 @@
 
   // Playback of the partner's replies: the newest one plays by itself, every reply can be replayed, and the speed
   // slider sets playbackRate (pitch preserved) on all of them without asking the voice server again.
+  var DEFAULT_SPEED = 0.8; // the server's default for a learner who has not used the slider; the slider's value wins
+  var AUTOPLAY_DELAY_MS = 700; // the opening line starts a moment after the page appears
+
   function speed() {
     var slider = document.getElementById("playback-speed");
-    return slider ? Number(slider.value) || 1 : 1;
+    return slider ? Number(slider.value) || DEFAULT_SPEED : DEFAULT_SPEED;
+  }
+
+  // Only one thing is heard at a time: whenever any audio element starts, every other one is paused.
+  function pauseOthers(except) {
+    document.querySelectorAll("audio").forEach(function (other) {
+      if (other !== except && !other.paused) { other.pause(); }
+    });
+  }
+
+  // Start an element from 0, whatever state it is in. A seek is not always possible: Firefox records the learner's
+  // turns as Ogg without a duration, which it cannot seek in, and a finished element may be unseekable. Loading the
+  // source again always works (the server answers Range requests and revalidates), and resets the rate, so it is set after.
+  function restart(element) {
+    pauseOthers(element);
+    var seekable = isFinite(element.duration) && element.seekable && element.seekable.length > 0;
+    if (element.readyState === 0 || !seekable) {
+      element.load();
+    } else {
+      try { element.currentTime = 0; } catch (e) { element.load(); }
+    }
+    if (element.classList.contains("reply")) { applyRate(element); }
+    var attempt = element.play();
+    if (attempt && attempt.catch) { attempt.catch(function () { /* refused or interrupted by a newer play: nothing to do */ }); }
   }
 
   function applyRate(audioElement) {
@@ -242,16 +268,23 @@
         element.dataset.autoplayed = "true";
         var measured = typeof releasedAt === "number" && releasedAt > 0 && element.dataset.timingUrl; // not an event
         var cancelMeasure = measured ? measureReply(element, releasedAt) : null;
-        var attempt = element.play();
-        if (attempt && attempt.catch) {
-          attempt.catch(function () { // the browser refused: the Replay button plays it, and nothing is measured
-            if (cancelMeasure) { cancelMeasure(); }
-            var replay = element.nextElementSibling;
-            if (replay && replay.classList.contains("replay")) { replay.textContent = "Play"; replay.focus(); }
-          });
-        }
+        var delay = Number(element.dataset.autoplayDelay) || 0; // the opening line waits a moment (set by the server)
+        window.setTimeout(function () { autoplay(element, cancelMeasure); }, delay);
       }
     });
+  }
+
+  function autoplay(element, cancelMeasure) {
+    if (!element.isConnected) { return; } // the conversation was swapped meanwhile
+    pauseOthers(element);
+    var attempt = element.play();
+    if (attempt && attempt.catch) {
+      attempt.catch(function () { // the browser refused: the button stays a Play button, and nothing is measured
+        if (cancelMeasure) { cancelMeasure(); }
+        var replay = element.nextElementSibling;
+        if (replay && replay.classList.contains("replay")) { replay.textContent = "Play"; }
+      });
+    }
   }
 
   document.addEventListener("click", function (event) {
@@ -259,13 +292,14 @@
     if (!target || !target.classList || !target.classList.contains("replay")) { return; }
     var element = target.previousElementSibling;
     if (!element || element.tagName !== "AUDIO") { return; }
-    applyRate(element);
-    element.currentTime = 0;
-    element.play();
+    restart(element);
     target.textContent = "Replay";
   });
   document.addEventListener("play", function (event) {
-    if (event.target && event.target.classList && event.target.classList.contains("reply")) { applyRate(event.target); }
+    var element = event.target;
+    if (!element || !element.classList || element.tagName !== "AUDIO") { return; }
+    pauseOthers(element); // also when the native controls started it
+    if (element.classList.contains("reply")) { applyRate(element); }
   }, true);
   document.addEventListener("input", function (event) {
     if (!event.target || event.target.id !== "playback-speed") { return; }

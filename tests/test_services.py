@@ -445,6 +445,62 @@ def test_start_tts_stale_server_still_healthy_reused_as_external(tmp_path: Path)
     assert not rig.pid_file.exists()
 
 
+def _write_owned_pid(rig: _Rig, serve: tuple[int, int]) -> None:
+    """Write a pid file owning two server processes and naming ``serve`` (pid, created) as the running serve."""
+    rig.probe.created.update({200: 5, 201: 6})
+    _write_pid(rig, pgid=None, processes=[(200, 5), (201, 6)])
+    data = json.loads(rig.pid_file.read_text(encoding="utf-8"))
+    data["serve"] = {"pid": serve[0], "created": serve[1]}
+    rig.pid_file.write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_start_tts_server_of_running_serve_left_alone_and_reused(tmp_path: Path) -> None:
+    rig = _Rig(tmp_path, _WIN, health_up=True)
+    rig.probe.created[4242] = 77  # the other serve is alive
+    _write_owned_pid(rig, (4242, 77))
+    server = rig.start()
+    assert rig.probe.terminated == []
+    assert rig.probe.signals == []
+    assert not server.started_by_us  # an external server: this serve never stops it
+    assert rig.popen.calls == []
+    assert rig.pid_file.exists()  # still the other serve's file
+
+
+def test_start_tts_server_serve_not_answering_raises(tmp_path: Path) -> None:
+    rig = _Rig(tmp_path, _WIN)
+    rig.probe.created[4242] = 77
+    _write_owned_pid(rig, (4242, 77))
+    with pytest.raises(ServiceError, match="Another Fehlerheft is running"):
+        rig.start()
+    assert rig.probe.terminated == []
+    assert rig.popen.calls == []
+    assert rig.pid_file.exists()
+
+
+def test_start_tts_server_of_dead_serve_stopped_as_stale(tmp_path: Path) -> None:
+    rig = _Rig(tmp_path, _WIN, health_up=True)
+    rig.probe.created[4242] = 99  # the pid exists but is another process now
+    _write_owned_pid(rig, (4242, 77))
+    rig.start()
+    assert rig.probe.terminated == [201, 200]
+
+
+def test_start_tts_server_of_serve_with_this_pid_treated_as_stale(tmp_path: Path) -> None:
+    rig = _Rig(tmp_path, _WIN, health_up=True)
+    rig.probe.created[os.getpid()] = 77
+    _write_owned_pid(rig, (os.getpid(), 77))
+    rig.start()
+    assert rig.probe.terminated == [201, 200]
+
+
+def test_start_tts_pid_file_records_the_serve_process(tmp_path: Path) -> None:
+    rig = _Rig(tmp_path, _WIN)
+    rig.probe.created[os.getpid()] = 55
+    rig.start()
+    data = json.loads(rig.pid_file.read_text(encoding="utf-8"))
+    assert data["serve"] == {"pid": os.getpid(), "created": 55}
+
+
 def test_start_tts_stale_linux_group_killed(tmp_path: Path) -> None:
     rig = _Rig(tmp_path, _LINUX, health_up=True)
     rig.probe.created.update({200: 5})

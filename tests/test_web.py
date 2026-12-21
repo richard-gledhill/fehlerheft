@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+import socket
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -356,6 +357,7 @@ def _serve(
     check_ollama: Callable[[config.Settings], list[doctor.CheckResult]] = _ollama_up,
     no_tts: bool = False,
     opened: list[str] | None = None,
+    port_in_use: Callable[[str, int], bool] = lambda host, port: False,
 ) -> int:
     def no_start(settings: config.Settings) -> object:
         msg = "start_tts must not be called"
@@ -369,6 +371,7 @@ def _serve(
         start_tts=start_tts or no_start,
         check_ollama=check_ollama,
         chat_model=chat or FakeChatModel(),
+        port_in_use=port_in_use,
     )
 
 
@@ -392,6 +395,7 @@ def test_serve_no_browser_does_not_open(tmp_path: Path) -> None:
         open_url=opened.append,
         check_ollama=_ollama_up,
         chat_model=FakeChatModel(),
+        port_in_use=lambda host, port: False,
     )
     assert opened == []
 
@@ -401,7 +405,37 @@ def test_serve_unopenable_database_raises_store_error(tmp_path: Path) -> None:
     blocker.write_text("file", encoding="utf-8")
     settings = config.Settings(database_path=blocker / "sub" / "x.db", config_dir=tmp_path, data_dir=tmp_path)
     with pytest.raises(StoreError):
-        web.serve(settings, run_server=_Runner(), open_url=lambda url: None)
+        web.serve(settings, run_server=_Runner(), open_url=lambda url: None, port_in_use=lambda host, port: False)
+
+
+def test_serve_port_in_use_exits_without_touching_tts_or_ollama(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def ollama_must_not_run(settings: config.Settings) -> list[doctor.CheckResult]:
+        msg = "check_ollama must not be called"
+        raise AssertionError(msg)
+
+    runner = _Runner()
+    code = _serve(
+        tmp_path,
+        runner=runner,
+        check_ollama=ollama_must_not_run,  # start_tts defaults to a stand-in that fails if it is called
+        port_in_use=lambda host, port: (host, port) == ("127.0.0.1", PORT),
+    )
+
+    assert code == 1
+    assert runner.app is None
+    assert f"Fehlerheft is already running at http://127.0.0.1:{PORT}/" in capsys.readouterr().out
+    assert not (tmp_path / "data" / config.DATABASE_FILE).exists()
+
+
+def test_port_in_use_detects_a_listening_socket_and_a_free_port() -> None:
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        port = listener.getsockname()[1]
+        assert web_app._port_in_use("127.0.0.1", port)
+    assert not web_app._port_in_use("127.0.0.1", port)  # closed again: nothing listens
 
 
 def test_serve_starts_tts_then_server_stops_tts_on_exit(tmp_path: Path) -> None:

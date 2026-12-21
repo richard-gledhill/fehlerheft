@@ -90,6 +90,56 @@ def test_turn_audio_serves_own_file_with_nosniff(rig: Rig) -> None:
     assert response.headers["cross-origin-resource-policy"] == "same-origin"
 
 
+def test_turn_audio_range_request_partial_content(rig: Rig) -> None:
+    turn = rig.voice_turn(_session(rig))
+
+    response = rig.client.get(f"/turns/{turn.id}/audio", headers={"Range": "bytes=4-11"})
+
+    assert response.status_code == 206
+    assert response.content == WAV[4:12]
+    assert response.headers["content-range"] == f"bytes 4-11/{len(WAV)}"
+    assert response.headers["content-length"] == "8"
+    assert response.headers["accept-ranges"] == "bytes"
+    assert response.headers["content-type"] == "audio/wav"
+
+
+def test_turn_audio_range_open_ended_whole_file(rig: Rig) -> None:
+    turn = rig.voice_turn(_session(rig))
+
+    response = rig.client.get(f"/turns/{turn.id}/audio", headers={"Range": "bytes=0-"})
+
+    assert response.status_code == 206
+    assert response.content == WAV
+    assert response.headers["content-range"] == f"bytes 0-{len(WAV) - 1}/{len(WAV)}"
+
+
+def test_turn_audio_range_past_end_not_satisfiable(rig: Rig) -> None:
+    turn = rig.voice_turn(_session(rig))
+
+    response = rig.client.get(f"/turns/{turn.id}/audio", headers={"Range": "bytes=900-"})
+
+    assert response.status_code == 416
+
+
+def test_turn_audio_asks_browser_to_revalidate(rig: Rig) -> None:
+    turn = rig.voice_turn(_session(rig))
+
+    response = rig.client.get(f"/turns/{turn.id}/audio")
+
+    assert response.headers["cache-control"] == "no-cache"
+
+
+def test_turn_audio_head_returns_length_without_body(rig: Rig) -> None:
+    turn = rig.voice_turn(_session(rig))
+
+    response = rig.client.head(f"/turns/{turn.id}/audio")
+
+    assert response.status_code == 200
+    assert response.content == b""
+    assert response.headers["content-length"] == str(len(WAV))
+    assert response.headers["content-type"] == "audio/wav"
+
+
 def test_turn_audio_replayable_after_end(rig: Rig) -> None:
     session = _session(rig)
     turn = rig.voice_turn(session)
@@ -206,7 +256,7 @@ def test_playback_speed_out_of_range_rejected(rig: Rig, value: str) -> None:
     response = rig.client.post("/profile/playback-speed", data={"speed": value}, headers=ORIGIN)
 
     assert response.status_code == 422
-    assert rig.store.get_profile().playback_speed == 1.0
+    assert rig.store.get_profile().playback_speed == 0.8
 
 
 def test_session_page_renders_playback_speed(rig: Rig) -> None:
