@@ -122,6 +122,8 @@
   border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: var(--surface-2);
   padding: 0.6rem 0.8rem;
 }
+/* The browser's own grey is too pale on these fields (contrast below 4.5). */
+:where(textarea, input)::placeholder { color: var(--text-3); opacity: 1; }
 :where(textarea, select) { width: 100%; }
 :where(input[type="range"], input[type="checkbox"], input[type="radio"]) { accent-color: var(--accent); }
 :where(button) {
