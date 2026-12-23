@@ -440,8 +440,11 @@ def test_add_turn_inactive_session_conflicts(tmp_path: Path, status: str) -> Non
 def test_delete_last_exchange_removes_from_last_learner_turn(tmp_path: Path) -> None:
     store = _store(tmp_path)
     other = store.start_session(level="A2", scenario_key=None, live_model="m")
-    store.add_turn(other.id, role="learner", text="other")
+    theirs = ["o0", "o1", "o2", "o3", "o4", "o5"]  # their idx overlap the removed ones
+    for index, text in enumerate(theirs):
+        store.add_turn(other.id, role="partner" if index % 2 == 0 else "learner", text=text)
     store.end_session(other.id)
+    untouched = store.list_turns(other.id)
     session = store.start_session(level="A2", scenario_key=None, live_model="m")
     for index, (role, text) in enumerate([
         ("partner", "p0"),
@@ -456,7 +459,8 @@ def test_delete_last_exchange_removes_from_last_learner_turn(tmp_path: Path) -> 
 
     assert [t.text_final for t in removed] == ["l2", "p2"]
     assert [t.text_final for t in store.list_turns(session.id)] == ["p0", "l1", "p1"]
-    assert [t.text_final for t in store.list_turns(other.id)] == ["other"]
+    assert store.list_turns(other.id) == untouched
+    assert [t.text_final for t in untouched] == theirs
     again = store.add_turn(session.id, role="learner", text="l2 again", now=_day(9))
     assert (again.id, again.idx) == (removed[0].id, 3)
     assert again.stamp != removed[0].stamp
@@ -482,6 +486,21 @@ def test_delete_last_exchange_refused_removes_nothing(tmp_path: Path, problem: s
 def test_delete_last_exchange_unknown_session(tmp_path: Path) -> None:
     with pytest.raises(NotFoundError):
         _store(tmp_path).delete_last_exchange(9)
+
+
+def test_edit_turn_text_other_stamp_changes_nothing(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    session = store.start_session(level="A2", scenario_key=None, live_model="m")
+    old = store.add_turn(session.id, role="learner", text="alt", now=_day(0))
+    store.delete_last_exchange(session.id)
+    new = store.add_turn(session.id, role="learner", text="neu", now=_day(1))
+    assert new.id == old.id
+
+    with pytest.raises(ConflictError, match="Redo"):
+        store.edit_turn_text(new.id, "falsch", stamp=old.stamp)
+
+    assert store.get_turn(new.id) == new
+    assert store.edit_turn_text(new.id, "besser", stamp=new.stamp).text_final == "besser"
 
 
 def test_edit_turn_text_updates_final_only(tmp_path: Path) -> None:

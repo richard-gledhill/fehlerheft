@@ -720,15 +720,25 @@ class Store:
             conn.execute("DELETE FROM turn WHERE session_id = ? AND idx >= ?", where)
             return removed
 
-    def edit_turn_text(self, turn_id: int, text: str) -> Turn:
+    def edit_turn_text(self, turn_id: int, text: str, *, stamp: str | None = None) -> Turn:
         """Set a learner turn's ``text_final`` (never ``text_heard``); no reply is triggered.
+
+        Args:
+            turn_id: The turn.
+            text: The new final text.
+            stamp: The :attr:`Turn.stamp` of the turn the caller means; another one under this id refuses.
 
         Raises:
             NotFoundError: If there is no such turn.
-            ConflictError: If the turn is a partner turn, or its session is ``reviewing`` or ``reviewed``.
+            ConflictError: If the turn is not ``stamp``, is a partner turn, or its session is ``reviewing`` or
+                ``reviewed``.
         """
         with self._tx() as conn:
+            conn.execute("BEGIN IMMEDIATE")  # a Redo cannot come between the checks and the update
             turn = _turn(_one(conn, "SELECT * FROM turn WHERE id = ?", (turn_id,), "turn"))
+            if stamp is not None and turn.stamp != stamp:
+                msg = "That turn was removed with Redo, so your change was not saved. Reload the page."
+                raise ConflictError(msg)
             if turn.role != "learner":
                 msg = "Only the learner's own turns can be edited."
                 raise ConflictError(msg)

@@ -153,15 +153,19 @@ def edit_turn(
 ) -> Response:
     """Change what a learner turn says for the review; the partner never replies to an edit.
 
-    ``created`` is the stamp of the turn the form was drawn for. An empty or too long text answers 422 and a turn that
-    cannot be edited answers 409, both with the turn's fragment and a message.
+    ``created`` is the stamp of the turn the form was drawn for, and is required. An empty or too long text answers 422
+    and a turn that cannot be edited answers 409, both with the turn's fragment and a message.
 
     Raises:
-        Refusal: The turn under this id is not the one the form was drawn for, because of a Redo (409).
+        Refusal: ``created`` is missing (422), or the turn under this id is not the one the form was drawn for,
+            because of a Redo (409).
     """
     store = store_of(request)
     turn = store.get_turn(turn_id)
-    if created and created != turn.stamp:
+    if not created:
+        msg = "That request did not say which turn to change, so nothing was saved. Reload the page."
+        raise Refusal(422, msg)
+    if created != turn.stamp:
         msg = "That turn was removed with Redo, so your change was not saved. Reload the page."
         raise Refusal(409, msg)
     status = store.get_session(turn.session_id).status
@@ -176,7 +180,7 @@ def edit_turn(
             headers=FRAGMENT_HEADER,
         )
     try:
-        updated = store.edit_turn_text(turn_id, cleaned)
+        updated = store.edit_turn_text(turn_id, cleaned, stamp=created)
     except ConflictError as error:
         return render(
             request,
@@ -225,13 +229,17 @@ def help_command(request: Request, session_id: int, kind: str) -> Response:
 def redo_turn(request: Request, session_id: int, turn: Annotated[str, Form()] = "") -> Response:
     """Remove the learner's last turn and the partner's reply to it, so the learner can say it again (FR2).
 
-    ``turn`` is the stamp of the learner turn the page shows as last; if another one is last now, nothing is removed.
+    ``turn`` is the stamp of the learner turn the page shows as last. It is required, and if another turn is last now,
+    nothing is removed, so a request sent twice cannot remove two exchanges.
     The store commits before any file is deleted: a failure in between leaves a stray file, never a turn without its
     audio. A typed turn's text comes back in the composer.
     """
     _active(request, session_id)
+    if not turn:
+        msg = "That request did not say which turn to redo, so nothing was removed. Reload the page."
+        raise Refusal(422, msg)
     with request.app.state.in_flight.redoing(session_id):
-        removed = store_of(request).delete_last_exchange(session_id, stamp=turn or None)
+        removed = store_of(request).delete_last_exchange(session_id, stamp=turn)
         audio.delete_turn_audio(request.app.state.audio_dirs, session_id, removed)
     draft = removed[0].text_final if removed[0].input_mode == "typed" else ""
     return _session_page(request, session_id, draft=draft, autoplay=False)
