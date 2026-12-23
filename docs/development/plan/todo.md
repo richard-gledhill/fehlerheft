@@ -11,7 +11,7 @@ Task list for [`plan.md`](plan.md). Tick a task when its check passes and its pu
 
 ## Checkpoint 2: Home (`feat/ui-home`)
 
-- [ ] Task 1: Home screen (SPEC §4 Home; FR1.2, FR1.3, FR2.2, FR3.3, FR4.1). Check: route tests for the scenario list by level, kept and replaced selection, banner with none, one and several sessions, every session status.
+- [x] Task 1: Home screen (SPEC §4 Home; FR1.2, FR1.3, FR2.2, FR3.3, FR4.1). Check: route tests for the scenario list by level, kept and replaced selection, banner with none, one and several sessions, every session status.
 
 ## Checkpoint 3: Conversation (`feat/ui-conversation`)
 

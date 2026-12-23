@@ -1,0 +1,29 @@
+{# The scenario cards for one level: those it offers, then the rest, disabled. Swapped in when the level changes. #}
+{% from "_icons.html" import icon %}
+{% macro card(scenario, disabled=false) -%}
+<label class="scenario">
+  <input type="radio" name="scenario" value="{{ scenario.key or '' }}"{% if disabled %} disabled{% elif (scenario.key or '') == selected %} checked{% endif %}>
+  <span class="scenario-card">
+    <span class="scenario-title">{{ scenario.title }}</span>
+    <span class="scenario-levels">{{ scenario.levels | join(' · ') }}</span>
+    {{ icon('check', 'scenario-check') }}
+  </span>
+</label>
+{%- endmacro %}
+<div id="scenario-picker">
+  <div class="field-head">
+    <span class="field-label" id="scenario-label">Scenario</span>
+    <span class="muted">{{ offered | length }} of {{ offered | length + unoffered | length }} scenarios at {{ level }}</span>
+  </div>
+  <div class="scenario-box" role="radiogroup" aria-labelledby="scenario-label">
+    <div class="scenario-grid">
+      {% for scenario in offered %}{{ card(scenario) }}{% endfor %}
+    </div>
+    {% if unoffered %}
+    <p class="scenario-divider">Not offered at {{ level }}</p>
+    <div class="scenario-grid">
+      {% for scenario in unoffered %}{{ card(scenario, disabled=true) }}{% endfor %}
+    </div>
+    {% endif %}
+  </div>
+</div>

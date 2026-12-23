@@ -107,10 +107,11 @@ def test_start_page_lists_profile_scenarios_and_waiting_sessions(rig: Rig) -> No
 
     page = rig.client.get("/").text
 
-    assert '<option value="B1" selected>' in page
+    assert 'name="level" value="B1" checked' in page
     assert "Free chat" in page
     assert 'value="cafe"' in page
-    assert "checked" not in page
+    for switch in ("recasts", "keep_audio"):
+        assert "checked" not in page.split(f'id="{switch}"')[1].split(">")[0]
     assert f"/sessions/{waiting.id}" in page
     assert "the review failed (boom)" in page
 
