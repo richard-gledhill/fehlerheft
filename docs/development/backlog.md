@@ -31,22 +31,12 @@ review.
 
 ## Visual cues: icons or emoji beside words
 
-**Source:** owner (2026-12-20). **Tracked in:** [#17](https://github.com/richard-gledhill/fehlerheft/issues/17) (`rfc`).
+**Source:** owner (2026-12-20). Emoji for common concrete nouns are built
+([RFC-004](rfcs/RFC-004-visual-cues.md)). Left out:
 
-Show an icon or emoji next to or under words in the conversation as a visual memory aid, for example a cup under
-*Kaffee* or a train under *Zug*. A setting or a toggle in the session turns it on and off.
-
-**What it touches:**
-
-- **Scope:** no PRD requirement covers it; it needs a new one.
-- **Choosing the cue:** a local word-to-emoji dictionary (offline, NFR1; deterministic) or the live model tagging
-  nouns (costs latency, NFR3). The dictionary is cheaper; it could live in the language data beside
-  `categories.toml`, so the learner can extend it.
-- **Which words:** concrete nouns are easy; verbs, adjectives and abstract words have no clear emoji. A cue could
-  also mark grammar, for example colour or a symbol for article gender (der/die/das), which serves the
-  `article_gender` category directly.
-- **Licence:** emoji are Unicode text and need no assets. Icon sets need a licence compatible with MIT (ADR-003).
-- **Accessibility:** cues must not replace the words, and screen readers should skip them (`aria-hidden`).
+- a marker for **article gender** (der/die/das), which would serve the `article_gender` category but can give away the
+  answer while practising;
+- cues for verbs, adjectives and compounds that are not in the list.
 
 ## Repeatable model benchmark
 
