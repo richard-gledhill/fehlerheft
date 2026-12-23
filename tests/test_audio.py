@@ -166,6 +166,15 @@ def test_delete_turn_audio_locked_file_does_not_stop_others(
     assert f"Could not delete {REC}" in caplog.text
 
 
+def test_save_reply_stamps_file_with_turn_clock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    dirs, fixed = _dirs(tmp_path), 1_000_000_000_123_456_700  # a whole number of NTFS's 100 ns steps
+    monkeypatch.setattr(audio.time, "time_ns", lambda: fixed)
+
+    name = audio.save_reply(dirs, 1, 2, b"x")
+
+    assert (dirs.work / "session-1" / name).stat().st_mtime_ns == fixed
+
+
 def test_is_newer_than_compares_saved_reply_with_time(tmp_path: Path) -> None:
     dirs = _dirs(tmp_path)
     before = datetime.fromtimestamp(time.time_ns() // 1000 / 1_000_000, UTC) - timedelta(milliseconds=1)
@@ -199,9 +208,6 @@ def test_finish_session_keep_on_moves_recordings_only(tmp_path: Path) -> None:
     assert not (dirs.work / "session-1").exists()
     assert [p.name for p in (dirs.kept / "session-1").iterdir()] == [REC]
     assert (dirs.kept / "session-1" / REC).read_bytes() == b"x"
-
-
-# endregion
 
 
 @pytest.mark.parametrize("through", ["finish_session", "clean_orphans"])

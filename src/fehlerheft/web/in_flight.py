@@ -74,13 +74,18 @@ class InFlightRoute(APIRoute):
     """
 
     def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
-        """Return FastAPI's handler, run inside :meth:`InFlight.working`."""
+        """Return FastAPI's handler, run inside :meth:`InFlight.working`.
+
+        A session id that is not plain decimal digits answers 404: FastAPI would also read ``1.0``, ``+1`` or `` 1``
+        as session 1, which would then not be counted.
+        """
         handler = super().get_route_handler()
 
         async def counted(request: Request) -> Response:
             session_id = str(request.path_params.get("session_id", ""))
-            if not session_id.isdecimal():
-                return await handler(request)  # FastAPI refuses it
+            if not (session_id.isascii() and session_id.isdigit()):
+                msg = "That page does not exist."
+                raise Refusal(404, msg)
             with request.app.state.in_flight.working(int(session_id)):
                 return await handler(request)
 
