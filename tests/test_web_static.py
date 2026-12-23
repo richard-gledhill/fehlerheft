@@ -193,6 +193,14 @@ def test_tokens_text_pairs_meet_contrast_of_4_5(theme: str) -> None:
     assert low == {}
 
 
+def test_stylesheet_placeholder_uses_text_token() -> None:
+    # The browser's default grey is not a token, so the contrast test above cannot see it.
+    rules = re.findall(r"::placeholder\s*\{([^}]*)\}", _css())
+
+    assert [re.sub(r"\s+", " ", rule).strip() for rule in rules] == ["color: var(--text-3); opacity: 1;"]
+    assert ("text-3", "surface-2") in _used_pairs()
+
+
 @pytest.mark.parametrize("theme", THEMES)
 def test_tokens_switch_boundary_meets_contrast_of_3(theme: str) -> None:
     # Off and on, the switch must stand out from what it sits on (non-text contrast).

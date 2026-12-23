@@ -525,6 +525,8 @@
   });
   document.addEventListener("DOMContentLoaded", scrollOnLoad);
   if (document.readyState !== "loading") { scrollOnLoad(); }
+  // The vendored fonts arrive after that and can wrap lines differently, which moves the newest turn.
+  window.addEventListener("load", function () { document.fonts.ready.then(scrollOnLoad); });
 
   // Elapsed time (the header): counted from the session's start in UTC; an ended session's time stands still.
   window.setInterval(function () {

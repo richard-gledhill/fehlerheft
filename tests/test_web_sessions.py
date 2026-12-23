@@ -1388,6 +1388,7 @@ def test_session_page_carries_composer_and_panel_hooks(rig: Rig) -> None:
     for hook in ("ptt-indicator", "ptt-sending", "playback-speed-value", "conversation-end"):
         assert f'id="{hook}"' in page, hook
     assert '<div id="conversation-end" data-scroll-on-load>' in page
+    assert "document.fonts.ready.then(scrollOnLoad)" in rig.client.get("/static/ptt.js").text
     assert f'data-url="{LOCAL}/profile/playback-speed"' in page
     assert f'data-url="{LOCAL}/profile/recasts"' in page
 
