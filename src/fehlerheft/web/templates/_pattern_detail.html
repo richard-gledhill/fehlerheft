@@ -21,11 +21,17 @@
   <h2 id="pattern-detail-title" tabindex="-1">{{ pattern.description_en }}</h2>
   <p class="muted">Times wrong: {{ pattern.times_wrong }} &middot; Times right: {{ pattern.times_right }}</p>
   <h3>The rule</h3>
-  <p class="pattern-rule">{{ selected.latest.explanation_en }}</p>
+  <p class="pattern-rule">{{ selected.latest.explanation_en if selected.latest else pattern.description_en }}</p>
+  {% if examples %}
   <h3>From your sessions</h3>
   <ul class="pattern-examples">
     {% for found in examples %}{{ example(found) }}{% endfor %}
   </ul>
+  {% else %}
+  <h3>Correct example</h3>
+  <p lang="de">{{ pattern.example_correct }}</p>
+  <p class="muted">You deleted the sessions with your own examples and kept their counts.</p>
+  {% endif %}
   {% if more %}
   <details class="pattern-more">
     <summary>Show all {{ examples | length + more | length }}</summary>

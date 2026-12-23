@@ -6,9 +6,11 @@ Covers: FR2.2, NFR1, NFR8
 from __future__ import annotations
 
 import io
+import os
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -227,6 +229,53 @@ def test_finish_session_keep_drops_recordings_no_turn_holds(tmp_path: Path, thro
 
     assert [p.name for p in (dirs.kept / f"session-{session.id}").iterdir()] == [REC]
     assert not (dirs.work / f"session-{session.id}").exists()
+
+
+# endregion
+
+# region delete_session_audio
+
+
+def test_delete_session_audio_removes_both_folders_only(tmp_path: Path) -> None:
+    dirs = _dirs(tmp_path)
+    for root in (dirs.work, dirs.kept):
+        _put(root / "session-1", REC)
+        _put(root / "session-2", REC)
+
+    audio.delete_session_audio(dirs, 1)
+
+    for root in (dirs.work, dirs.kept):
+        assert [p.name for p in root.iterdir()] == ["session-2"]
+
+
+def test_delete_session_audio_missing_folders_are_fine(tmp_path: Path) -> None:
+    dirs = _dirs(tmp_path)
+
+    audio.delete_session_audio(dirs, 1)
+
+    assert not dirs.work.exists()
+    assert not dirs.kept.exists()
+
+
+@pytest.mark.parametrize("locked", ["work", "kept"])
+def test_delete_session_audio_locked_file_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, locked: str) -> None:
+    dirs = _dirs(tmp_path)
+    folder = getattr(dirs, locked) / "session-1"
+    _put(folder, REC)
+    real = os.unlink
+
+    def unlink(path: str, *args: Any, **kwargs: Any) -> None:
+        if os.path.basename(path) == REC:
+            msg = "in use"
+            raise PermissionError(msg)
+        real(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", unlink)
+
+    with pytest.raises(PermissionError):
+        audio.delete_session_audio(dirs, 1)
+
+    assert (folder / REC).exists()
 
 
 # endregion

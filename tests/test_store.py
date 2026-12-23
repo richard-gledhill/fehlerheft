@@ -1,6 +1,6 @@
 """Tests for the SQLite store.
 
-Covers: FR2, FR2.2, FR3, FR3.2, FR4, FR4.1, FR4.2, FR7, NFR3, NFR5, NFR8
+Covers: FR2, FR2.2, FR3, FR3.2, FR4, FR4.1, FR4.2, FR7, NFR1, NFR3, NFR5, NFR8
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from fehlerheft.store import (
     Profile,
     ProposedMistake,
     ReviewResult,
+    SessionUses,
     Store,
     StoreError,
     review_state,
@@ -249,6 +250,250 @@ def test_session_focus_roundtrip_replaces_and_needs_session(tmp_path: Path) -> N
     assert store.session_focus(session.id) == ["c"]
     with pytest.raises(NotFoundError):
         store.set_session_focus(404, ["a"])
+
+
+# endregion
+
+# region delete_session
+
+
+def _accepted_session(
+    store: Store, day: int, *, wrong: tuple[str, ...] = (), right: tuple[str, ...] = (), new: tuple[str, ...] = ()
+) -> int:
+    """A reviewed session on ``day`` with an accepted mistake per ``wrong`` key and the ``right`` correct uses."""
+    session_id, turn_id = _reviewing_session(store, _day(day))
+    result = ReviewResult(
+        mistakes=[_mistake(turn_id, key) for key in wrong],
+        new_patterns=[_pattern(key) for key in (*wrong, *right, *new)],
+        correct_uses=right,
+    )
+    for mistake in store.record_review(session_id, result, mastery_threshold=2, now=_day(day)):
+        store.set_mistake_status(mistake.id, "accepted", mastery_threshold=2)
+    return session_id
+
+
+def _row_counts(store: Store, session_id: int) -> list[int]:
+    queries = (
+        "SELECT COUNT(*) FROM session WHERE id = ?",
+        "SELECT COUNT(*) FROM turn WHERE session_id = ?",
+        "SELECT COUNT(*) FROM session_focus WHERE session_id = ?",
+        "SELECT COUNT(*) FROM pattern_use WHERE session_id = ?",
+        "SELECT COUNT(*) FROM mistake m JOIN turn t ON t.id = m.turn_id WHERE t.session_id = ?",
+    )
+    with sqlite3.connect(store.path) as conn:
+        return [conn.execute(query, (session_id,)).fetchone()[0] for query in queries]
+
+
+def test_delete_session_removes_its_rows_only(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    kept = _accepted_session(store, 0, wrong=("shared",))
+    gone = _accepted_session(store, 1, wrong=("shared",), right=("other",))
+    for session_id in (kept, gone):
+        store.set_session_focus(session_id, ["shared"])
+    before = _row_counts(store, kept), store.list_turns(kept), store.list_mistakes(kept)
+
+    deleted = store.delete_session(gone, stamp=store.get_session(gone).started_at, keep_counts=False)
+
+    assert deleted.id == gone
+    assert _row_counts(store, gone) == [0, 0, 0, 0, 0]
+    assert (_row_counts(store, kept), store.list_turns(kept), store.list_mistakes(kept)) == before
+
+
+@pytest.mark.parametrize("status", ["ended", "review_failed"])
+def test_delete_session_not_reviewed_succeeds(tmp_path: Path, status: str) -> None:
+    store = _store(tmp_path)
+    session_id, _ = _reviewing_session(store)
+    with sqlite3.connect(store.path) as conn:
+        conn.execute("UPDATE session SET status = ?", (status,))
+
+    store.delete_session(session_id, keep_counts=False)
+
+    assert store.list_sessions() == []
+
+
+@pytest.mark.parametrize(
+    ("history", "deleted", "expected"),
+    [
+        # history: a wrong or right use per day. expected: the counts, then the days of the last mistake and mastery
+        ("wwrr", 0, (1, 2, 1, 3)),
+        ("wwrr", 1, (1, 2, 0, 3)),
+        ("wwrr", 3, (2, 1, 1, None)),
+        ("wrwr", 2, (1, 2, 0, 3)),
+    ],
+    ids=["first mistake", "last mistake", "mastery lost", "mastery gained"],
+)
+def test_delete_session_recounts_patterns(
+    tmp_path: Path, history: str, deleted: int, expected: tuple[int, int, int, int | None]
+) -> None:
+    store = _store(tmp_path)
+    key = ("perfekt-sein",)
+    sessions = [
+        _accepted_session(store, day, wrong=key if use == "w" else (), right=key if use == "r" else ())
+        for day, use in enumerate(history)
+    ]
+
+    store.delete_session(sessions[deleted], mastery_threshold=2, keep_counts=False)
+
+    wrong, right, last_wrong, mastered = expected
+    assert _pattern_state(store) == (
+        wrong,
+        right,
+        _day(last_wrong).isoformat(),
+        None if mastered is None else _day(mastered).isoformat(),
+    )
+
+
+def test_delete_session_removes_only_orphaned_patterns(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _accepted_session(store, 0, wrong=("shared",), new=("idle",))  # idle: no use anywhere, not touched below
+    gone = _accepted_session(store, 1, wrong=("shared", "mine"), right=("my-right",))
+    session_id, turn_id = _reviewing_session(store, _day(2))  # a mistake nobody decided also touches its pattern
+    store.record_review(
+        session_id, ReviewResult(mistakes=[_mistake(turn_id, "undecided")], new_patterns=[_pattern("undecided")])
+    )
+
+    store.delete_session(gone, keep_counts=False)
+    store.delete_session(session_id, keep_counts=False)
+
+    assert [p.pattern_key for p in store.list_patterns()] == ["idle", "shared"]
+
+
+def test_delete_session_keeps_pattern_used_correctly_elsewhere(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    gone = _accepted_session(store, 0, wrong=("used",))
+    _accepted_session(store, 1, right=("used",))
+
+    store.delete_session(gone, keep_counts=False)
+
+    (pattern,) = store.list_patterns()
+    assert (pattern.pattern_key, pattern.times_wrong, pattern.times_right) == ("used", 0, 1)
+
+
+def test_delete_session_keep_counts_leaves_patterns_unchanged(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    sessions = [
+        _accepted_session(store, 0, wrong=("perfekt-sein",)),
+        _accepted_session(store, 1, right=("perfekt-sein",)),
+        _accepted_session(store, 2, right=("perfekt-sein",)),
+    ]
+    before = store.list_patterns()
+    categories = store.category_counts()
+    assert store.session_uses(sessions[0]) == SessionUses(mistakes=1, correct=0)
+    assert store.session_uses(sessions[1]) == SessionUses(mistakes=0, correct=1)
+
+    for session_id in sessions:
+        # Another threshold than the reviews used: mastery is kept too, not worked out again.
+        store.delete_session(session_id, keep_counts=True, mastery_threshold=3)
+
+    assert store.list_sessions() == []
+    assert before[0].mastered_at is not None
+    assert store.list_patterns() == before
+    assert store.patterns_with_kept_mistakes() == {"perfekt-sein"}
+    assert store.category_counts() == categories
+    assert [(u.session_id, u.mistake_id, u.correct) for u in store.pattern_history("perfekt-sein")] == [
+        (None, None, False),
+        (None, None, True),
+        (None, None, True),
+    ]
+
+
+def test_delete_session_kept_counts_survive_later_changes(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    kept = _accepted_session(store, 0, wrong=("perfekt-sein",))
+    store.delete_session(kept, keep_counts=True)
+
+    # The next session gets the deleted one's id, and its counts are its own.
+    again = _accepted_session(store, 1, wrong=("perfekt-sein",))
+    assert again == kept
+    assert store.session_uses(again) == SessionUses(mistakes=1, correct=0)
+    assert store.patterns_seen_before(again) == {"perfekt-sein"}
+    store.delete_session(again, keep_counts=False)
+
+    (pattern,) = store.list_patterns()
+    assert (pattern.times_wrong, pattern.last_seen_at) == (1, _day(0).isoformat())
+
+
+def test_patterns_seen_before_ignores_kept_correct_and_later_uses(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    session_id = _accepted_session(store, 1, wrong=("own",))
+    for day, uses in ((0, {"right": ("right-before",)}), (2, {"wrong": ("wrong-after",)})):
+        store.delete_session(_accepted_session(store, day, **uses), keep_counts=True)
+
+    assert store.patterns_seen_before(session_id) == set()
+
+
+def test_delete_session_keep_counts_still_removes_unused_pattern(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    session_id, turn_id = _reviewing_session(store)
+    store.record_review(session_id, ReviewResult(mistakes=[_mistake(turn_id, "new")], new_patterns=[_pattern("new")]))
+
+    store.delete_session(session_id, keep_counts=True)  # its one mistake was never accepted
+
+    assert store.list_patterns() == []
+
+
+@pytest.mark.parametrize("version", [1, 4])
+def test_migrate_pattern_uses_kept_when_table_is_made_again(tmp_path: Path, version: int) -> None:
+    path = tmp_path / "data" / "old.db"
+    _database_at_version(path, version, 1.0)
+    rows = [(3, 1, "p", 0, 1, "2026-12-01"), (7, 1, "p", 1, None, "2026-12-02")]
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "INSERT INTO session (id, level, live_model, status, started_at) VALUES (1, 'A2', 'm', 'reviewed', 'x')"
+        )
+        conn.execute(
+            "INSERT INTO turn (id, session_id, idx, role, text_final, input_mode, created_at) "
+            "VALUES (1, 1, 0, 'learner', 'Hallo', 'typed', 'x')"
+        )
+        conn.execute("INSERT INTO pattern VALUES ('p', 'case', 'Rule', 'Satz.', 1, 1, '2026-12-01', NULL)")
+        conn.execute("INSERT INTO mistake VALUES (1, 1, 'x', 'y', 'y.', 'case', 'p', 'Why.', 0.9, 'accepted', 'x')")
+        conn.executemany(
+            "INSERT INTO pattern_use (id, session_id, pattern_key, correct, mistake_id, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            rows,
+        )
+
+    history = Store(path).pattern_history("p")
+
+    assert [(u.id, u.session_id, u.pattern_key, int(u.correct), u.mistake_id, u.created_at) for u in history] == rows
+
+
+@pytest.mark.parametrize(
+    ("status", "stamp", "reason"),
+    [("active", None, "still active"), ("reviewing", None, "review is running"), ("ended", "other", "have changed")],
+)
+def test_delete_session_refused_removes_nothing(tmp_path: Path, status: str, stamp: str | None, reason: str) -> None:
+    store = _store(tmp_path)
+    session_id, _ = _reviewing_session(store)
+    with sqlite3.connect(store.path) as conn:
+        conn.execute("UPDATE session SET status = ?", (status,))
+    before = _row_counts(store, session_id)
+
+    with pytest.raises(ConflictError, match=reason):
+        store.delete_session(session_id, stamp=stamp, keep_counts=False)
+    with pytest.raises(ConflictError, match=reason):
+        store.deletable_session(session_id, stamp=stamp)
+
+    assert _row_counts(store, session_id) == before
+
+
+def test_delete_session_during_another_review_removes_nothing(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    session_id = _accepted_session(store, 0, wrong=("mine",))
+    reviewing, _ = _reviewing_session(store, _day(1))
+    before = _row_counts(store, session_id), store.list_patterns()
+
+    with pytest.raises(ConflictError, match="review is running"):
+        store.delete_session(session_id, keep_counts=False)
+
+    assert (_row_counts(store, session_id), store.list_patterns()) == before
+    store.set_session_status(reviewing, "review_failed", expected="reviewing")
+    store.delete_session(session_id, keep_counts=False)
+
+
+def test_delete_session_unknown_session(tmp_path: Path) -> None:
+    with pytest.raises(NotFoundError):
+        _store(tmp_path).delete_session(9, keep_counts=False)
 
 
 # endregion

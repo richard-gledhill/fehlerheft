@@ -184,8 +184,9 @@ Exist now (the MVP's Phases 0 to 2, and the work since):
   `FasterWhisperTranscriber.from_settings` builds it from the `whisper_*` settings; the `eval-stt` and `eval-live`
   commands use it too. See below.
 - **`audio`**: session-scoped audio files: `save_upload` (size limit, container sniffing, atomic write),
-  `path_for` (name and containment checks), `finish_session` (deletes the working folder under `cache_dir`, first
-  moving the learner's recordings to the data folder if the learner keeps them) and `clean_orphans` (at app start).
+  `path_for` (name and containment checks), `delete_session_audio` (both folders of a deleted
+  session), `finish_session` (deletes the working folder under `cache_dir`, first moving the learner's
+  recordings to the data folder if the learner keeps them) and `clean_orphans` (at app start).
 - **`review`**: `review_turn` analyses one learner turn (with the partner's turn before it as context) into structured
   `Mistake` records with pattern keys, and may answer "no mistakes"; a category's name as the key, or a known word's
   pattern on another word's correction, is replaced by a pattern for the correct wording. `review_session` runs every
@@ -201,9 +202,11 @@ Exist now (the MVP's Phases 0 to 2, and the work since):
   guard checks the size of every multipart request first), turn edits, help, Redo, the Recasts switch, the
   conversation and transcript page), `web.media` (`GET /turns/{id}/audio` replays a turn's audio), `web.reviews`
   (start and retry a review in a background thread, delete or keep recordings, the review by turn, decide on mistakes),
+  `web.deletion` (the confirmation page, which asks whether to keep the pattern counts, and deleting a session: audio
+  first, then `Store.delete_session`),
   `web.patterns` (the list and one pattern's detail), `web.marking` (where a mistake is in a sentence) and
-  `web.in_flight` (keeps Redo apart from unfinished requests). Scripts in `static/`: `ptt.js` (push-to-talk and
-  playback), `patterns.js` (filter and search) and `theme.js`.
+  `web.in_flight` (keeps Redo and deletion apart from unfinished requests). Scripts in `static/`:
+  `ptt.js` (push-to-talk and playback), `patterns.js` (filter and search) and `theme.js`.
 - **`eval_stt`, `eval_corrections`, `eval_live`**: the Phase 0 spike commands.
 
 - **`services`**: starts, checks and stops the Piper server process tree (`tts_command`, `start_tts`, `TtsServer`: a

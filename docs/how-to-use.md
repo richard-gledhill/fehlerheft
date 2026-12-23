@@ -214,7 +214,7 @@ Above the form, Home says what needs attention:
 - **A session is waiting for review** (or several are). "Review session N" opens the newest of them: its transcript
   if the review has not been started, otherwise its review page. Its mistakes don't shape your next conversations
   until you review it.
-- **A review is running.** You can't start a new session until it has finished.
+- **A review is running.** You can't start a new session or [delete one](#delete-a-session) until it has finished.
 
 Under "New conversation", choose:
 
@@ -232,7 +232,32 @@ Home also shows your current "Focus patterns", each with your latest example and
 "Open all patterns". "Recent sessions" lists every session, newest first, with its date, scenario, level, accepted
 mistakes (a dash until it is reviewed) and status: "Active", "Reviewing", "To review" or "Reviewed". A session is
 "To review" until it has been reviewed and every proposed mistake accepted or rejected. Its number opens the
-transcript while it is active or ended, and the review page afterwards.
+transcript while it is active or ended, and the review page afterwards. "Delete" [deletes the session](#delete-a-session).
+
+#### Delete a session
+
+"Delete" beside a session under "Recent sessions" opens a page which shows its number, date, scenario and number of
+turns, and whether it has recordings. Press "Delete session" to delete it, or "Cancel" to go back to Home.
+**This cannot be undone.** It works without JavaScript.
+
+Deleting removes the session's conversation, its mistakes and its recordings, including those you chose to keep. If the
+session added accepted mistakes or correct uses to your patterns, the page asks what to do with them:
+
+- **Keep the counts.** "Times wrong", "Times right" and "Mastered" stay as they are and still steer your next
+  conversations. The patterns lose their examples from this session; one with no other example shows its rule and a
+  correct example instead. "Last 5 reviews" covers only the sessions you
+  still have.
+- **Remove the counts.** Every pattern the session touched is counted again as if the session had never happened, so a
+  pattern may lose or gain "Mastered", and a pattern found in no other session is removed.
+
+Either way, a pattern that stays keeps its correct example, which may be a corrected sentence of yours from the deleted
+session.
+
+An active session has no "Delete" link: end it first. While a review is running, no session has one, because the review
+may be using a pattern which only the session you delete has: wait for it to finish. If one of its
+recordings is in use (for example still playing in another tab, on Windows), the session is not deleted and stays in the
+list; try again. Copies of the database which you made yourself are not changed, and the database file may hold the
+deleted text until the space is used again.
 
 ### Hold a conversation
 
@@ -317,7 +342,8 @@ per session. When you press "Start review", that folder is deleted, so "My recor
 "Keep my recordings after review" was on when you started the session. Then your recordings (not the partner's
 audio) are moved to an `audio` folder in the user data folder (`fehlerheft config` prints it), one folder per session,
 and stay replayable from the transcript. The choice is remembered for the next session. Ending a session deletes
-nothing; "Redo last turn" deletes the audio of the turns it removes. A recording from a session that was never ended
+nothing; "Redo last turn" deletes the audio of the turns it removes, and [deleting a session](#delete-a-session) deletes
+all of its audio, kept recordings included. A recording from a session that was never ended
 is cleaned up the next time the app starts. Nothing is ever uploaded: recordings stay on your computer.
 
 ### Review a session

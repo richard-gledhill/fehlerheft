@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 
 from fehlerheft import config, languages, services, web
 from fehlerheft.languages import LEVELS, load_scenarios
-from fehlerheft.store import NewPattern, ProposedMistake, ReviewResult, Store
+from fehlerheft.store import NewPattern, ProposedMistake, ReviewResult, SessionCounts, Store
 
 # region Test helpers
 
@@ -458,6 +458,38 @@ def test_sessions_table_lists_every_session_newest_first(rig: Rig) -> None:
     assert 'class="table-wrap home-sessions" tabindex="0" role="region" aria-labelledby="sessions-heading"' in page
 
 
+@pytest.mark.parametrize(
+    ("status", "deletable"),
+    [
+        ("active", False),
+        ("ended", True),
+        ("reviewing", False),
+        ("review_failed", True),
+        ("undecided", True),
+        ("reviewed", True),
+    ],
+)
+def test_sessions_table_delete_link_by_status(rig: Rig, status: str, deletable: bool) -> None:
+    session_id = _session(rig.store, status)
+
+    page = rig.page()
+
+    link = f'href="{LOCAL}/sessions/{session_id}/delete">Delete<span class="visually-hidden"> session {session_id}<'
+    assert (link in _row(page, session_id)) is deletable
+    assert ("/delete" in page) is deletable
+    assert '<span class="visually-hidden">Actions</span>' in page
+
+
+def test_sessions_table_no_delete_links_during_review(rig: Rig) -> None:
+    for status in ("ended", "reviewed", "reviewing"):
+        _session(rig.store, status)
+
+    page = rig.page()
+
+    assert "/delete" not in page
+    assert "or delete one, when it has finished" in page
+
+
 def test_sessions_table_keeps_removed_scenario(rig: Rig) -> None:
     session_id = _session(rig.store, "ended", scenario="old_market")
 
@@ -499,6 +531,21 @@ def test_focus_patterns_empty_says_so(rig: Rig) -> None:
 
     assert "None yet." in page
     assert "No focus patterns to steer toward yet." in page
+
+
+def test_recent_sessions_deleted_while_page_is_made_left_out(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    gone, kept = _session(rig.store, "ended"), _session(rig.store, "ended")
+    real = rig.store.session_counts
+
+    def counts_after_deletion() -> dict[int, SessionCounts]:
+        return {key: count for key, count in real().items() if key != gone}
+
+    monkeypatch.setattr(rig.store, "session_counts", counts_after_deletion)
+
+    page = rig.page()
+
+    assert f">Session {kept}</a>" in page
+    assert f">Session {gone}</a>" not in page
 
 
 def test_active_session_offers_continue(rig: Rig) -> None:

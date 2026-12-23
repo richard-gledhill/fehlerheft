@@ -45,11 +45,11 @@
         {% for row in rows %}
         {% set current = selected and selected.pattern.pattern_key == row.pattern.pattern_key %}
         <tr data-key="{{ row.pattern.pattern_key }}" data-category="{{ row.pattern.category_key }}"
-            data-search="{{ row.pattern.description_en }} | {{ row.category_name }} | {{ row.latest.original_span }} | {{ row.latest.corrected_span }}"
+            data-search="{{ row.pattern.description_en }} | {{ row.category_name }} | {% if row.latest %}{{ row.latest.original_span }} | {{ row.latest.corrected_span }}{% else %}{{ row.pattern.example_correct }}{% endif %}"
             aria-selected="{{ 'true' if current else 'false' }}">
           <th scope="row">
             <a class="pattern-name" data-pattern-link href="{{ row.url }}#pattern-detail" hx-get="{{ row.url }}" hx-target="#pattern-detail" hx-swap="outerHTML" hx-push-url="true" hx-sync="closest table:replace"{% if current %} aria-current="true"{% endif %}>{{ row.pattern.description_en }}</a>
-            {{ pattern_example(row.latest.original_span, row.latest.corrected_span) }}
+            {% if row.latest %}{{ pattern_example(row.latest.original_span, row.latest.corrected_span) }}{% endif %}
           </th>
           <td class="pattern-category">{{ row.category_name }}</td>
           <td class="pattern-count">{{ row.pattern.times_wrong }}</td>

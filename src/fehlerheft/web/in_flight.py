@@ -1,8 +1,8 @@
-"""Keeps Redo apart from the requests that are still making a session's turns or audio (FR2).
+"""Keeps Redo and session deletion apart from the requests still making a session's turns or audio (FR2, NFR8).
 
-A turn (its upload and transcription included), a retry and a help request count as in flight for their session from
-start to end. They may overlap each other, but not a Redo, which would delete turns under them. The guard lives in
-this process, which is enough because one server process owns the database.
+The opening line, a turn (its upload and transcription included), a retry and a help request count as in flight for
+their session from start to end. They may overlap each other, but not a Redo or a deletion of the session, which would delete turns under
+them. The guard lives in this process, which is enough because one server process owns the database.
 """
 
 from __future__ import annotations
@@ -22,25 +22,24 @@ __all__ = ["InFlight", "InFlightRoute"]
 
 
 class InFlight:
-    """The work in flight and the Redos running, by session id."""
+    """The work in flight and the Redos and deletions running, by session id."""
 
     def __init__(self) -> None:
         """Start with nothing in flight."""
         self._lock = threading.Lock()
         self._working: Counter[int] = Counter()
-        self._redoing: set[int] = set()
+        self._held: dict[int, str] = {}  # what a request for a held session is told
 
     @contextmanager
     def working(self, session_id: int) -> Iterator[None]:
         """Count one request as in flight for the session.
 
         Raises:
-            Refusal: A Redo is running for the session (409).
+            Refusal: A Redo or a deletion is running for the session (409).
         """
         with self._lock:
-            if session_id in self._redoing:
-                msg = "Your last turn is being removed. Try again."
-                raise Refusal(409, msg)
+            if session_id in self._held:
+                raise Refusal(409, self._held[session_id])
             self._working[session_id] += 1
         try:
             yield
@@ -53,18 +52,35 @@ class InFlight:
         """Hold the session for one Redo.
 
         Raises:
-            Refusal: A request is in flight for the session, or another Redo is running (409).
+            Refusal: A request is in flight for the session, or it is already held (409).
         """
+        busy = "The partner is still working. Redo your turn when the answer is there."
+        with self._hold(session_id, busy, "Your last turn is being removed. Try again."):
+            yield
+
+    @contextmanager
+    def deleting(self, session_id: int) -> Iterator[None]:
+        """Hold the session while it is deleted.
+
+        Raises:
+            Refusal: A request is in flight for the session, or it is already held (409).
+        """
+        busy = "This session is still busy, so it was not deleted. Try again."
+        with self._hold(session_id, busy, "This session is being deleted."):
+            yield
+
+    @contextmanager
+    def _hold(self, session_id: int, busy: str, meanwhile: str) -> Iterator[None]:
+        """Keep every other request off the session; ``busy`` refuses this one, ``meanwhile`` the later ones."""
         with self._lock:
-            if self._working[session_id] or session_id in self._redoing:
-                msg = "The partner is still working. Redo your turn when the answer is there."
-                raise Refusal(409, msg)
-            self._redoing.add(session_id)
+            if self._working[session_id] or session_id in self._held:
+                raise Refusal(409, busy)
+            self._held[session_id] = meanwhile
         try:
             yield
         finally:
             with self._lock:
-                self._redoing.discard(session_id)
+                del self._held[session_id]
 
 
 class InFlightRoute(APIRoute):

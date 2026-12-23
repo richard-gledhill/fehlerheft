@@ -37,8 +37,9 @@ class _Row:
 
     pattern: Pattern
     category_name: str
-    latest: Mistake
-    """The latest accepted mistake: the row's example and, by its explanation, the rule."""
+    latest: Mistake | None
+    """The latest accepted mistake: the row's example and, by its explanation, the rule. ``None`` when every session
+    with one was deleted and its counts were kept; the pattern's own example and description then stand in."""
     recent: tuple[tuple[int, int], ...]
     """Session id and accepted mistakes in each of the last decided reviews, oldest first."""
     focus: bool
@@ -96,19 +97,21 @@ def _rows(request: Request) -> list[_Row]:
     patterns = sorted(store.list_patterns(accepted_only=True), key=lambda p: (-p.times_wrong, p.pattern_key))
     names = category_names(request)
     latest = store.latest_accepted_mistakes(p.pattern_key for p in patterns)
+    kept = store.patterns_with_kept_mistakes()
     recent = store.recent_pattern_counts()
     focus = {p.pattern_key for p in memory.top_focus_patterns(store, settings_of(request), request.app.state.clock())}
     return [
         _Row(
             pattern=p,
             category_name=names.get(p.category_key, p.category_key),
-            latest=latest[p.pattern_key],
+            latest=latest.get(p.pattern_key),
             recent=tuple(zip(recent.session_ids, recent.for_pattern(p.pattern_key), strict=True)),
             focus=p.pattern_key in focus,
             url=f"/patterns/{quote(p.pattern_key, safe='')}",
         )
         for p in patterns
-        if p.pattern_key in latest  # a decision made in another tab between the two reads can leave none
+        # Without either, a decision made in another tab between the reads has left it no mistake.
+        if p.pattern_key in latest or p.pattern_key in kept
     ]
 
 

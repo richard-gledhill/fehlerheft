@@ -182,6 +182,7 @@
 .btn-strong { background: var(--text); border-color: var(--text); color: var(--surface); }
 .btn-soft { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-text); }
 .btn-quiet { background: transparent; border-color: transparent; color: var(--text-3); }
+.btn-danger { background: var(--warn-soft); border-color: var(--warn-text); color: var(--warn-text); }
 .btn-pill { border-radius: 999px; }
 .btn-icon { width: var(--control); padding: 0; }
 .btn-lg { min-height: 3.5rem; padding-inline: 1.75rem; border-radius: var(--radius); font-size: 1.05rem; }
@@ -352,16 +353,33 @@
 
 /* Positioned, so the hidden text in its cells scrolls with it instead of widening the page. */
 .home-sessions { position: relative; max-height: 26rem; }
-.home-sessions th, .home-sessions td:not(:last-child) { white-space: nowrap; }
+/* Only the scenario and Status (the one before the actions, with its failure text) wrap. */
+.home-sessions th, .home-sessions td:not(:nth-child(3), :nth-last-child(2)) { white-space: nowrap; }
+.home-sessions th, .home-sessions td { padding-inline: 0.75rem; }
+.home-sessions td:nth-last-child(2) { min-width: 8rem; }
+/* The actions stay in view when the table is wider than the page, and slide under the header row. */
+.home-sessions td:last-child { position: sticky; right: 0; padding-block: 0.5rem; padding-inline: 0.25rem;
+  background: var(--surface); text-align: right; }
+.home-sessions thead th { z-index: 1; }
+.home-sessions .btn { padding-inline: 0.5rem; }
 .home-sessions tbody th a { color: var(--text); }
 .home-reviewed { display: inline-flex; align-items: center; gap: 0.35rem; font-weight: 600; font-size: 0.875rem; }
 .home-failure { display: block; color: var(--warn-text); font-size: 0.8rem; }
+.home-delete { max-width: 40rem; }
+.delete-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+.delete-counts { margin: 0 0 1.25rem; padding: 0; border: 0; }
+.delete-counts legend { padding: 0; font-weight: 600; }
+.delete-counts label { display: flex; align-items: flex-start; gap: 0.75rem; padding: 0.75rem 1rem; margin-top: 0.5rem;
+  border: 1px solid var(--line); border-radius: var(--radius); cursor: pointer; }
+.delete-counts label:has(:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.delete-counts .hint { display: block; color: var(--text-2); font-weight: normal; font-size: 0.875rem; }
+.delete-counts input { margin-top: 0.3rem; accent-color: var(--accent); }
 
 @media (max-width: 600px) {
   .split > .card { padding: 1.25rem; }
   .segmented span { min-width: 4.5rem; }
   .home-sessions th, .home-sessions td { padding: 0.75rem; }
-  .home-sessions td:last-child { min-width: 10rem; }
+  .home-sessions td:nth-last-child(2) { min-width: 10rem; }
 }
 
 /* ==== conversation ========================================================================================== */

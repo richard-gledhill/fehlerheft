@@ -22,7 +22,7 @@
 </div>
 {% endif %}
 {% if reviewing %}
-<p class="notice" role="status">A review is running. You can start a new session when it has finished.</p>
+<p class="notice" role="status">A review is running. You can start a new session, or delete one, when it has finished.</p>
 {% endif %}
 {% if waiting %}
 {% set next_up = waiting[0] %}
@@ -133,7 +133,7 @@
 <div class="table-wrap home-sessions" tabindex="0" role="region" aria-labelledby="sessions-heading">
   <table class="table">
     <thead>
-      <tr><th scope="col">Session</th><th scope="col">Date</th><th scope="col">Scenario</th><th scope="col">Level</th><th scope="col">Mistakes</th><th scope="col">Status</th></tr>
+      <tr><th scope="col">Session</th><th scope="col">Date</th><th scope="col">Scenario</th><th scope="col">Level</th><th scope="col">Mistakes</th><th scope="col">Status</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr>
     </thead>
     <tbody>
       {% for row in rows %}
@@ -149,6 +149,9 @@
           {% elif row.state == 'to_review' %}<span class="chip chip-warn">To review</span>
           {% else %}<span class="home-reviewed">{{ icon('check') }} Reviewed</span>{% endif %}
           {% if row.failure is not none %}<span class="home-failure">the review failed ({{ row.failure }})</span>{% endif %}
+        </td>
+        <td>
+          {% if not reviewing and row.state != 'active' %}<a class="btn btn-quiet" href="{{ url_for('confirm_delete', session_id=row.id) }}">Delete<span class="visually-hidden"> session {{ row.id }}</span></a>{% endif %}
         </td>
       </tr>
       {% endfor %}

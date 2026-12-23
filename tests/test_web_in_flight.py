@@ -1,6 +1,6 @@
-"""Tests for the guard that keeps Redo apart from requests in flight (the routes are tested in test_web_sessions).
+"""Tests for the guard that keeps Redo and deletion apart from requests in flight (routes: test_web_sessions, _deletion).
 
-Covers: FR2
+Covers: FR2, NFR8
 """
 
 from __future__ import annotations
@@ -44,6 +44,20 @@ def test_in_flight_refused_entry_leaves_holder_in_place() -> None:
             pass
         with pytest.raises(Refusal), guard.working(1):
             pass
+
+
+def test_in_flight_deleting_refuses_work_and_redo() -> None:
+    guard = InFlight()
+
+    with guard.deleting(1):
+        with pytest.raises(Refusal, match="being deleted"), guard.working(1):
+            pass
+        for enter in (guard.redoing, guard.deleting):
+            with pytest.raises(Refusal), enter(1):
+                pass
+
+    with guard.working(1), pytest.raises(Refusal, match="not deleted"), guard.deleting(1):
+        pass
 
 
 # endregion

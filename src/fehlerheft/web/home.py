@@ -19,7 +19,7 @@ from fastapi.responses import HTMLResponse
 from fehlerheft import memory, services
 from fehlerheft.languages import LEVELS
 from fehlerheft.store import Mistake, Pattern, ReviewState, Session
-from fehlerheft.web.common import Refusal, format_local, render, settings_of, store_of
+from fehlerheft.web.common import Refusal, format_local, render, scenario_title, settings_of, store_of
 from fehlerheft.web.sessions import scenarios_of, session_voice, voice_choices, voices_of
 
 __all__ = ["router"]
@@ -152,17 +152,19 @@ def _greeting(hour: int) -> str:
 
 
 def _rows(request: Request, sessions: list[Session]) -> list[_SessionRow]:
-    counts = store_of(request).session_counts()  # read after the sessions, so it covers all of them
+    counts = store_of(request).session_counts()
     titles = {s.key: s.title for s in scenarios_of(request)}
     rows = []
     for session in sessions:
-        count = counts[session.id]
+        count = counts.get(session.id)
+        if count is None:  # deleted since the sessions were read
+            continue
         on_transcript = session.status in ("active", "ended")
         rows.append(
             _SessionRow(
                 id=session.id,
                 date=format_local(request, session.started_at),
-                scenario=_title(titles, session.scenario_key),
+                scenario=scenario_title(titles, session.scenario_key),
                 level=session.level,
                 state=count.review_state,
                 mistakes=count.accepted if session.status == "reviewed" else None,
@@ -171,11 +173,6 @@ def _rows(request: Request, sessions: list[Session]) -> list[_SessionRow]:
             )
         )
     return rows
-
-
-def _title(titles: dict[str | None, str], key: str | None) -> str:
-    """The scenario's title; its key when the scenario file no longer has it."""
-    return titles.get(key, key or "Free chat")
 
 
 def _focus(request: Request, now: datetime) -> list[tuple[Pattern, Mistake | None]]:

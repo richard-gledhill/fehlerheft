@@ -117,7 +117,10 @@ Ollama must be running with the live model pulled. The app has a Home page, a co
 
 - **Home:** choose your level, a scenario (or free chat), the partner's voice (if more than one is installed),
   "Recasts" and "Keep my recordings after review", then press "Start speaking". Home also shows your focus patterns,
-  the sessions waiting for review and your recent sessions.
+  the sessions waiting for review and your recent sessions. "Delete" beside a session (not an active one, and none while a
+  review is running) removes it after a confirmation: its conversation, mistakes and recordings. The
+  page asks whether to keep or remove what it added to your pattern counts.
+  This cannot be undone.
 - **Conversation:** hold the mic button (or Space) while you speak, and allow the microphone when the browser asks, or
   type. Your speech is turned into text on your computer (the `whisper_model`, `whisper_device` and
   `whisper_compute_type` settings; a recording stops by itself after `max_recording_seconds`). "Try again" retries if

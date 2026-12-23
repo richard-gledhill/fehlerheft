@@ -38,6 +38,7 @@ __all__ = [
     "Session",
     "SessionCounts",
     "SessionStatus",
+    "SessionUses",
     "Store",
     "StoreError",
     "Turn",
@@ -201,6 +202,26 @@ _MIGRATIONS: tuple[tuple[str, ...], ...] = (
         """,
         "UPDATE pattern SET mastered_at = NULL WHERE last_seen_at > mastered_at",  # a moved mistake came after mastery
     ),
+    # A use may outlive its session: the learner can delete a session and keep its counts (RFC-002). SQLite cannot drop
+    # NOT NULL from a column, so the table is made again.
+    (
+        """
+        CREATE TABLE pattern_use_new (
+            id INTEGER PRIMARY KEY,
+            session_id INTEGER REFERENCES session (id),
+            pattern_key TEXT NOT NULL REFERENCES pattern (pattern_key),
+            correct INTEGER NOT NULL CHECK (correct IN (0, 1)),
+            mistake_id INTEGER REFERENCES mistake (id),
+            created_at TEXT NOT NULL
+        )
+        """,
+        """
+        INSERT INTO pattern_use_new (id, session_id, pattern_key, correct, mistake_id, created_at)
+        SELECT id, session_id, pattern_key, correct, mistake_id, created_at FROM pattern_use
+        """,
+        "DROP TABLE pattern_use",
+        "ALTER TABLE pattern_use_new RENAME TO pattern_use",
+    ),
 )
 
 
@@ -294,7 +315,8 @@ class PatternUse:
     """One incorrect (from an accepted mistake) or correct use of a pattern."""
 
     id: int
-    session_id: int
+    session_id: int | None
+    """``None`` once the session was deleted and its counts were kept."""
     pattern_key: str
     correct: bool
     mistake_id: int | None
@@ -347,6 +369,16 @@ class SessionCounts:
     def review_state(self) -> ReviewState:
         """The session's :func:`review_state`."""
         return review_state(self.status, self.proposed)
+
+
+@dataclass(frozen=True)
+class SessionUses:
+    """What one session adds to the pattern counts."""
+
+    mistakes: int
+    """Accepted mistakes."""
+    correct: int
+    """Correct uses of focus patterns."""
 
 
 @dataclass(frozen=True)
@@ -612,6 +644,91 @@ class Store:
                 "WHERE status = 'reviewing'",
                 (_iso(now),),
             ).rowcount
+
+    def deletable_session(self, session_id: int, *, stamp: str | None = None) -> Session:
+        """Return a session if :meth:`delete_session` would delete it now.
+
+        Args:
+            session_id: The session.
+            stamp: The ``started_at`` of the session the caller means; another one under this id refuses.
+
+        Raises:
+            NotFoundError: If there is no such session.
+            ConflictError: If the session is active, any session is being reviewed, or it was not started at ``stamp``.
+        """
+        with self._tx() as conn:
+            return _deletable(conn, session_id, stamp)
+
+    def session_uses(self, session_id: int) -> SessionUses:
+        """Count what the session adds to the pattern counts; an unknown session adds nothing."""
+        with self._tx() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS uses, COALESCE(SUM(correct), 0) AS correct FROM pattern_use WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+        return SessionUses(mistakes=row["uses"] - row["correct"], correct=row["correct"])
+
+    def delete_session(
+        self,
+        session_id: int,
+        *,
+        keep_counts: bool,
+        stamp: str | None = None,
+        mastery_threshold: int = DEFAULT_MASTERY_THRESHOLD,
+    ) -> Session:
+        """Delete a session with its turns and mistakes, and keep or undo its effect on patterns.
+
+        All in one transaction. With ``keep_counts`` its pattern uses stay, tied to no session or mistake, so counts
+        and mastery do not change. Without, they go too and every pattern the session touched is counted again. Either
+        way, a touched pattern left with no mistake and no use is deleted. The caller deletes the audio files first: a
+        new session can get the same id.
+
+        Args:
+            session_id: The session.
+            keep_counts: Whether its accepted mistakes and correct uses still count.
+            stamp: The ``started_at`` of the session the caller means; another one under this id refuses.
+            mastery_threshold: Correct uses after the last mistake that master a pattern.
+
+        Returns:
+            The deleted session.
+
+        Raises:
+            NotFoundError: If there is no such session.
+            ConflictError: If the session is active, any session is being reviewed, or it was not started at ``stamp``.
+        """
+        with self._tx() as conn:
+            conn.execute("BEGIN IMMEDIATE")  # the status cannot change between the check and the deletes
+            session = _deletable(conn, session_id, stamp)
+            touched = [
+                r["pattern_key"]
+                for r in conn.execute(
+                    "SELECT pattern_key FROM pattern_use WHERE session_id = ? UNION SELECT m.pattern_key "
+                    "FROM mistake m JOIN turn t ON t.id = m.turn_id WHERE t.session_id = ?",
+                    (session_id, session_id),
+                )
+            ]
+            if keep_counts:
+                conn.execute(
+                    "UPDATE pattern_use SET session_id = NULL, mistake_id = NULL WHERE session_id = ?", (session_id,)
+                )
+            else:
+                conn.execute("DELETE FROM pattern_use WHERE session_id = ?", (session_id,))
+            conn.execute(
+                "DELETE FROM mistake WHERE turn_id IN (SELECT id FROM turn WHERE session_id = ?)", (session_id,)
+            )
+            conn.execute("DELETE FROM session_focus WHERE session_id = ?", (session_id,))
+            conn.execute("DELETE FROM turn WHERE session_id = ?", (session_id,))
+            conn.execute("DELETE FROM session WHERE id = ?", (session_id,))
+            for key in touched:
+                if not keep_counts:
+                    _refresh_pattern(conn, key, mastery_threshold)
+                conn.execute(
+                    "DELETE FROM pattern WHERE pattern_key = ? "
+                    "AND NOT EXISTS (SELECT 1 FROM mistake WHERE pattern_key = pattern.pattern_key) "
+                    "AND NOT EXISTS (SELECT 1 FROM pattern_use WHERE pattern_key = pattern.pattern_key)",
+                    (key,),
+                )
+            return session
 
     def set_session_focus(self, session_id: int, pattern_keys: Iterable[str]) -> None:
         """Store the focus patterns given to the session at its start (replaces any earlier set).
@@ -925,15 +1042,19 @@ class Store:
     def patterns_seen_before(self, session_id: int) -> set[str]:
         """Return the pattern keys with an accepted mistake in a session started before the given one.
 
-        These are the patterns that are "recurring" in that session's review. An unknown session has none.
+        These are the patterns that are "recurring" in that session's review. A mistake whose session was deleted but
+        whose count was kept is included. An unknown session has none.
         """
         with self._tx() as conn:
             rows = conn.execute(
                 "SELECT DISTINCT m.pattern_key FROM session this "
                 "JOIN session s ON (s.started_at, s.id) < (this.started_at, this.id) "
                 "JOIN turn t ON t.session_id = s.id "
-                "JOIN mistake m ON m.turn_id = t.id AND m.status = 'accepted' WHERE this.id = ?",
-                (session_id,),
+                "JOIN mistake m ON m.turn_id = t.id AND m.status = 'accepted' WHERE this.id = ? "
+                "UNION SELECT u.pattern_key FROM session this "
+                "JOIN pattern_use u ON u.session_id IS NULL AND u.correct = 0 AND u.created_at < this.started_at "
+                "WHERE this.id = ?",
+                (session_id, session_id),
             )
             return {r["pattern_key"] for r in rows}
 
@@ -1044,6 +1165,12 @@ class Store:
             )
             return {r["pattern_key"]: _mistake(r) for r in rows}
 
+    def patterns_with_kept_mistakes(self) -> set[str]:
+        """Return the pattern keys that count a mistake of a deleted session, so they may have no example left."""
+        with self._tx() as conn:
+            rows = conn.execute("SELECT DISTINCT pattern_key FROM pattern_use WHERE session_id IS NULL AND correct = 0")
+            return {r["pattern_key"] for r in rows}
+
     def recent_pattern_counts(self, limit: int = RECENT_SESSIONS) -> RecentPatternCounts:
         """Count accepted mistakes per pattern in each of the newest ``limit`` reviewed sessions (one query).
 
@@ -1085,10 +1212,10 @@ class Store:
             return found
 
     def category_counts(self) -> dict[str, int]:
-        """Return accepted mistakes per category key (FR4); categories with none are absent."""
+        """Return accepted mistakes per category key (FR4), kept counts included; categories with none are absent."""
         with self._tx() as conn:
             rows = conn.execute(
-                "SELECT category_key, COUNT(*) AS n FROM mistake WHERE status = 'accepted' "
+                "SELECT category_key, SUM(times_wrong) AS n FROM pattern WHERE times_wrong > 0 "
                 "GROUP BY category_key ORDER BY category_key"
             )
             return {r["category_key"]: r["n"] for r in rows}
@@ -1154,6 +1281,24 @@ def _one(conn: sqlite3.Connection, sql: str, params: tuple[object, ...], what: s
         msg = f"No such {what}."
         raise NotFoundError(msg)
     return row
+
+
+def _deletable(conn: sqlite3.Connection, session_id: int, stamp: str | None) -> Session:
+    """The session, if it may be deleted: not active, no review running, and started at ``stamp`` when given.
+
+    A running review may be about to use a pattern which only this session has, so nothing is deleted meanwhile.
+    """
+    session = _session(_one(conn, "SELECT * FROM session WHERE id = ?", (session_id,), "session"))
+    if session.status == "active":
+        msg = f"Session {session_id} is still active, so it cannot be deleted. End it first."
+        raise ConflictError(msg)
+    if conn.execute("SELECT 1 FROM session WHERE status = 'reviewing'").fetchone() is not None:
+        msg = "A review is running. Wait for it to finish before you delete a session."
+        raise ConflictError(msg)
+    if stamp is not None and session.started_at != stamp:
+        msg = "The sessions have changed, so nothing was deleted. Go back to Home and try again."
+        raise ConflictError(msg)
+    return session
 
 
 def _session(row: sqlite3.Row) -> Session:

@@ -134,28 +134,32 @@ def start_session(
     browser lets the opening line play by itself (a full page load loses the gesture, and Firefox then refuses).
     """
     store = store_of(request)
-    with request.app.state.review_lock:  # a review cannot start between the check and the new session
-        if (active := store.active_session()) is not None:
-            return _open_session(request, active.id, autoplay=False)
-        if store.active_review() is not None:
-            msg = "A review is still running. Start a new session when it has finished."
-            raise Refusal(409, msg)
-        if level not in LEVELS:
-            msg = f"Choose a level: {', '.join(LEVELS)}."
-            raise Refusal(422, msg)
-        chosen = _scenario(request, scenario)
-        if voice is not None and voice not in voice_choices(request):
-            msg = "Choose one of the listed voices."
-            raise Refusal(422, msg)
-        store.update_profile(level=level, recasts_enabled=recasts, keep_audio=keep_audio)
-        if voice is not None:  # tts_voice is stored as NULL, so a later change of the setting still takes effect
-            store.set_voice(None if voice == settings_of(request).tts_voice else voice)
-        session = store.start_session(level=level, scenario_key=chosen.key, live_model=settings_of(request).live_model)
-    focus = memory.top_focus_patterns(store, settings_of(request), request.app.state.clock())
-    store.set_session_focus(session.id, [p.pattern_key for p in focus])
-    request.app.state.handover.start_warm_up(lambda: store.get_session(session.id).status == "active")
-    _answer(request, session)  # a failure shows on the session page, which offers a retry
-    return _open_session(request, session.id, autoplay=True)
+    with contextlib.ExitStack() as held:  # in flight until the opening line is stored, so nothing deletes the session
+        with request.app.state.review_lock:  # a review cannot start between the check and the new session
+            if (active := store.active_session()) is not None:
+                return _open_session(request, active.id, autoplay=False)
+            if store.active_review() is not None:
+                msg = "A review is still running. Start a new session when it has finished."
+                raise Refusal(409, msg)
+            if level not in LEVELS:
+                msg = f"Choose a level: {', '.join(LEVELS)}."
+                raise Refusal(422, msg)
+            chosen = _scenario(request, scenario)
+            if voice is not None and voice not in voice_choices(request):
+                msg = "Choose one of the listed voices."
+                raise Refusal(422, msg)
+            store.update_profile(level=level, recasts_enabled=recasts, keep_audio=keep_audio)
+            if voice is not None:  # tts_voice is stored as NULL, so a later change of the setting still takes effect
+                store.set_voice(None if voice == settings_of(request).tts_voice else voice)
+            session = store.start_session(
+                level=level, scenario_key=chosen.key, live_model=settings_of(request).live_model
+            )
+            held.enter_context(request.app.state.in_flight.working(session.id))
+        focus = memory.top_focus_patterns(store, settings_of(request), request.app.state.clock())
+        store.set_session_focus(session.id, [p.pattern_key for p in focus])
+        request.app.state.handover.start_warm_up(lambda: store.get_session(session.id).status == "active")
+        _answer(request, session)  # a failure shows on the session page, which offers a retry
+        return _open_session(request, session.id, autoplay=True)
 
 
 @router.get("/sessions/{session_id}", response_class=HTMLResponse, name="show_session")
