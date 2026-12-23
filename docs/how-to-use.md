@@ -232,7 +232,22 @@ Home also shows your current "Focus patterns", each with your latest example and
 "Open all patterns". "Recent sessions" lists every session, newest first, with its date, scenario, level, accepted
 mistakes (a dash until it is reviewed) and status: "Active", "Reviewing", "To review" or "Reviewed". A session is
 "To review" until it has been reviewed and every proposed mistake accepted or rejected. Its number opens the
-transcript while it is active or ended, and the review page afterwards.
+transcript while it is active or ended, and the review page afterwards. "Delete" [deletes the session](#delete-a-session).
+
+#### Delete a session
+
+"Delete" beside a session under "Recent sessions" opens a page which shows its number, date, scenario and number of
+turns, how many accepted mistakes will leave your pattern counts and whether it has recordings. Press "Delete session"
+to delete it, or "Cancel" to go back to Home. **This cannot be undone.** It works without JavaScript.
+
+Deleting removes the session's conversation, its mistakes and its recordings, including those you chose to keep. Every
+pattern it touched is counted again as if the session had never happened, so a pattern may lose or gain "Mastered", and
+a pattern found in no other session is removed.
+
+An active session and one being reviewed have no "Delete" link: end it, or wait for the review to finish. If one of its
+recordings is in use (for example still playing in another tab, on Windows), the session is not deleted and stays in the
+list; try again. Copies of the database which you made yourself are not changed, and the database file may hold the
+deleted text until the space is used again.
 
 ### Hold a conversation
 
@@ -317,7 +332,8 @@ per session. When you press "Start review", that folder is deleted, so "My recor
 "Keep my recordings after review" was on when you started the session. Then your recordings (not the partner's
 audio) are moved to an `audio` folder in the user data folder (`fehlerheft config` prints it), one folder per session,
 and stay replayable from the transcript. The choice is remembered for the next session. Ending a session deletes
-nothing; "Redo last turn" deletes the audio of the turns it removes. A recording from a session that was never ended
+nothing; "Redo last turn" deletes the audio of the turns it removes, and [deleting a session](#delete-a-session) deletes
+all of its audio, kept recordings included. A recording from a session that was never ended
 is cleaned up the next time the app starts. Nothing is ever uploaded: recordings stay on your computer.
 
 ### Review a session
