@@ -1,8 +1,5 @@
 {% extends "base.html" %}
 {% block title %}Review of session {{ session.id }} - Fehlerheft{% endblock %}
 {% block content %}
-<h1>Review of session {{ session.id }}</h1>
-<p>Level {{ session.level }}. {{ session.started_at[:16] | replace('T', ' ') }}.
-  <a href="{{ url_for('show_session', session_id=session.id) }}">Transcript</a></p>
 {% include "_review.html" %}
 {% endblock %}

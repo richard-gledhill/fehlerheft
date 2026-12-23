@@ -13,17 +13,18 @@ import logging
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
-from typing import Annotated
+from datetime import UTC, datetime
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Form, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from fehlerheft import audio, review, services
 from fehlerheft.config import Settings
-from fehlerheft.languages import LanguageDataError, load_categories
+from fehlerheft.languages import LanguageDataError, load_categories, load_scenarios
+from fehlerheft.memory import top_focus_patterns
 from fehlerheft.models import ChatModel, ModelError
-from fehlerheft.store import ConflictError, Mistake, Session, SessionStatus, Store, StoreError
+from fehlerheft.store import ConflictError, Mistake, Session, SessionStatus, Store, StoreError, Turn
 from fehlerheft.web.common import Refusal, is_htmx, render, settings_of, store_of
 
 __all__ = ["ReviewRunner", "router", "thread_runner"]
@@ -44,14 +45,25 @@ router = APIRouter()
 
 @dataclass(frozen=True)
 class _MistakeView:
-    """A mistake with what the page shows around it: the sentence split at the span and the category name."""
+    """A mistake with what its card shows: names, whether it recurs and the corrected sentence split at the span."""
 
     mistake: Mistake
-    before: str
-    span: str
-    after: str
-    span_found: bool
     category_name: str
+    pattern_name: str
+    recurring: bool
+    span_found: bool
+    """Whether the original span is in the learner's sentence."""
+    fixed: tuple[tuple[str, bool], ...]
+    """The corrected sentence in pieces; the flag marks the corrected span."""
+
+
+@dataclass(frozen=True)
+class _Group:
+    """The mistakes of one learner turn, under its sentence."""
+
+    sentence: tuple[tuple[str, bool], ...]
+    """The learner's sentence in pieces; the flag marks a span to change."""
+    items: list[_MistakeView]
 
 
 # endregion
@@ -102,21 +114,18 @@ def start_review(request: Request, session_id: int) -> Response:
 
 @router.get("/sessions/{session_id}/review", response_class=HTMLResponse, name="show_review")
 def show_review(request: Request, session_id: int) -> Response:
-    """Show the review's progress, its proposed mistakes with accept and reject, or why it failed."""
-    store = store_of(request)
-    session = store.get_session(session_id)
-    items: list[_MistakeView] = []
-    duration = ""
-    if session.status == "reviewed":
-        items = _views(request, store.list_mistakes(session_id))
-        duration = _duration(session)
-    context = {"session": session, "items": items, "duration": duration}
+    """Show the review's progress, its mistakes grouped by turn with accept and reject, or why it failed."""
+    session = store_of(request).get_session(session_id)
+    context = _review_context(request, session)
     return render(request, "_review.html" if is_htmx(request) else "review.html", context)
 
 
 @router.patch("/mistakes/{mistake_id}", response_class=HTMLResponse, name="decide_mistake")
 def decide_mistake(request: Request, mistake_id: int, status: Annotated[str, Form()] = "") -> Response:
     """Accept or reject a mistake (and change the decision later); the store updates the pattern counts.
+
+    The response is the mistake's card. Out of band it also brings the tiles, Finish review, the next conversation's
+    focus patterns, the to-review badge and an announcement for screen readers.
 
     Raises:
         Refusal: The decision is not ``accepted`` or ``rejected`` (422).
@@ -133,8 +142,9 @@ def decide_mistake(request: Request, mistake_id: int, status: Annotated[str, For
         )
     except ConflictError as error:
         raise Refusal(409, str(error)) from error
-    (item,) = _views(request, [updated])
-    return render(request, "_mistake.html", {"item": item})
+    context = _review_context(request, store.get_session(store.get_turn(updated.turn_id).session_id))
+    group, item = next((g, i) for g in context["groups"] for i in g.items if i.mistake.id == updated.id)
+    return render(request, "_decision.html", {**context, "group": group, "item": item, "oob": True})
 
 
 @router.get("/patterns", response_class=HTMLResponse, name="show_patterns")
@@ -208,29 +218,131 @@ def _category_names(request: Request) -> dict[str, str]:
         return {}
 
 
-def _views(request: Request, mistakes: list[Mistake]) -> list[_MistakeView]:
+def _review_context(request: Request, session: Session) -> dict[str, Any]:
+    """Everything the review page and its out-of-band updates show for a session."""
     store = store_of(request)
+    context: dict[str, Any] = {
+        "session": session,
+        "scenario_title": _scenario_title(request, session),
+        "started": _local(session.started_at),
+    }
+    if session.status != "reviewed":
+        return context
+    turns = store.list_turns(session.id)
+    learner = {t.id: t for t in turns if t.role == "learner"}
+    mistakes = store.list_mistakes(session.id)
+    recurring = store.patterns_seen_before(session.id)
+    proposed = [m for m in mistakes if m.status == "proposed"]
+    focus = top_focus_patterns(store, settings_of(request), datetime.now(UTC))
+    accepted_here = {m.pattern_key for m in mistakes if m.status == "accepted"}
+    return context | {
+        "duration": _duration(session),
+        "groups": _groups(request, learner, mistakes, recurring),
+        "turn_count": len(learner),
+        "proposed_count": len(proposed),
+        "recurring_count": sum(m.pattern_key in recurring for m in proposed),
+        "focus": [(p, p.pattern_key in accepted_here - recurring) for p in focus],
+        "recordings": _recordings(turns),
+    }
+
+
+def _first_difference(one: str, other: str) -> int:
+    """The index of the first character at which the two texts differ."""
+    pairs = enumerate(zip(one, other, strict=False))
+    return next((i for i, (a, b) in pairs if a != b), min(len(one), len(other)))
+
+
+def _groups(request: Request, turns: dict[int, Turn], mistakes: list[Mistake], recurring: set[str]) -> list[_Group]:
     names = _category_names(request)
-    texts: dict[int, str] = {}
-    views = []
-    for mistake in mistakes:
-        if mistake.turn_id not in texts:
-            texts[mistake.turn_id] = store.get_turn(mistake.turn_id).text_final
-        sentence = texts[mistake.turn_id]
-        start = sentence.find(mistake.original_span)
-        found = start >= 0 and bool(mistake.original_span)
-        end = start + len(mistake.original_span)
-        views.append(
-            _MistakeView(
-                mistake,
-                sentence[:start] if found else sentence,
-                mistake.original_span,
-                sentence[end:] if found else "",
-                found,
-                names.get(mistake.category_key, mistake.category_key),
+    patterns = {p.pattern_key: p.description_en for p in store_of(request).list_patterns()}
+    by_turn: dict[int, list[Mistake]] = {}
+    for mistake in mistakes:  # already in turn order
+        by_turn.setdefault(mistake.turn_id, []).append(mistake)
+    groups = []
+    for turn_id, found in by_turn.items():
+        sentence = turns[turn_id].text_final
+        spans = []
+        items = []
+        for mistake in found:
+            anchor = _first_difference(sentence, mistake.corrected_sentence)
+            start = _locate(sentence, mistake.original_span, anchor, mistake)
+            if start is not None:
+                spans.append((start, start + len(mistake.original_span)))
+                anchor = start
+            fixed_at = _locate(mistake.corrected_sentence, mistake.corrected_span, anchor)
+            fixed = [] if fixed_at is None else [(fixed_at, fixed_at + len(mistake.corrected_span))]
+            items.append(
+                _MistakeView(
+                    mistake,
+                    names.get(mistake.category_key, mistake.category_key),
+                    patterns.get(mistake.pattern_key, mistake.pattern_key),
+                    mistake.pattern_key in recurring,
+                    start is not None,
+                    _pieces(mistake.corrected_sentence, fixed),
+                )
             )
-        )
-    return views
+        groups.append(_Group(_pieces(sentence, spans), items))
+    return groups
+
+
+def _locate(text: str, span: str, anchor: int, mistake: Mistake | None = None) -> int | None:
+    """Where ``span`` is in ``text``, or ``None``. The same words may occur more than once.
+
+    Given the ``mistake``, an occurrence whose replacement gives its corrected sentence wins; otherwise the one
+    nearest to ``anchor``, the place where the sentence and its correction start to differ.
+    """
+    if not span:
+        return None
+    starts = [i for i in range(len(text)) if text.startswith(span, i)]
+    if not starts:
+        return None
+    if mistake is not None:
+        for i in starts:
+            if text[:i] + mistake.corrected_span + text[i + len(span) :] == mistake.corrected_sentence:
+                return i
+    return min(starts, key=lambda i: max(i - anchor, anchor - i - len(span), 0))
+
+
+def _pieces(text: str, spans: list[tuple[int, int]]) -> tuple[tuple[str, bool], ...]:
+    """Split ``text`` into unmarked and marked pieces; overlapping spans become one."""
+    pieces: list[tuple[str, bool]] = []
+    done = 0
+    merged: list[tuple[int, int]] = []
+    for start, end in sorted(spans):
+        if merged and start < merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    for start, end in merged:
+        pieces += [(text[done:start], False), (text[start:end], True)]
+        done = end
+    pieces.append((text[done:], False))
+    return tuple(piece for piece in pieces if piece[0])
+
+
+def _recordings(turns: list[Turn]) -> str:
+    """What became of the recordings when the review started (FR2.2): ``""`` if nothing was spoken."""
+    spoken = [t for t in turns if t.role == "learner" and t.input_mode == "voice"]
+    if not spoken:
+        return ""
+    return "kept" if any(t.audio_path for t in spoken) else "deleted"
+
+
+def _scenario_title(request: Request, session: Session) -> str:
+    settings = settings_of(request)
+    try:
+        scenarios = load_scenarios(settings.language, settings.language_override_dir)
+    except LanguageDataError:
+        _logger.exception("Cannot load the scenarios; leaving out the title")
+        return ""
+    # A scenario removed from the file since the session started falls back to free chat.
+    free = next(s.title for s in scenarios if s.is_free_chat)
+    return next((s.title for s in scenarios if s.key == session.scenario_key), free)
+
+
+def _local(stamp: str) -> str:
+    moment = datetime.fromisoformat(stamp).astimezone()
+    return f"{moment.day} {moment:%b %Y, %H:%M}"
 
 
 def _duration(session: Session) -> str:

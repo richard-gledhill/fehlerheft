@@ -1,0 +1,7 @@
+<div id="review-tiles" class="tiles"{% if oob %} hx-swap-oob="true"{% endif %}>
+  <div class="tile"><p class="tile-label">Your turns</p><p class="tile-value">{{ turn_count }}</p></div>
+  <div class="tile">
+    <p class="tile-label">Mistakes to decide</p>
+    <p class="tile-value">{{ proposed_count }}{% if recurring_count %}<span class="tile-note">&middot; {{ recurring_count }} recurring</span>{% endif %}</p>
+  </div>
+</div>

@@ -1,23 +1,30 @@
-<li id="mistake-{{ item.mistake.id }}" class="mistake {{ item.mistake.status }}">
-  <p class="sentence">You wrote: {{ item.before }}{% if item.span_found %}<mark>{{ item.span }}</mark>{% endif %}{{ item.after }}</p>
-  {% if not item.span_found %}<p>The part to change: <mark>{{ item.span }}</mark></p>{% endif %}
-  <p>Better: {{ item.mistake.corrected_sentence }}</p>
-  <p class="category">{{ item.category_name }}</p>
-  <p>{{ item.mistake.explanation_en }}</p>
-  <p class="decision">
-    {% if item.mistake.status == 'accepted' %}<strong>Accepted</strong>
-    {% elif item.mistake.status == 'rejected' %}<strong>Rejected</strong>
-    {% else %}Not decided yet{% endif %}
-  </p>
+{% from "_icons.html" import icon %}
+<li id="mistake-{{ item.mistake.id }}" class="mistake card card-quiet {{ item.mistake.status }}">
+  <div class="mistake-head">
+    <span class="chip">{{ item.category_name }}</span>
+    <h3 id="pattern-{{ item.mistake.id }}">{{ item.pattern_name }}</h3>
+    {% if item.recurring %}<span class="chip chip-warn">{{ icon('repeat') }}Recurring</span>{% endif %}
+  </div>
+  {% if not item.span_found %}
+  <p>The part to change: <mark>{{ item.mistake.original_span }}</mark></p>
+  {% elif group['items'] | length > 1 %}
+  <p class="line"><span class="line-label">Change</span> <span class="line-text" lang="de"><mark>{{ item.mistake.original_span }}</mark></span></p>
+  {% endif %}
+  <p class="line"><span class="line-label">Correct</span>
+    <span class="line-text" lang="de">{% for text, marked in item.fixed %}{% if marked %}<mark class="fix">{{ text }}</mark>{% else %}{{ text }}{% endif %}{% endfor %}</span></p>
+  <p class="explanation">{{ item.mistake.explanation_en }}</p>
   <div class="decide">
-    {% for choice, label in (('accepted', 'Accept'), ('rejected', 'Reject')) %}
-    {% if item.mistake.status != choice %}
+    {% for choice, label, mark in (('accepted', 'Accept', 'check'), ('rejected', 'Reject', 'close')) %}
+    {# Both stay, with the same ids, so that HTMX puts the focus back on the one that was used. One decision at a time:
+       each answer also brings the page's totals, which must not arrive out of order. #}
     <form hx-patch="{{ url_for('decide_mistake', mistake_id=item.mistake.id) }}" hx-target="#mistake-{{ item.mistake.id }}"
-          hx-swap="outerHTML" hx-sync="closest li:drop" hx-disabled-elt="find button">
+          hx-swap="outerHTML" hx-sync="#review:queue all">
       <input type="hidden" name="status" value="{{ choice }}">
-      <button type="submit">{{ label }}</button>
+      <button type="submit" id="decide-{{ item.mistake.id }}-{{ choice }}" class="btn"
+              aria-pressed="{{ 'true' if item.mistake.status == choice else 'false' }}"
+              aria-describedby="pattern-{{ item.mistake.id }}">{{ icon(mark) }}{{ label }}</button>
     </form>
-    {% endif %}
     {% endfor %}
+    <span class="decision muted">{% if item.mistake.status == 'accepted' %}Accepted{% elif item.mistake.status == 'rejected' %}Rejected{% else %}Not decided yet{% endif %}</span>
   </div>
 </li>

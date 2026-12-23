@@ -6,6 +6,7 @@ Covers: FR1, FR2.2, FR3, FR3.2, FR4, FR4.1, FR4.2, FR7.1, NFR1, NFR4, NFR5
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import threading
 from collections.abc import Callable
@@ -207,7 +208,7 @@ def test_review_full_session_accept_counts_and_next_prompt_has_focus(rig: Rig) -
     assert rig.store.get_session(session_id).status == "reviewed"
     page = rig.client.get(f"/sessions/{session_id}/review").text
     assert "Gestern ich <mark>habe</mark> Kaffee getrunken." in page
-    assert "Gestern bin ich gegangen." in page
+    assert 'Gestern <mark class="fix">bin</mark> ich gegangen.' in page
     assert "Perfekt auxiliary" in page
     assert "Movement verbs take sein." in page
     assert "The review took" in page
@@ -554,6 +555,218 @@ def test_show_review_category_missing_from_language_data_uses_key(rig: Rig) -> N
     page = rig.client.get(f"/sessions/{session_id}/review").text
 
     assert "retired_category" in page
+
+
+# endregion
+
+# region Review page: groups, tiles, finish and side panel
+
+TWICE = "Ich ich habe ein Haus und ein Auto."
+NAME = "Verbs of movement"
+"""The start of DESCRIPTION, before the apostrophes that a page escapes."""
+
+
+def _two(rig: Rig) -> int:
+    """A reviewed session with two mistakes in its one turn."""
+    session_id = _ended(rig)
+    second = _item(
+        original_span="Kaffee",
+        corrected_span="Tee",
+        corrected_sentence="Gestern ich habe Tee getrunken.",
+        pattern_key="vocabulary-tee",
+        pattern_description="Say Tee.",
+    )
+    _review(rig, session_id, _reply(_item(corrected_sentence="Gestern ich bin Kaffee getrunken."), second))
+    return session_id
+
+
+def _page(rig: Rig, session_id: int) -> str:
+    return rig.client.get(f"/sessions/{session_id}/review").text
+
+
+def _decide(rig: Rig, mistake_id: int, status: str) -> str:
+    response = rig.client.patch(f"/mistakes/{mistake_id}", data={"status": status}, headers=HTMX)
+    assert response.status_code == 200
+    return str(response.text)
+
+
+def _part(html: str, element_id: str) -> str:
+    """The markup from the element with ``element_id`` to the next element that is swapped on its own."""
+    start = html.index(f'id="{element_id}"')
+    ends = [html.find(f'id="{other}"', start + 1) for other in _SWAPPED]
+    return html[start : min([e for e in ends if e > 0], default=len(html))]
+
+
+_SWAPPED = ("review-finish", "review-tiles", "next-conversation", "review-announce", "to-review-badge")
+
+
+def test_show_review_two_mistakes_share_one_sentence_group(rig: Rig) -> None:
+    session_id = _two(rig)
+
+    page = _page(rig, session_id)
+
+    assert page.count('class="review-group card"') == 1
+    assert page.count("Gestern ich <mark>habe</mark> <mark>Kaffee</mark> getrunken.") == 1
+    for mistake in rig.store.list_mistakes(session_id):
+        assert f'id="mistake-{mistake.id}"' in page
+        assert f'id="decide-{mistake.id}-accepted"' in page
+        assert f'id="decide-{mistake.id}-rejected"' in page
+    assert NAME in page
+    assert "Say Tee." in page
+    assert "hx-swap-oob" not in page
+
+
+def test_show_review_repeated_span_marks_corrected_occurrence(rig: Rig) -> None:
+    session_id = _ended(rig, TWICE)
+    item = _item(original_span="ein", corrected_span="eine", corrected_sentence="Ich ich habe ein Haus und eine Auto.")
+    _review(rig, session_id, _reply(item))
+
+    page = _page(rig, session_id)
+
+    assert "Ich ich habe ein Haus und <mark>ein</mark> Auto." in page
+    assert 'Ich ich habe ein Haus und <mark class="fix">eine</mark> Auto.' in page
+
+
+def test_show_review_span_missing_from_correction_is_not_marked(rig: Rig) -> None:
+    session_id = _ended(rig)
+    _review(rig, session_id, _reply(_item(corrected_sentence="Ganz anders.")))
+
+    page = _page(rig, session_id)
+
+    assert "Ganz anders." in page
+    assert 'class="fix"' not in page
+
+
+@pytest.mark.parametrize(("earlier", "recurring"), [("accepted", True), ("rejected", False)])
+def test_show_review_recurring_needs_earlier_accepted_mistake(rig: Rig, earlier: str, recurring: bool) -> None:
+    # Either way the pattern exists before the second review: only an accepted mistake makes it recurring.
+    first = _ended(rig)
+    _review(rig, first, _reply(_item()))
+    _decide(rig, rig.store.list_mistakes(first)[0].id, earlier)
+    second = _ended(rig)
+    _review(rig, second, _reply(_item()))
+
+    page = _page(rig, second)
+
+    assert ("Recurring" in page) is recurring
+    assert ("1 recurring" in page) is recurring
+
+
+def test_show_review_recurring_ignores_the_session_itself(rig: Rig) -> None:
+    session_id = _ended(rig)
+    _review(rig, session_id, _reply(_item()))
+    _decide(rig, rig.store.list_mistakes(session_id)[0].id, "accepted")
+
+    assert "Recurring" not in _page(rig, session_id)
+
+
+def test_show_review_finish_disabled_with_reason_while_proposed(rig: Rig) -> None:
+    session_id = _two(rig)
+
+    page = _page(rig, session_id)
+
+    finish = _part(page, "review-finish")
+    assert re.search(r"<button[^>]*disabled[^>]*>", finish)
+    assert "Accept or reject 2 more mistakes to finish." in finish
+    assert "Mistakes to decide" in page
+
+
+def test_show_review_without_mistakes_can_be_finished(rig: Rig) -> None:
+    session_id = _ended(rig)
+    _review(rig, session_id, _reply())
+
+    finish = _part(_page(rig, session_id), "review-finish")
+
+    assert re.search(r'<a [^>]*href="http://127.0.0.1:8765/"[^>]*>', finish)
+    assert "disabled" not in finish
+
+
+def test_decide_mistake_refreshes_tiles_finish_preview_and_badge(rig: Rig) -> None:
+    session_id = _two(rig)
+    first, second = rig.store.list_mistakes(session_id)
+
+    one = _decide(rig, first.id, "accepted")
+
+    assert one.lstrip().startswith(f'<li id="mistake-{first.id}"')
+    assert f'id="mistake-{second.id}"' not in one
+    for element_id in ("review-finish", "review-tiles", "next-conversation", "to-review-badge"):
+        assert re.search(rf'id="{element_id}"[^>]*hx-swap-oob="true"', one)
+    assert "Accept or reject 1 more mistake to finish." in _part(one, "review-finish")
+    assert NAME in _part(one, "next-conversation")
+    assert "Accepted: Verbs of movement form the Perfekt with &#39;sein&#39;. 1 mistake left to decide." in one
+
+    last = _decide(rig, second.id, "rejected")
+
+    assert "<button" not in _part(last, "review-finish")
+    assert "Say Tee." not in _part(last, "next-conversation")
+    assert re.search(r'id="to-review-badge"[^>]*></span>', last)
+
+
+def test_decide_mistake_changed_decision_updates_preview(rig: Rig) -> None:
+    session_id = _ended(rig)
+    _review(rig, session_id, _reply(_item()))
+    (mistake,) = rig.store.list_mistakes(session_id)
+
+    accepted = _decide(rig, mistake.id, "accepted")
+    rejected = _decide(rig, mistake.id, "rejected")
+
+    assert NAME in _part(accepted, "next-conversation")
+    assert NAME not in _part(rejected, "next-conversation")
+    assert re.search(rf'id="decide-{mistake.id}-rejected"[^>]*aria-pressed="true"', rejected)
+
+
+@pytest.mark.parametrize(
+    ("keep", "note"), [(False, "recordings were deleted"), (True, "recordings are kept")], ids=["deleted", "kept"]
+)
+def test_show_review_says_what_happened_to_recordings(tmp_path: Path, keep: bool, note: str) -> None:
+    rig, session_id, _, _ = _voice_session(tmp_path, keep=keep)
+    _sql(rig, "UPDATE turn SET input_mode = 'voice' WHERE role = 'learner'")
+    _review(rig, session_id, _reply())
+
+    assert note in _page(rig, session_id)
+
+
+def test_show_review_overlapping_spans_share_one_mark(rig: Rig) -> None:
+    session_id = _ended(rig)
+    _review(rig, session_id, _reply(_item(original_span="ich habe"), _item(pattern_key="other-pattern")))
+
+    page = _page(rig, session_id)
+
+    assert "Gestern <mark>ich habe</mark> Kaffee getrunken." in page
+
+
+def test_show_review_empty_span_and_deletion_mark_nothing(rig: Rig) -> None:
+    session_id = _ended(rig)
+    _review(rig, session_id, _reply(_item()))
+    (mistake,) = rig.store.list_mistakes(session_id)
+    _sql(rig, "UPDATE mistake SET original_span = '', corrected_span = '' WHERE id = ?", mistake.id)
+
+    page = _page(rig, session_id)
+
+    assert "Gestern bin ich gegangen." in page
+    assert 'class="fix"' not in page
+
+
+def test_show_review_unreadable_scenarios_leave_out_title(rig: Rig, tmp_path: Path) -> None:
+    session_id = _ended(rig)
+    override = tmp_path / "config" / "languages" / "de"
+    override.mkdir(parents=True)
+    (override / "scenarios.toml").write_text("not toml [", encoding="utf-8")
+
+    page = _page(rig, session_id)
+
+    assert "Level A2" in page
+    assert "Ordering at a café" not in page
+
+
+def test_show_review_header_names_scenario_and_level(rig: Rig) -> None:
+    session_id = _ended(rig)
+
+    page = _page(rig, session_id)
+
+    assert re.search(r"Session \d+ review", page)
+    assert "Level A2" in page
+    assert "Ordering at a café" in page
 
 
 # endregion
