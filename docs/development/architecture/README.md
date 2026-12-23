@@ -23,8 +23,15 @@ In the conversation, everything a turn changes is inside `#conversation`, which 
 (`POST /sessions/{id}/redo`) deletes the last learner turn and what follows in one transaction, then the audio files.
 SQLite may reuse a deleted turn's id, so audio URLs and edit forms also carry the turn's creation stamp.
 
+A learner turn can be reviewed while the session runs
+([ADR-008](../adr/ADR-008-review-a-turn-on-request.md)): `POST /sessions/{id}/turns/{turn_id}/review` runs
+`review.review_stored_turn` with `live_keep_alive` and `Store.record_turn_review` stores the result. It is offered
+only when one model does both roles, and counts as in flight. The review after the session skips such turns.
+
 ## Data model notes
 
-The schema and its migrations are in `store`. `learner_profile` is one row: `level`, `recasts_enabled`, `keep_audio`,
+The schema and its migrations are in `store`. A turn reviewed during its session has
+`reviewed_at` and `correct_uses` (a JSON list of focus pattern keys, turned into `pattern_use` rows by the session's
+review); changing its text or removing it with Redo also removes its mistakes. `learner_profile` is one row: `level`, `recasts_enabled`, `keep_audio`,
 `playback_speed` and `voice` (nullable; NULL means the `tts_voice` setting). `Synthesizer.synthesize` takes that voice
 as an optional argument, and one Piper server speaks any installed voice by name.

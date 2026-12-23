@@ -414,6 +414,14 @@ html:has(.dock) { scroll-padding: 5.5rem 0 16rem; }
 .turn .bubble-progress { min-width: min(20rem, 60vw); }
 .heard { margin: 0; color: var(--text-3); font-size: 0.85rem; }
 
+/* A turn reviewed during the session: the button, then the review page's cards under the bubble. */
+.review-form { display: flex; align-items: center; gap: 0.75rem; margin: 0; }
+.review-busy { display: none; }
+.review-form.htmx-request .review-busy { display: inline; }
+.turn-review { width: 100%; min-width: min(18rem, 60vw); overflow-wrap: anywhere; }
+.turn-review .line { grid-template-columns: 4.5rem minmax(0, 1fr); font-size: 1rem; }
+.turn-clean { margin: 0; font-size: 0.9rem; }
+
 /* The quiet buttons under a bubble. */
 .replay, .fix summary, .show-text { display: inline-flex; align-items: center; gap: 0.4rem; min-height: var(--control);
   margin: 0; padding: 0 0.7rem; border: 1px solid transparent; border-radius: var(--radius-s); background: transparent;
@@ -512,6 +520,8 @@ html:has(.dock) { scroll-padding: 5.5rem 0 16rem; }
   .composer-chips { gap: 0.35rem; margin-bottom: 0.5rem; }
   .composer-chips .chip-filter { padding-inline: 0.7rem; font-size: 0.8rem; }
   .composer-row { gap: 0.75rem; }
+  .typed { flex-wrap: wrap; }
+  .typed .send-review { flex: 1 0 100%; }
   #ptt-button { width: 3.5rem; height: 3.5rem; }
   .composer-hint { margin-top: 0.4rem; font-size: 0.75rem; }
 }
@@ -531,9 +541,9 @@ html:has(.dock) { scroll-padding: 5.5rem 0 16rem; }
 .review-finish { display: flex; flex-direction: column; align-items: flex-end; gap: 0.35rem; }
 .review-finish p { font-size: 0.875rem; }
 #review h2 { margin-top: 0; }
-#review mark { padding: 0.05rem 0.25rem; border-radius: 4px; background: var(--warn-soft); color: var(--warn-text);
+:is(#review, .turn-review) mark { padding: 0.05rem 0.25rem; border-radius: 4px; background: var(--warn-soft); color: var(--warn-text);
   text-decoration: line-through; }
-#review mark.fix { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; text-decoration: none; }
+:is(#review, .turn-review) mark.fix { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; text-decoration: none; }
 .review-groups, .mistakes, .next-patterns { list-style: none; padding: 0; }
 .review-groups { display: grid; gap: 1.25rem; margin: 0; }
 .review-group { min-width: 0; overflow-wrap: anywhere; }

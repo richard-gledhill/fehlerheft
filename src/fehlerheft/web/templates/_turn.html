@@ -1,10 +1,13 @@
 {# One turn as a chat bubble. ``editable``: the text may still be corrected (FR2); ``active``: the session is still
    running, so the edit form waits behind "Fix transcript" instead of being the bubble itself. ``turn_error``: why an edit
-   of this turn was refused; not ``error``, which the conversation around it uses for its own message. #}
+   of this turn was refused; not ``error``, which the conversation around it uses for its own message.
+   ``offer_review``: turns can be reviewed now (FR3.4); ``turn_reviews``: what was found, by turn id; ``auto_review``:
+   the id of the turn to review on arrival; ``turn_review_error``: why the review of this turn failed. #}
 {% from "_icons.html" import icon %}
 {% from "_player.html" import player, progress, fallback %}
 {% set scriptless = request.headers.get('hx-request') != 'true' %}
 {% set learner = turn.role == 'learner' %}
+{% set reviewed = turn_reviews.get(turn.id) if turn_reviews and learner else none %}
 {# SQLite reuses the id of a turn removed with Redo, and a browser replays what it has for an unchanged URL. #}
 {% set audio_src = url_for('turn_audio', turn_id=turn.id) | string + '?v=' + turn.stamp %}
 {% macro edit_form() %}
@@ -59,5 +62,19 @@
       {% endif %}
     </div>
     {% if turn_error and not (learner and editable) %}<p role="alert" class="error">{{ turn_error }}</p>{% endif %}
+    {% if turn_review_error %}<p role="alert" class="error">{{ turn_review_error }}</p>{% endif %}
+    {% if reviewed %}
+    {% set group = reviewed %}
+    {% include "_turn_review.html" %}
+    {% elif learner and offer_review %}
+    <form class="review-form" method="post" action="{{ url_for('review_turn', session_id=turn.session_id, turn_id=turn.id) }}"
+          hx-post="{{ url_for('review_turn', session_id=turn.session_id, turn_id=turn.id) }}"
+          hx-target="#turn-{{ turn.id }}" hx-swap="outerHTML" hx-sync="this:drop" hx-disabled-elt="find button"
+          {% if auto_review == turn.id %}hx-trigger="load, submit"{% endif %}>
+      <input type="hidden" name="created" value="{{ turn.stamp }}">
+      <button type="submit" class="chip chip-filter review-turn">{{ icon('notebook') }}Review this turn</button>
+      <span class="review-busy muted" role="status">Reviewing&hellip;</span>
+    </form>
+    {% endif %}
   </div>
 </li>

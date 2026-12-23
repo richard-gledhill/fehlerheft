@@ -161,6 +161,8 @@ Tooling follows the layout: coverage measures `src` (branch coverage, at least 9
    transaction; the learner accepts or rejects each mistake (and may change a decision); only accepted mistakes
    update pattern counts, and a pattern is mastered after `mastery_threshold` correct uses since its last accepted
    mistake.
+   While the session is active the learner can also have one turn reviewed (only when one model does both roles); the
+   review after the session skips it (ADR-008).
 4. **Focus.** At the next session start `memory` picks the top unmastered patterns, which `tutor` weaves into the
    live prompt without naming them.
 
@@ -190,8 +192,8 @@ Exist now (the MVP's Phases 0 to 2, and the work since):
   recordings to the data folder if the learner keeps them) and `clean_orphans` (at app start).
 - **`review`**: `review_turn` analyses one learner turn (with the partner's turn before it as context) into structured
   `Mistake` records with pattern keys, and may answer "no mistakes"; a category's name as the key, or a known word's
-  pattern on another word's correction, is replaced by a pattern for the correct wording. `review_session` runs every
-  learner turn and returns the mistakes, new patterns and correct uses that `store.record_review` stores.
+  pattern on another word's correction, is replaced by a pattern for the correct wording. `review_stored_turn` does one
+  turn during the session; `review_session` runs every other learner turn and returns the mistakes, new patterns and correct uses that `store.record_review` stores.
 - **`memory`**: `top_focus_patterns`, the focus selection by count and recency; read-only logic over `store` (which
   keeps counts and mastery).
 - **`prompts/`**: versioned prompt text files, not inline strings.
@@ -202,7 +204,8 @@ Exist now (the MVP's Phases 0 to 2, and the work since):
   `web.sessions` (start, typed and voice turns (`POST /sessions/{id}/turns` takes `text` or an `audio` upload; the
   guard checks the size of every multipart request first), turn edits, help, Redo, the Recasts switch, the
   conversation and transcript page), `web.media` (`GET /turns/{id}/audio` replays a turn's audio), `web.reviews`
-  (start and retry a review in a background thread, delete or keep recordings, the review by turn, decide on mistakes),
+  (start and retry a review in a background thread, delete or keep recordings, the review by turn, decide on mistakes;
+  `turn_reviews` serves the conversation, whose turn review route is in `web.sessions`),
   `web.deletion` (the confirmation page, which asks whether to keep the pattern counts, and deleting a session: audio
   first, then `Store.delete_session`),
   `web.patterns` (the list and one pattern's detail), `web.marking` (where a mistake is in a sentence) and

@@ -51,7 +51,7 @@ What the app does:
 - **See what it heard**: each turn shows its transcript, which you can correct to match what you actually said, and
   you can replay the turn's audio during the session. You can also type a turn instead of speaking it, or redo your
   last turn.
-- **Mistake review** after each session: your original wording, a corrected version, a category (word order, case,
+- **Mistake review** after each session (or for one turn during it, when you ask): your original wording, a corrected version, a category (word order, case,
   article and gender, verb conjugation, Perfekt auxiliary, vocabulary and so on) and a short explanation in English.
   Reject any correction you think is wrong.
 - **Gentle recasts**: during the conversation the partner models the correct form in its reply without stopping to
@@ -125,7 +125,9 @@ Ollama must be running with the live model pulled. The app has a Home page, a co
   type. Your speech is turned into text on your computer (the `whisper_model`, `whisper_device` and
   `whisper_compute_type` settings; a recording stops by itself after `max_recording_seconds`). "Try again" retries if
   the model failed. "Fix transcript" corrects what was heard (this changes only what the review will read, never the
-  conversation). "Redo last turn" removes your last turn and the reply, and cannot be undone.
+  conversation). "Redo last turn" removes your last turn and the reply, and cannot be undone. "Review this turn" (or
+  "Send and review" for a typed turn) shows a turn's mistakes while the session runs, if `review_model` is
+  `live_model`.
 - **Review:** "End & review" ends the session and shows the transcript, where you can make last edits and press
   "Start review". The review runs in the background; its page then lists the proposed mistakes under each sentence for
   you to "Accept" or "Reject", and "Finish review" returns to Home once all are decided.

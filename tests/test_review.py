@@ -1,6 +1,6 @@
 """Tests for reviewing a session, a turn and a sentence with the review model.
 
-Covers: FR3, FR3.1, FR4 (pattern identity), FR4.2 (correct uses), FR7.3 (partial), NFR5 (retry), NFR6
+Covers: FR3, FR3.1, FR3.4, FR4 (pattern identity), FR4.2 (correct uses), FR7.3 (partial), NFR5 (retry), NFR6
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ from fehlerheft.review import (
     TurnReview,
     build_review_messages,
     review_session,
+    review_stored_turn,
     review_turn,
 )
 from fehlerheft.store import NewPattern, NotFoundError, Pattern, ProposedMistake, ReviewResult, Store
@@ -329,6 +330,70 @@ def test_review_session_no_learner_turns_returns_empty_result(tmp_path: Path) ->
 def test_review_session_unknown_session_raises(tmp_path: Path) -> None:
     with pytest.raises(NotFoundError):
         review_session(FakeChatModel(), _store(tmp_path), _settings(tmp_path), 99)
+
+
+# endregion
+
+# region review of a turn during the session
+
+
+def _record(store: Store, turn_id: int, *, correct_uses: tuple[str, ...] = ()) -> None:
+    turn = store.get_turn(turn_id)
+    store.record_turn_review(turn_id, ReviewResult(correct_uses=correct_uses), stamp=turn.stamp, text=turn.text_final)
+
+
+def _learner_ids(store: Store, session_id: int) -> list[int]:
+    return [t.id for t in store.list_turns(session_id) if t.role == "learner"]
+
+
+def test_review_stored_turn_uses_previous_line_known_patterns_and_focus(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _seed_pattern(store, "perfekt-sein-movement", "Verbs of movement take sein.")
+    focus = ("perfekt-sein-movement",)
+    session_id = _session(store, "Hallo!", "Ich bin da.", "Und gestern?", _SENTENCE, focus=focus)
+    _first, turn_id = _learner_ids(store, session_id)
+    fake = FakeChatModel([json.dumps({"mistakes": [_item()], "correct_uses": []})])
+
+    result = review_stored_turn(fake, store, _settings(tmp_path), session_id, turn_id, keep_alive="30m")
+
+    (call,) = fake.calls
+    assert (call.model, call.keep_alive, call.think) == ("review-model", "30m", False)
+    assert call.messages[-1]["content"] == _SENTENCE
+    assert "Und gestern?" in call.messages[0]["content"]
+    assert "perfekt-sein-movement" in call.messages[0]["content"]
+    assert [(m.turn_id, m.pattern_key) for m in result.mistakes] == [(turn_id, "perfekt-sein-movement")]
+    assert (result.new_patterns, result.review_model) == ([], "review-model")
+    assert store.list_mistakes(session_id) == []  # nothing is stored here
+
+
+def test_review_stored_turn_is_tried_once_and_refuses_other_turns(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    session_id = _session(store, "Hallo!", _SENTENCE)
+    (turn_id,) = _learner_ids(store, session_id)
+    fake = FakeChatModel(["not json", _reply()])
+
+    with pytest.raises(ReviewError):
+        review_stored_turn(fake, store, _settings(tmp_path), session_id, turn_id)
+    assert len(fake.calls) == 1
+    with pytest.raises(NotFoundError):
+        review_stored_turn(fake, store, _settings(tmp_path), session_id, store.list_turns(session_id)[0].id)
+
+
+def test_review_session_skips_reviewed_turns_and_adds_their_correct_uses_once(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _seed_pattern(store, "perfekt-sein-movement", "Verbs of movement take sein.")
+    _seed_pattern(store, "dative-after-mit", "Mit takes the dative.")
+    focus = ("perfekt-sein-movement", "dative-after-mit")
+    session_id = _session(store, "A", "Eins.", "B", "Zwei.", "C", _SENTENCE, focus=focus)
+    first, second, _third = _learner_ids(store, session_id)
+    _record(store, first, correct_uses=("perfekt-sein-movement", "gone-pattern"))
+    _record(store, second, correct_uses=("perfekt-sein-movement",))
+    fake = FakeChatModel([json.dumps({"mistakes": [], "correct_uses": ["dative-after-mit", "perfekt-sein-movement"]})])
+
+    result = review_session(fake, store, _settings(tmp_path), session_id)
+
+    assert [c.messages[-1]["content"] for c in fake.calls] == [_SENTENCE]
+    assert result.correct_uses == ["perfekt-sein-movement", "dative-after-mit"]
 
 
 # endregion

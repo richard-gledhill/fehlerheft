@@ -1,0 +1,16 @@
+{# What the review of a turn during the session found (FR3.4), under its bubble. ``turn`` and ``group``, the turn's
+   mistakes with their sentence marked. The cards are those of the review page. #}
+{% set sync_on = '#turn-review-%d' % turn.id %}
+<section id="turn-review-{{ turn.id }}" class="turn-review" aria-labelledby="turn-review-title-{{ turn.id }}">
+  <h2 id="turn-review-title-{{ turn.id }}" class="visually-hidden">Review of your turn</h2>
+  <div id="turn-announce-{{ turn.id }}" class="visually-hidden" role="status"></div>
+  {% if group['items'] %}
+  <p class="line said"><span class="line-label">You said</span>
+    <span class="line-text" lang="de">{% for text, marked in group.sentence %}{% if marked %}<mark>{{ text }}</mark>{% else %}{{ text }}{% endif %}{% endfor %}</span></p>
+  <ol class="mistakes">
+    {% for item in group['items'] %}{% include "_mistake.html" %}{% endfor %}
+  </ol>
+  {% else %}
+  <p class="turn-clean muted" role="status">No mistakes found in this turn.</p>
+  {% endif %}
+</section>

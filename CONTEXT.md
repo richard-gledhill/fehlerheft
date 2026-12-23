@@ -65,7 +65,7 @@ _Avoid_: Correction (explicit correction happens only in the review), interrupti
 ### Mistakes and memory
 
 **Review**:
-The analysis after a session in which the review model examines each learner turn's final text and proposes mistakes for the learner to accept or reject.
+The analysis in which the review model examines a learner turn's final text and proposes mistakes for the learner to accept or reject: after a session for every turn, or during it for one turn the learner asks about.
 _Avoid_: Feedback, grading, assessment
 
 **To review**:

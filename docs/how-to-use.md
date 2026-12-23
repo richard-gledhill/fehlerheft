@@ -289,16 +289,32 @@ holds the listening settings.
    simply" restates it in easier German, shown and spoken. "Explain in English" gives a short explanation, text only.
    The answer appears under the conversation. It is not a turn, so it is not stored or reviewed. The help buttons are
    hidden while the partner owes you a reply.
-7. **End the session.** Press "End & review". This ends the session but does not start the review yet: the page shows
+7. **Review a turn (optional).** See [Review a turn during the session](#review-a-turn-during-the-session).
+8. **End the session.** Press "End & review". This ends the session but does not start the review yet: the page shows
    the transcript, where each of your turns is a text box you can still correct and "Save". Then press
    "Start review" (see [Review a session](#review-a-session)).
+
+#### Review a turn during the session
+
+Nothing is marked as wrong while you talk, unless you ask. Under each of your turns, "Review this turn" shows the
+mistakes in it, with the same cards as the [review](#review-a-session): "Accept" or "Reject" each one, and your counts
+change at once. For a typed turn, "Send and review" does both: the partner answers first, then the review appears
+under your turn. For a spoken turn, use the button under it (you can fix the transcript first). Each review takes a
+moment, and a turn you send meanwhile waits for it. If it fails, a message says why and the button stays.
+
+- Both need JavaScript, except that the "Review this turn" button also works without it.
+- They are offered only while the session is active and `review_model` is the same model as `live_model` (the default),
+  because two models would have to share the graphics memory.
+- "Save" with a changed text in "Fix transcript" removes that turn's mistakes, including accepted ones, so you can
+  review it again. "Redo last turn" removes them too.
+- The review after the session does not read a turn again; its mistakes are listed on the review page with the rest.
 
 #### Redo last turn
 
 "Redo last turn" is for when you misspoke or were misheard. It removes your last turn, the partner's reply to it and
 their audio, so you can say it again. A typed turn's text comes back in the box as a draft; a spoken turn is simply
 recorded again. Press it again to go back one more exchange. The browser asks you to confirm first, because **this
-cannot be undone**. The removed turns never reach the review.
+cannot be undone**. The removed turns never reach the review, and any mistakes already found in them are removed.
 
 The button is there while the session is active and you have a turn (it needs JavaScript). It is refused, and nothing
 is removed:
@@ -349,7 +365,8 @@ is cleaned up the next time the app starts. Nothing is ever uploaded: recordings
 ### Review a session
 
 1. **Start the review.** On the transcript page of an ended session press "Start review". The review runs in the
-   background and reads each of your turns (with the partner's turn before it as context) using the review model.
+   background and reads each of your turns (with the partner's turn before it as context) using the review model,
+   except the turns you already [reviewed during the session](#review-a-turn-during-the-session).
    It needs Ollama, like the conversation. A review cannot start while another session is active, and you cannot
    start a new session while a review runs (the two models would compete for GPU memory); Home says so. Once the
    review has started, turns can no longer be edited.
