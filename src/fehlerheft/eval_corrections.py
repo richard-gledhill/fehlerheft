@@ -5,7 +5,7 @@ NFR5 (review time, a proxy: one sentence at a time here) and FR7.1 (the model is
 compared).
 
 The command runs :func:`~fehlerheft.review.review_turn` (no context, patterns or focus) over the German evaluation set
-(``tests/data/corrections_de.toml``) once per candidate model and compares each suggestion with the known mistakes.
+(``languages/de/corrections.toml`` in the package) once per candidate model and compares each suggestion with the known mistakes.
 A suggestion is *matched* when its ``corrected_span`` equals an accepted corrected span of an expected mistake in
 that sentence, or when its ``corrected_sentence`` equals an accepted corrected sentence and its ``original_span``
 overlaps the expected one, or (a wider or narrower span for the same fix) when the two ``original_span`` s overlap
@@ -34,6 +34,7 @@ import tomllib
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
+from importlib import resources
 from pathlib import Path
 from typing import Any
 
@@ -45,8 +46,8 @@ _logger = logging.getLogger(__name__)
 
 # region Constants and types
 
-DEFAULT_DATA_PATH = Path("tests") / "data" / "corrections_de.toml"
-"""Resolved from the current directory: the data file is part of the repository, not of the installed wheel."""
+DEFAULT_DATA_PATH = Path(str(resources.files("fehlerheft.languages").joinpath("de", "corrections.toml")))
+"""The evaluation set shipped in the package, so it is found from any folder."""
 ESTIMATE_TURNS = 20
 """Learner turns used for the review-time estimate (NFR5); an assumption, not a measurement."""
 

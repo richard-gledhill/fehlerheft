@@ -1,13 +1,13 @@
 ---
 title: RFC-005 Repeatable model benchmark
-status: Accepted
+status: Implemented
 owner: Richard Gledhill
 created: 2026-12-24
 updated: 2026-12-24
 links:                   # leave blank any that don't apply
   issue: https://github.com/richard-gledhill/fehlerheft/issues/21
   prd: requirements/speaking-tutor-prd.md
-  rfcs: 
+  rfcs:
   adrs: ADR-002, ADR-005, ADR-010
   supersedes:
   superseded-by:

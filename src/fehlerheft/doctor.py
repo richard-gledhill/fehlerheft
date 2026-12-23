@@ -20,6 +20,7 @@ from pathlib import Path
 import httpx
 import platformdirs
 
+from fehlerheft.benchmark import recording_pairs, recordings_dir
 from fehlerheft.config import DEFAULT_TTS_URL, Settings
 from fehlerheft.languages import LanguageDataError, load_voices
 from fehlerheft.models import DEFAULT_OLLAMA_URL
@@ -351,6 +352,22 @@ def check_offered_voices(
     return results
 
 
+def check_benchmark_recordings(folder: Path) -> CheckResult:
+    """Say whether there are private recordings for ``fehlerheft benchmark`` (FR7.4). Information only, always OK.
+
+    Args:
+        folder: Where the recordings go.
+
+    Returns:
+        OK with the number of usable recordings, or with where they would go.
+    """
+    name = "Benchmark recordings"
+    count = recording_pairs(folder)
+    if count:
+        return CheckResult(name, Status.OK, f"{count} private recording(s) in {folder}")
+    return CheckResult(name, Status.OK, f"none (optional); put NN.<audio> and NN.txt pairs in {folder}")
+
+
 def run_checks(
     client: httpx.Client,
     ollama_url: str = DEFAULT_OLLAMA_URL,
@@ -359,6 +376,7 @@ def run_checks(
     voice_file: Path | None = None,
     piper_command: Callable[[], list[str]] | None = None,
     offered_voices_of: Settings | None = None,
+    recordings: Path | None = None,
 ) -> list[CheckResult]:
     """Run every check in report order.
 
@@ -370,6 +388,7 @@ def run_checks(
         voice_file: Piper voice file to look for; defaults to ``voice_dir/<tts_voice>.onnx`` from the settings.
         piper_command: Returns the TTS server command; defaults to the one ``serve`` runs for the default settings.
         offered_voices_of: Settings whose other offered voices are reported; ``None`` reports none.
+        recordings: Private benchmark recordings folder; defaults to the one of the default settings.
 
     Returns:
         All results; append new checks here.
@@ -382,6 +401,7 @@ def run_checks(
     results.append(check_cuda())
     results.append(check_cuda_dlls())
     results.append(check_whisper_model())
+    results.append(check_benchmark_recordings(recordings or recordings_dir(Settings())))
     results.append(check_voice_file(voice_file or default_voice_file(Settings())))
     if offered_voices_of is not None:
         results.extend(check_offered_voices(offered_voices_of))

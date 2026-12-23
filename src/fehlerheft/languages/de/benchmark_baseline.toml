@@ -1,0 +1,39 @@
+# Baseline figures of `fehlerheft benchmark` (FR7.4): the default models as measured on the reference computer.
+# A figure is only shown beside one measured on the same set of recordings.
+
+hardware = "AMD Ryzen 5 9600X, 64 GB RAM, NVIDIA RTX 5070 Ti 16 GB, Windows 11"
+
+[speech]
+date = "2026-12-19"
+whisper_model = "large-v3-turbo"
+set = "private"
+survived = 14
+total = 23
+wer = 0.118
+warm_median_stt_ms = 131
+source = "docs/development/plan/archive/2026-12-mvp/todo.md, Phase 0 spike results"
+
+[live]
+date = "2026-12-19"
+model = "gemma4:12b"
+whisper_model = "large-v3-turbo"
+# The latency was measured with the private recordings; the GPU memory does not depend on the set.
+set = "private"
+stt_llm_ms = 316
+gpu_memory_gb = 12.8
+source = "docs/development/adr/ADR-005-live-and-review-models.md"
+
+[review]
+# The shipped review prompt (Phase 1 Checkpoint 3), not the Phase 0 table of ADR-005, which measured an earlier prompt.
+date = "2026-12-20"
+model = "gemma4:12b"
+matched = 81
+suggestions = 84
+matched_precision = 0.96
+found = 81
+expected = 86
+recall = 0.94
+false_positives = 0
+correct_sentences = 20
+estimate_s = 20
+source = "docs/development/plan/archive/2026-12-mvp/todo.md, Phase 1 Checkpoint 3"

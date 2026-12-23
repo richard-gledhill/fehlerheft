@@ -1,4 +1,5 @@
-# German correction evaluation set (NFR6, SPEC §7 "Evaluation data").
+# German correction evaluation set (NFR6, SPEC §7 "Evaluation data"), used by eval-corrections and benchmark.
+# benchmark also has Piper speak these sentences, with the original_spans as the bracketed mistakes (spelling left out).
 #
 # NEEDS YOU: drafted by the builder; the owner spot-checks every expected correction before results are trusted.
 #

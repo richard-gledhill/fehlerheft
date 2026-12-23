@@ -158,7 +158,7 @@ def test_load_eval_sentences_invalid_content_raises(tmp_path: Path, text: str) -
 
 
 def test_load_eval_sentences_shipped_data_loads() -> None:
-    path = Path(__file__).parent / "data" / "corrections_de.toml"
+    path = eval_corrections.DEFAULT_DATA_PATH
 
     assert len(load_eval_sentences(path)) >= 65
 
@@ -551,7 +551,7 @@ def test_evaluate_three_sentences_against_real_ollama() -> None:
     name = os.environ.get("FEHLERHEFT_TEST_MODEL")
     if not name:
         pytest.skip("FEHLERHEFT_TEST_MODEL is not set; name an Ollama model already pulled")
-    data = load_eval_sentences(Path(__file__).parent / "data" / "corrections_de.toml")[:3]
+    data = load_eval_sentences(eval_corrections.DEFAULT_DATA_PATH)[:3]
 
     report = evaluate(data, [name])
 
@@ -700,24 +700,16 @@ def test_main_eval_corrections_missing_data_clear_error(tmp_path: Path, capsys: 
     assert "--data" in capsys.readouterr().err
 
 
-def test_main_eval_corrections_default_data_path_resolves_from_repo_root(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.chdir(Path(__file__).parent.parent)
-
-    assert eval_corrections.DEFAULT_DATA_PATH.is_file()
-    assert len(load_eval_sentences(eval_corrections.DEFAULT_DATA_PATH)) >= 65
-
-
-def test_main_eval_corrections_default_data_path_other_cwd_exits_two(
+def test_main_eval_corrections_default_data_path_is_the_packaged_set(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    chat = _patch_chat(monkeypatch, [_reply()] * 200)
     monkeypatch.chdir(tmp_path)
 
     code = cli.main(["eval-corrections", "--model", "m"])
 
-    assert code == 2
-    assert "Run from the repository root or pass --data" in capsys.readouterr().err
+    assert code == 0
+    assert len(chat.calls) == len(load_eval_sentences(eval_corrections.DEFAULT_DATA_PATH)) >= 65
 
 
 # endregion

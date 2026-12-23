@@ -1,26 +1,24 @@
-"""Schema checks for the German correction evaluation set, ``tests/data/corrections_de.toml``.
+"""Schema checks for the German correction evaluation set, ``languages/de/corrections.toml``.
 
-Covers: NFR6, FR3.1 (partial)
+Covers: NFR6, FR3.1 (partial), FR7.4
 """
 
 from __future__ import annotations
 
 from collections import Counter
-from pathlib import Path
 
 import pytest
 
-from fehlerheft.eval_corrections import EvalSentence, load_eval_sentences
+from fehlerheft.eval_corrections import DEFAULT_DATA_PATH, EvalSentence, load_eval_sentences
 from fehlerheft.languages import load_categories
 
 # region Test helpers
 
-DATA_FILE = Path(__file__).parent / "data" / "corrections_de.toml"
 LEVELS = {"A1", "A2"}
 MIN_WITH_MISTAKES = 50
 MIN_CORRECT = 15
 
-SENTENCES = load_eval_sentences(DATA_FILE)
+SENTENCES = load_eval_sentences(DEFAULT_DATA_PATH)
 WITH_MISTAKES = [item for item in SENTENCES if item.mistakes]
 CORRECT = [item for item in SENTENCES if not item.mistakes]
 

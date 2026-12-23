@@ -79,6 +79,7 @@ ag-04, vo-01 and ok-02 (false positive) wrong; ok-08 debatable.
 ## Confirmation
 Rerun `eval-live` and `eval-corrections` when a model default changes or a new candidate appears. Revisit if Phase 1
 real sessions show review recall problems (switch review to gemma4:26b) or if live latency with TTS exceeds NFR3.
+`fehlerheft benchmark` ([RFC-005](../rfcs/RFC-005-model-benchmark.md)) measures the same against these figures.
 
 ## Options in detail
 ### gemma4:26b for review

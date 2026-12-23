@@ -110,6 +110,14 @@ class ModelResult:
     problems: list[str] = field(default_factory=list)
 
     @property
+    def offloaded_share(self) -> float | None:
+        """Share of the model on the GPU when Ollama says part of it is on the CPU; otherwise ``None``."""
+        size, vram = self.ollama_size_gb, self.ollama_vram_gb
+        if size is None or vram is None or vram >= size * _FULL_GPU_SHARE:
+            return None
+        return vram / size
+
+    @property
     def fits_budget(self) -> bool | None:
         """Whether the GPU's memory in use (Whisper plus this model) is within 16 GB; ``None`` without data."""
         return None if self.gpu is None else self.gpu.used_mb <= GPU_BUDGET_MB
@@ -371,9 +379,9 @@ def _format_ollama_memory(r: ModelResult) -> list[str]:
         f"  Ollama memory for the model: total {gb(r.ollama_size_gb)}, on GPU (size_vram) {gb(r.ollama_vram_gb)}; "
         f"size on disk {gb(r.disk_gb)}"
     ]
-    size, vram = r.ollama_size_gb, r.ollama_vram_gb
-    if size is not None and vram is not None and vram < size * _FULL_GPU_SHARE:
-        lines.append(f"  partly on the CPU: {vram / size * 100:.0f}% of the model is on the GPU")
+    size = r.ollama_size_gb
+    if (share := r.offloaded_share) is not None:
+        lines.append(f"  partly on the CPU: {share * 100:.0f}% of the model is on the GPU")
     if size is not None and r.disk_gb is not None and size < r.disk_gb * _LOW_SHARE_OF_DISK:
         lines.append(
             "  Ollama's figure is below the model's size on disk and probably too low: trust the nvidia-smi line"
