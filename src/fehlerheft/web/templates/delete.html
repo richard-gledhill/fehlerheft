@@ -16,7 +16,7 @@
       <legend>Keep this session's pattern counts?</legend>
       <p class="muted">It added {{ uses.mistakes }} accepted mistake{{ '' if uses.mistakes == 1 else 's' }} and {{ uses.correct }} correct use{{ '' if uses.correct == 1 else 's' }}.</p>
       <label><input type="radio" name="counts" value="keep" required>
-        <span>Keep the counts<span class="hint">They still count and steer your next conversations. The patterns keep their description and correct example, but lose the examples from this session.</span></span></label>
+        <span>Keep the counts<span class="hint">They still count and steer your next conversations. Your own examples from this session go, but a pattern keeps its correct example, which may be a corrected sentence of yours.</span></span></label>
       <label><input type="radio" name="counts" value="remove" required>
         <span>Remove the counts<span class="hint">As if the session never happened. A pattern may lose or gain mastery, and one found in no other session is removed.</span></span></label>
     </fieldset>

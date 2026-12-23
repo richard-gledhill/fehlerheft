@@ -432,9 +432,10 @@ def test_delete_session_keep_counts_still_removes_unused_pattern(tmp_path: Path)
     assert store.list_patterns() == []
 
 
-def test_migrate_pattern_uses_kept_when_table_is_made_again(tmp_path: Path) -> None:
+@pytest.mark.parametrize("version", [1, 4])
+def test_migrate_pattern_uses_kept_when_table_is_made_again(tmp_path: Path, version: int) -> None:
     path = tmp_path / "data" / "old.db"
-    _database_at_version(path, 4, 1.0)
+    _database_at_version(path, version, 1.0)
     rows = [(3, 1, "p", 0, 1, "2026-12-01"), (7, 1, "p", 1, None, "2026-12-02")]
     with sqlite3.connect(path) as conn:
         conn.execute(

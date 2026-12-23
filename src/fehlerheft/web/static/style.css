@@ -372,7 +372,7 @@
 .delete-counts label { display: flex; align-items: flex-start; gap: 0.75rem; padding: 0.75rem 1rem; margin-top: 0.5rem;
   border: 1px solid var(--line); border-radius: var(--radius); cursor: pointer; }
 .delete-counts label:has(:checked) { border-color: var(--accent); background: var(--accent-soft); }
-.delete-counts .hint { display: block; color: var(--text-2); font-size: 0.875rem; }
+.delete-counts .hint { display: block; color: var(--text-2); font-weight: normal; font-size: 0.875rem; }
 .delete-counts input { margin-top: 0.3rem; accent-color: var(--accent); }
 
 @media (max-width: 600px) {
