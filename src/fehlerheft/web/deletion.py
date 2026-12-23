@@ -60,7 +60,8 @@ def delete_session(request: Request, session_id: int, stamp: Annotated[str, Form
         msg = "That request did not say which session to delete, so nothing was deleted. Reload the page."
         raise Refusal(422, msg)
     store.deletable_session(session_id, stamp=stamp)  # an unknown session is a 404, not a busy one
-    with request.app.state.in_flight.deleting(session_id), request.app.state.review_lock:
+    # The lock is released last: a new session, which takes it too, can get this id and must not find it held.
+    with request.app.state.review_lock, request.app.state.in_flight.deleting(session_id):
         # Checked again where no review can start, so a refused request deletes no audio.
         store.deletable_session(session_id, stamp=stamp)
         try:

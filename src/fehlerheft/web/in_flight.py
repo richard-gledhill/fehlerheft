@@ -1,7 +1,7 @@
 """Keeps Redo and session deletion apart from the requests still making a session's turns or audio (FR2, NFR8).
 
-A turn (its upload and transcription included), a retry and a help request count as in flight for their session from
-start to end. They may overlap each other, but not a Redo or a deletion of the session, which would delete turns under
+The opening line, a turn (its upload and transcription included), a retry and a help request count as in flight for
+their session from start to end. They may overlap each other, but not a Redo or a deletion of the session, which would delete turns under
 them. The guard lives in this process, which is enough because one server process owns the database.
 """
 

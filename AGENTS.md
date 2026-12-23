@@ -185,7 +185,7 @@ Exist now (the MVP's Phases 0 to 2, and the work since):
   commands use it too. See below.
 - **`audio`**: session-scoped audio files: `save_upload` (size limit, container sniffing, atomic write),
   `path_for` (name and containment checks), `delete_session_audio` (both folders of a deleted
-  session), `finish_session` (deletes the working folder under `cache_dir`, first the learner's
+  session), `finish_session` (deletes the working folder under `cache_dir`, first moving the learner's
   recordings to the data folder if the learner keeps them) and `clean_orphans` (at app start).
 - **`review`**: `review_turn` analyses one learner turn (with the partner's turn before it as context) into structured
   `Mistake` records with pattern keys, and may answer "no mistakes"; `review_session` runs every learner turn and

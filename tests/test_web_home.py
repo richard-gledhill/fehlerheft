@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 
 from fehlerheft import config, languages, services, web
 from fehlerheft.languages import LEVELS, load_scenarios
-from fehlerheft.store import NewPattern, ProposedMistake, ReviewResult, Store
+from fehlerheft.store import NewPattern, ProposedMistake, ReviewResult, SessionCounts, Store
 
 # region Test helpers
 
@@ -531,6 +531,21 @@ def test_focus_patterns_empty_says_so(rig: Rig) -> None:
 
     assert "None yet." in page
     assert "No focus patterns to steer toward yet." in page
+
+
+def test_recent_sessions_deleted_while_page_is_made_left_out(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    gone, kept = _session(rig.store, "ended"), _session(rig.store, "ended")
+    real = rig.store.session_counts
+
+    def counts_after_deletion() -> dict[int, SessionCounts]:
+        return {key: count for key, count in real().items() if key != gone}
+
+    monkeypatch.setattr(rig.store, "session_counts", counts_after_deletion)
+
+    page = rig.page()
+
+    assert f">Session {kept}</a>" in page
+    assert f">Session {gone}</a>" not in page
 
 
 def test_active_session_offers_continue(rig: Rig) -> None:

@@ -152,11 +152,13 @@ def _greeting(hour: int) -> str:
 
 
 def _rows(request: Request, sessions: list[Session]) -> list[_SessionRow]:
-    counts = store_of(request).session_counts()  # read after the sessions, so it covers all of them
+    counts = store_of(request).session_counts()
     titles = {s.key: s.title for s in scenarios_of(request)}
     rows = []
     for session in sessions:
-        count = counts[session.id]
+        count = counts.get(session.id)
+        if count is None:  # deleted since the sessions were read
+            continue
         on_transcript = session.status in ("active", "ended")
         rows.append(
             _SessionRow(

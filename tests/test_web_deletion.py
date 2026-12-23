@@ -5,14 +5,16 @@ Covers: FR4, FR4.1, NFR1, NFR8
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import pytest
-from fakes import FakeChatModel
+from fakes import FakeChatModel, FakeSynthesizer
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx import Response
@@ -239,6 +241,49 @@ def test_delete_session_with_request_in_flight_is_409(rig: Rig) -> None:
     assert "was not deleted" in response.text
     assert all(f.exists() for f in files)
     assert rig.delete(session_id).status_code == 303
+
+
+@pytest.mark.parametrize("stage", ["model", "synthesizer"])
+def test_delete_session_during_opening_line_is_409(rig: Rig, stage: str) -> None:
+    refused: list[Response] = []
+
+    def end_and_delete(*_: Any) -> None:
+        session = rig.store.active_session()
+        assert session is not None
+        rig.store.end_session(session.id)
+        refused.append(rig.delete(session.id))
+
+    synthesizer = FakeSynthesizer()
+    rig.app.state.synthesizer = synthesizer
+    if stage == "model":
+        rig.model.before_reply = end_and_delete
+    else:
+        synthesizer.on_call = end_and_delete
+    rig.model.queue("Hallo!")
+
+    rig.client.post("/sessions", data={"level": "A2"}, headers=ORIGIN)
+
+    assert [r.status_code for r in refused] == [409]
+    (session,) = rig.store.list_sessions()
+    assert rig.delete(session.id).status_code == 303  # allowed again once the opening line is done
+
+
+def test_delete_session_releases_id_before_new_session_can_start(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    session_id = rig.session()
+    in_flight = rig.app.state.in_flight
+    locked: list[bool] = []
+    real = in_flight.deleting
+
+    @contextlib.contextmanager
+    def spy(held_id: int) -> Iterator[None]:
+        with real(held_id):
+            yield
+        locked.append(rig.app.state.review_lock.locked())
+
+    monkeypatch.setattr(in_flight, "deleting", spy)
+
+    assert rig.delete(session_id).status_code == 303
+    assert locked == [True]
 
 
 def test_delete_session_holds_off_reviews(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
