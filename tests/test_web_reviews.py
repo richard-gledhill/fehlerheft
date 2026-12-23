@@ -1047,25 +1047,6 @@ def test_decide_mistake_unknown_is_404(rig: Rig) -> None:
 # region GET /patterns
 
 
-def test_patterns_page_shows_category_totals_and_pattern_rows(rig: Rig) -> None:
-    _seed_pattern(rig.store, "alpha", wrong=2)
-    _seed_pattern(rig.store, "beta", wrong=1)
-
-    page = rig.client.get("/patterns").text
-
-    assert "<td>3</td>" in page  # the category total
-    assert "Description of alpha." in page
-    assert "Beispiel beta." in page
-    assert page.index("alpha") < page.index("beta")  # most wrong first
-    assert "Not yet" in page
-
-
-def test_patterns_page_empty_says_so(rig: Rig) -> None:
-    page = rig.client.get("/patterns").text
-
-    assert "Nothing yet" in page
-
-
 def test_patterns_page_shows_mastered(rig: Rig) -> None:
     _seed_pattern(rig.store, "alpha")
     for _ in range(3):
@@ -1075,7 +1056,7 @@ def test_patterns_page_shows_mastered(rig: Rig) -> None:
 
     page = rig.client.get("/patterns").text
 
-    assert "<td>Yes</td>" in page
+    assert page.count("Mastered</span>") == 1
 
 
 # endregion

@@ -1,4 +1,4 @@
-"""Review routes: run the review, decide on its mistakes, show the patterns (FR3, FR3.2, FR4, FR4.2, NFR4, NFR5).
+"""Review routes: run the review and decide on its mistakes (FR3, FR3.2, FR4, FR4.2, NFR4, NFR5).
 
 ``POST /sessions/{id}/review`` marks the session ``reviewing`` and hands the review to a runner (a background thread
 in the app, a synchronous call in tests). The review page polls with HTMX until the session is ``reviewed`` or
@@ -21,11 +21,20 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from fehlerheft import audio, review, services
 from fehlerheft.config import Settings
-from fehlerheft.languages import LanguageDataError, load_categories, load_scenarios
+from fehlerheft.languages import LanguageDataError, load_scenarios
 from fehlerheft.memory import top_focus_patterns
 from fehlerheft.models import ChatModel, ModelError
 from fehlerheft.store import ConflictError, Mistake, Session, SessionStatus, Store, StoreError, Turn
-from fehlerheft.web.common import Refusal, format_local, is_htmx, render, settings_of, store_of
+from fehlerheft.web.common import (
+    Refusal,
+    category_names,
+    format_local,
+    is_htmx,
+    render,
+    settings_of,
+    store_of,
+)
+from fehlerheft.web.marking import correction_spans, pieces
 
 __all__ = ["ReviewRunner", "router", "thread_runner"]
 
@@ -151,19 +160,6 @@ def decide_mistake(request: Request, mistake_id: int, status: Annotated[str, For
     return render(request, "_decision.html", {**context, "group": group, "item": item, "oob": True})
 
 
-@router.get("/patterns", response_class=HTMLResponse, name="show_patterns")
-def show_patterns(request: Request) -> Response:
-    """Show accepted mistakes per category, then every pattern with its counts and whether it is mastered."""
-    store = store_of(request)
-    names = _category_names(request)
-    totals = sorted(
-        ((names.get(key, key), count) for key, count in store.category_counts().items()), key=lambda t: (-t[1], t[0])
-    )
-    patterns = sorted(store.list_patterns(accepted_only=True), key=lambda p: (-p.times_wrong, p.pattern_key))
-    rows = [{"pattern": p, "category_name": names.get(p.category_key, p.category_key)} for p in patterns]
-    return render(request, "patterns.html", {"totals": totals, "patterns": rows})
-
-
 # endregion
 
 # region Helpers
@@ -213,15 +209,6 @@ def _fail(store: Store, session_id: int, reason: str) -> None:
         _logger.exception("Could not mark session %s as review_failed", session_id)
 
 
-def _category_names(request: Request) -> dict[str, str]:
-    settings = settings_of(request)
-    try:
-        return {c.key: c.name for c in load_categories(settings.language, settings.language_override_dir)}
-    except LanguageDataError:
-        _logger.exception("Cannot load the categories; showing their keys")
-        return {}
-
-
 def _review_context(request: Request, session: Session) -> dict[str, Any]:
     """Everything the review page and its out-of-band updates show for a session."""
     store = store_of(request)
@@ -250,14 +237,8 @@ def _review_context(request: Request, session: Session) -> dict[str, Any]:
     }
 
 
-def _first_difference(one: str, other: str) -> int:
-    """The index of the first character at which the two texts differ."""
-    pairs = enumerate(zip(one, other, strict=False))
-    return next((i for i, (a, b) in pairs if a != b), min(len(one), len(other)))
-
-
 def _groups(request: Request, turns: dict[int, Turn], mistakes: list[Mistake], recurring: set[str]) -> list[_Group]:
-    names = _category_names(request)
+    names = category_names(request)
     patterns = {p.pattern_key: p.description_en for p in store_of(request).list_patterns()}
     by_turn: dict[int, list[Mistake]] = {}
     for mistake in mistakes:  # already in turn order
@@ -268,60 +249,21 @@ def _groups(request: Request, turns: dict[int, Turn], mistakes: list[Mistake], r
         spans = []
         items = []
         for mistake in found:
-            anchor = _first_difference(sentence, mistake.corrected_sentence)
-            start = _locate(sentence, mistake.original_span, anchor, mistake)
-            if start is not None:
-                spans.append((start, start + len(mistake.original_span)))
-                anchor = start
-            fixed_at = _locate(mistake.corrected_sentence, mistake.corrected_span, anchor)
-            fixed = [] if fixed_at is None else [(fixed_at, fixed_at + len(mistake.corrected_span))]
+            said, fix = correction_spans(sentence, mistake)
+            if said:
+                spans.append(said)
             items.append(
                 _MistakeView(
                     mistake,
                     names.get(mistake.category_key, mistake.category_key),
                     patterns.get(mistake.pattern_key, mistake.pattern_key),
                     mistake.pattern_key in recurring,
-                    start is not None,
-                    _pieces(mistake.corrected_sentence, fixed),
+                    said is not None,
+                    pieces(mistake.corrected_sentence, [fix] if fix else []),
                 )
             )
-        groups.append(_Group(_pieces(sentence, spans), items))
+        groups.append(_Group(pieces(sentence, spans), items))
     return groups
-
-
-def _locate(text: str, span: str, anchor: int, mistake: Mistake | None = None) -> int | None:
-    """Where ``span`` is in ``text``, or ``None``. The same words may occur more than once.
-
-    Given the ``mistake``, an occurrence whose replacement gives its corrected sentence wins; otherwise the one
-    nearest to ``anchor``, the place where the sentence and its correction start to differ.
-    """
-    if not span:
-        return None
-    starts = [i for i in range(len(text)) if text.startswith(span, i)]
-    if not starts:
-        return None
-    if mistake is not None:
-        for i in starts:
-            if text[:i] + mistake.corrected_span + text[i + len(span) :] == mistake.corrected_sentence:
-                return i
-    return min(starts, key=lambda i: max(i - anchor, anchor - i - len(span), 0))
-
-
-def _pieces(text: str, spans: list[tuple[int, int]]) -> tuple[tuple[str, bool], ...]:
-    """Split ``text`` into unmarked and marked pieces; overlapping spans become one."""
-    pieces: list[tuple[str, bool]] = []
-    done = 0
-    merged: list[tuple[int, int]] = []
-    for start, end in sorted(spans):
-        if merged and start < merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
-        else:
-            merged.append((start, end))
-    for start, end in merged:
-        pieces += [(text[done:start], False), (text[start:end], True)]
-        done = end
-    pieces.append((text[done:], False))
-    return tuple(piece for piece in pieces if piece[0])
 
 
 def _recordings(request: Request, session_id: int, turns: list[Turn]) -> str:
