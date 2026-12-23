@@ -1,0 +1,12 @@
+{# The controls of an audio element without native controls; ptt.js drives them. The button names its audio with
+   data-audio, so the two may sit anywhere in the page. Usage:
+   {% from "_player.html" import player, progress %} #}
+{% from "_icons.html" import icon %}
+
+{% macro player(audio_id, label) -%}
+<button type="button" class="replay" data-audio="{{ audio_id }}" data-label="{{ label }}">{{ icon('play', 'replay-play') }}{{ icon('pause', 'replay-pause') }}<span class="replay-label">{{ label }}</span></button>
+{%- endmacro %}
+
+{% macro progress(audio_id) -%}
+<div class="bubble-progress" data-progress="{{ audio_id }}" aria-hidden="true" hidden><span class="progress-now">0:00</span><progress class="progress" max="1" value="0"></progress><span class="progress-total"></span></div>
+{%- endmacro %}

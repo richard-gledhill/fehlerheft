@@ -357,29 +357,140 @@
 
 /* ==== conversation ========================================================================================== */
 
-.focus-nav { display: flex; align-items: center; gap: 1.25rem; padding: 0.5rem 1.25rem; background: var(--surface);
-  border-bottom: 1px solid var(--line); }
-.focus-nav .theme-button { margin: 0 0 0 auto; }
+/* A header instead of the sidebar. */
+.conv-header { position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1rem;
+  padding: 0.75rem clamp(0.75rem, 2vw, 1.75rem); background: var(--surface); border-bottom: 1px solid var(--line); }
+.conv-title { flex: 1; min-width: 10rem; }
+.conv-title h1 { margin: 0; font-size: 1.25rem; }
+.conv-title p { margin: 0; font-size: 0.85rem; }
+.conv-actions { display: flex; align-items: center; gap: 0.75rem; margin-left: auto; }
+.conv-actions form { margin: 0; }
+.conv-time { min-height: var(--control); padding-inline: 0.9rem; font-size: 0.95rem; font-variant-numeric: tabular-nums; }
+.content.conversation-page { padding: 1.5rem clamp(0.75rem, 3vw, 2.5rem) 0; }
+/* A message is seen wherever the learner has scrolled to. */
+.conversation-page #flash { position: sticky; top: 5rem; z-index: 4; }
+.conversation-page #flash .error { margin: 0 0 0.75rem; padding: 0.6rem 0.9rem; border: 1px solid var(--warn-line);
+  border-radius: var(--radius-s); background: var(--warn-soft); color: var(--warn-text); }
+/* A focused control is not scrolled to a place behind the header or the composer. */
+html:has(.dock) { scroll-padding: 5.5rem 0 16rem; }
 
-.turns { list-style: none; padding: 0; }
-.turn { margin: 0.5rem 0; padding: 0.6rem 0.8rem; border-radius: var(--radius-s); background: var(--surface);
-  border: 1px solid var(--line); }
-.turn.partner { background: var(--accent-soft); color: var(--text); }
-.who { font-weight: 600; }
-.help { background: var(--surface); color: var(--text); border: 1px solid var(--line-strong); padding: 0.6rem 0.8rem;
-  border-radius: var(--radius-s); }
-.help-buttons { display: flex; flex-wrap: wrap; gap: 0.25rem; }
-.ptt .hint { margin: 0.25rem 0; font-size: 0.9rem; color: var(--text-3); }
-#ptt-button { touch-action: none; user-select: none; }
-#ptt-button[aria-pressed="true"] { background: var(--warn-text); border-color: var(--warn-text); color: var(--surface); }
+.conv-layout { display: grid; grid-template-columns: minmax(0, 1fr) 19rem; gap: 2rem; align-items: start; }
+#conversation { display: flex; flex-direction: column; justify-self: center; width: 100%; max-width: 48rem; min-width: 0;
+  min-height: calc(100vh - 7rem); min-height: calc(100dvh - 7rem); }
+.turns { list-style: none; margin: 0; padding: 0; }
+.turn .bubble { max-width: 100%; overflow-wrap: anywhere; }
+.turn .bubble-column { min-width: 0; gap: 0.35rem; }
+.from-learner .bubble-column:has(textarea) { width: 80%; }
+.from-learner .bubble:has(textarea) { align-self: stretch; }
+.turn.is-playing .avatar { background: var(--accent); color: var(--on-accent); }
+.turn.partner.is-playing .bubble { border-color: var(--accent); }
+.turn .bubble-progress { min-width: min(20rem, 60vw); }
+.heard { margin: 0; color: var(--text-3); font-size: 0.85rem; }
+
+/* The quiet buttons under a bubble. */
+.replay, .fix summary, .show-text { display: inline-flex; align-items: center; gap: 0.4rem; min-height: var(--control);
+  margin: 0; padding: 0 0.7rem; border: 1px solid transparent; border-radius: var(--radius-s); background: transparent;
+  color: var(--text-3); font-size: 0.9rem; font-weight: 600; cursor: pointer; }
+.replay:hover, .fix summary:hover, .show-text:hover { background: var(--fill); color: var(--text); }
+.replay .icon, .fix summary .icon { width: 1rem; height: 1rem; }
+.replay-pause, .replay.is-playing .replay-play { display: none; }
+.replay.is-playing .replay-pause { display: inline; }
+.fix summary { list-style: none; }
+.fix summary::-webkit-details-marker { display: none; }
+.fix[open] { flex-basis: 100%; }
+.fix[open] summary { margin-left: auto; width: fit-content; }
+.edit-form { width: 100%; min-width: min(18rem, 60vw); font-size: 1rem; }
+.edit-form label { font-size: 0.85rem; }
+.edit-form textarea { display: block; resize: vertical; field-sizing: content; min-height: 4.5rem; }
+.edit-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-top: 0.5rem; }
+
+.timing { margin-bottom: 1rem; color: var(--text-3); font-size: 0.85rem; }
+.timing summary { min-height: var(--control); align-content: center; cursor: pointer; }
+.ended-card { margin-bottom: 1.5rem; }
+.ended-card p { margin-top: 0; }
+.help-card { margin-bottom: 1rem; padding: 1rem 1.25rem; }
+.help-card .help { margin: 0; white-space: pre-line; }
+.help-card .bubble-progress { margin-bottom: 0.25rem; }
+
+/* The docked composer: in the flow, so the last turn ends above it, and stuck to the bottom while reading back. */
+.dock { position: sticky; bottom: 0; z-index: 2; margin-top: auto; padding: 0.5rem 0 0.75rem; background: var(--ground); }
+.composer { padding: 0.9rem 1rem 0.6rem; background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--radius-l); box-shadow: var(--shadow-lift); }
+.composer .error, .composer .notice { margin: 0 0 0.75rem; }
+.retry { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; margin-bottom: 0.75rem; }
+.retry p { margin: 0; }
+.composer-chips { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.75rem; }
+.composer-chips:not(:has(button)) { display: none; }
+.help-buttons { display: contents; }
+.help-buttons form { margin: 0; }
+.composer-row { display: flex; align-items: center; gap: 1rem; }
+.typed { display: flex; flex: 1; align-items: center; gap: 0.25rem; min-width: 0; margin: 0; padding: 0.25rem;
+  border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface-2); }
+.typed input[type="text"] { flex: 1; min-width: 0; min-height: var(--control); border: 0; background: transparent; }
+.typed .btn { flex: none; background: var(--fill); border-color: transparent; }
+#ptt-button { flex: none; width: 4rem; height: 4rem; margin: 0 0.3rem 0 0; padding: 0; border-radius: 50%;
+  background: var(--accent); border-color: var(--accent); color: var(--on-accent); box-shadow: 0 0 0 5px var(--accent-soft);
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+#ptt-button .icon { width: 1.6rem; height: 1.6rem; }
+#ptt-button[aria-pressed="true"] { background: var(--warn-text); border-color: var(--warn-text); color: var(--surface);
+  box-shadow: 0 0 0 7px var(--warn-line); }
+.composer-hint { margin: 0.6rem 0 0; color: var(--text-3); font-size: 0.85rem; text-align: center; }
+.composer-hint:has(> [role="status"]:not([hidden])) .ptt-help { display: none; }
+.composer-hint kbd { padding: 0.05rem 0.45rem; border: 1px solid var(--line-strong); border-bottom-width: 2px;
+  border-radius: 6px; font: inherit; font-weight: 600; color: var(--text); }
 .recording { color: var(--warn-text); font-weight: 600; }
 
-/* Listening practice: "Hide partner text" hides the words; each reply has its own "Show text" button. */
-.show-text { display: none; }
+.conv-side { position: sticky; top: 6rem; display: flex; flex-direction: column; gap: 1rem; max-height: calc(100vh - 7rem);
+  overflow-y: auto; padding-bottom: 1rem; }
+.conv-side .card { flex: none; padding: 1.25rem 1.5rem; }
+.conv-side h2 { font-size: 1.05rem; }
+.steering { margin: 0; padding-left: 1rem; }
+.steering li::marker { color: var(--accent); }
+.steering li + li { margin-top: 0.75rem; }
+.steering p { margin: 0; overflow-wrap: anywhere; }
+.steering-name { font-weight: 600; }
+.steering-note { margin-bottom: 0; padding-top: 0.75rem; border-top: 1px solid var(--line-soft); font-size: 0.85rem; }
+.speed-head, .speed-scale { display: flex; justify-content: space-between; gap: 1rem; }
+.speed-head output { font-weight: 700; }
+.speed input { width: 100%; min-height: var(--control); margin: 0; }
+.speed-scale { color: var(--text-3); font-size: 0.75rem; }
+.conv-privacy { display: flex; gap: 0.75rem; margin: 0; padding: 0 0.5rem; color: var(--text-3); font-size: 0.8rem; }
+
+/* Listening practice: "Show partner text" off hides the words; each reply has its own "Show text" button. */
+.show-text, .hidden-note { display: none; }
 .hide-partner-text .turn.partner .partner-text { display: none; }
-.hide-partner-text .turn.partner .show-text { display: inline; }
+.hide-partner-text .turn.partner .hidden-note { display: inline; color: var(--text-3); font-style: italic; }
+.hide-partner-text .turn.partner .show-text { display: inline-flex; }
 .hide-partner-text .turn.partner.text-shown .partner-text { display: inline; }
-.hide-partner-text .turn.partner.text-shown .show-text { display: none; }
+.hide-partner-text .turn.partner.text-shown :is(.show-text, .hidden-note) { display: none; }
+
+@media (max-width: 900px) {
+  .conv-layout { grid-template-columns: minmax(0, 1fr); }
+  .conv-side { position: static; max-height: none; width: 100%; max-width: 48rem; justify-self: center; }
+}
+
+@media (max-width: 600px) {
+  .conv-header { position: static; }
+  .conversation-page #flash { top: 0; }
+  html:has(.dock) { scroll-padding-top: 0.5rem; }
+  .conv-actions { width: 100%; justify-content: flex-end; }
+  .turn.bubble-row { gap: 0.5rem; }
+  .turn .bubble-column { max-width: 88%; }
+  .turn .avatar { width: 1.75rem; height: 1.75rem; }
+  .bubble { font-size: 1rem; }
+  .composer { padding: 0.6rem 0.6rem 0.4rem; }
+  .composer-chips { gap: 0.35rem; margin-bottom: 0.5rem; }
+  .composer-chips .chip-filter { padding-inline: 0.7rem; font-size: 0.8rem; }
+  .composer-row { gap: 0.75rem; }
+  #ptt-button { width: 3.5rem; height: 3.5rem; }
+  .composer-hint { margin-top: 0.4rem; font-size: 0.75rem; }
+}
+
+/* A low window (a phone on its side) has no room to keep the composer in front of the transcript. */
+@media (max-height: 540px) {
+  .dock, .conv-header, .conv-side { position: static; max-height: none; }
+  html:has(.dock) { scroll-padding: 0; }
+}
 
 /* ==== review ================================================================================================ */
 

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+from datetime import datetime, timedelta
 from typing import Annotated, BinaryIO
 
 from fastapi import APIRouter, File, Form, Request, Response, UploadFile
@@ -22,8 +23,8 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fehlerheft import audio, memory, tutor
 from fehlerheft.languages import LEVELS, LanguageDataError, Scenario, load_scenarios
 from fehlerheft.models import ModelError
-from fehlerheft.store import ConflictError, Session, Turn
-from fehlerheft.web.common import FRAGMENT_HEADER, Refusal, is_htmx, render, settings_of, store_of
+from fehlerheft.store import ConflictError, Mistake, Pattern, Session, Store, Turn
+from fehlerheft.web.common import FRAGMENT_HEADER, Refusal, format_local, is_htmx, render, settings_of, store_of
 from fehlerheft.web.media import timing_summary
 
 __all__ = ["MAX_TURN_CHARS", "SLOW_LENGTH_SCALE", "router", "scenarios_of"]
@@ -153,13 +154,14 @@ def edit_turn(request: Request, turn_id: int, text: Annotated[str, Form()] = "")
     """
     store = store_of(request)
     turn = store.get_turn(turn_id)
-    editable = store.get_session(turn.session_id).status in _EDITABLE
+    status = store.get_session(turn.session_id).status
+    editable, active = status in _EDITABLE, status == "active"
     cleaned = text.strip()
     if problem := _turn_problem(cleaned):
         return render(
             request,
             "_turn.html",
-            {"turn": turn, "editable": editable, "error": problem},
+            {"turn": turn, "editable": editable, "active": active, "error": problem},
             422,
             headers=FRAGMENT_HEADER,
         )
@@ -169,7 +171,7 @@ def edit_turn(request: Request, turn_id: int, text: Annotated[str, Form()] = "")
         return render(
             request, "_turn.html", {"turn": turn, "editable": False, "error": str(error)}, 409, headers=FRAGMENT_HEADER
         )
-    return render(request, "_turn.html", {"turn": updated, "editable": True, "saved": True})
+    return render(request, "_turn.html", {"turn": updated, "editable": True, "active": active, "saved": True})
 
 
 @router.post("/sessions/{session_id}/help/{kind}", response_class=HTMLResponse, name="help")
@@ -320,7 +322,7 @@ def _answer(request: Request, session: Session) -> tuple[str | None, str | None]
         raise Refusal(409, msg)
     scenario = _scenario_of(request, session)
     profile = store.get_profile()
-    focus = [p for p in (store.get_pattern(k) for k in store.session_focus(session.id)) if p is not None]
+    focus = _focus_patterns(store, session.id)
     prompt = tutor.build_system_prompt(session.level, scenario, profile.recasts_enabled, focus)
     settings = settings_of(request)
     chat_model = request.app.state.chat_model
@@ -486,7 +488,34 @@ def _session_page(
     if is_htmx(request) and not full_page:
         headers = FRAGMENT_HEADER if error else None
         return render(request, "_conversation.html", context, status, headers=headers)
-    return render(request, "session.html", context, status)
+    return render(request, "session.html", {**context, **_page_context(request, session)}, status)
+
+
+def _page_context(request: Request, session: Session) -> dict[str, object]:
+    """What only the whole page shows: the header's times and the side panel's focus patterns."""
+    store = store_of(request)
+    patterns = _focus_patterns(store, session.id)
+    latest: dict[str, Mistake] = store.latest_accepted_mistakes(p.pattern_key for p in patterns)
+    started = datetime.fromisoformat(session.started_at)
+    ended = None if session.ended_at is None else datetime.fromisoformat(session.ended_at)
+    return {
+        "focus": [(p, latest.get(p.pattern_key)) for p in patterns],
+        "started": format_local(request, started, with_time=True),
+        "started_ms": round(started.timestamp() * 1000),
+        "ended_ms": None if ended is None else round(ended.timestamp() * 1000),
+        "elapsed": _duration((ended or request.app.state.clock()) - started),
+    }
+
+
+def _focus_patterns(store: Store, session_id: int) -> list[Pattern]:
+    return [p for p in (store.get_pattern(k) for k in store.session_focus(session_id)) if p is not None]
+
+
+def _duration(elapsed: timedelta) -> str:
+    """``04:12``, or ``1:04:12`` from an hour on; ptt.js counts on in the same form."""
+    minutes, seconds = divmod(max(0, int(elapsed.total_seconds())), 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}:{minutes:02}:{seconds:02}" if hours else f"{minutes:02}:{seconds:02}"
 
 
 def _newest_partner_turn(turns: list[Turn]) -> int | None:

@@ -9,6 +9,7 @@ import re
 import shutil
 import threading
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
@@ -21,7 +22,7 @@ from httpx import Response
 from fehlerheft import audio, config, web
 from fehlerheft.audio import AudioDirs, AudioError
 from fehlerheft.models import ModelError, Transcription
-from fehlerheft.store import Store
+from fehlerheft.store import NewPattern, ProposedMistake, ReviewResult, Store
 from fehlerheft.web.sessions import MAX_TURN_CHARS
 
 # region Test helpers
@@ -698,7 +699,7 @@ def test_edit_voice_turn_shows_heard_and_final(rig: Rig) -> None:
     page = rig.client.get(f"/sessions/{session_id}").text
     assert "Heard:" not in page
     assert f"/turns/{learner.id}/audio" in page
-    assert '<audio controls preload="none"' in page
+    assert f'<audio id="audio-turn-{learner.id}" preload="none"' in page
 
     response = rig.client.patch(f"/turns/{learner.id}", data={"text": "Ich möchte einen Kaffee"}, headers=HTMX)
 
@@ -970,7 +971,7 @@ def test_session_page_hide_text_toggle_and_show_buttons(rig: Rig) -> None:
     page = rig.client.get(f"/sessions/{session_id}").text
 
     assert 'id="toggle-partner-text"' in page
-    assert "Hide partner text" in page
+    assert "Show partner text" in page
     assert '<button type="button" class="show-text">Show text</button>' in page
     assert 'class="partner-text"' in page
     assert "Repeat more slowly" in page
@@ -1144,6 +1145,146 @@ def test_state_changing_route_with_foreign_origin_refused(rig: Rig) -> None:
 
 # endregion
 
+
+# region Conversation layout
+
+
+def _status(rig: Rig, session_id: int, status: str) -> None:
+    """Move an active session to ``status`` the way the app does."""
+    if status == "active":
+        return
+    rig.store.end_session(session_id)
+    if status == "ended":
+        return
+    rig.store.set_session_status(session_id, "reviewing", expected="ended")
+    if status != "reviewing":
+        error = "boom" if status == "review_failed" else None
+        rig.store.set_session_status(session_id, status, expected="reviewing", error=error)
+
+
+@pytest.mark.parametrize(
+    ("status", "shown", "hidden"),
+    [
+        ("active", ("End &amp; review", "ptt-button", "Fix transcript", "recasts-switch"), ("Start review",)),
+        ("ended", ("Start review", "saved text", "<textarea"), ("ptt-button", "Fix transcript", "recasts-switch")),
+        ("review_failed", ("Try the review again", "(boom)", "<textarea"), ("ptt-button", "End &amp; review")),
+        ("reviewing", ("can no longer be edited", "See the review"), ("<textarea", "Start review")),
+        ("reviewed", ("can no longer be edited", "See the review"), ("<textarea", "Start review")),
+    ],
+)
+def test_session_page_status_renders_matching_controls(
+    rig: Rig, status: str, shown: tuple[str, ...], hidden: tuple[str, ...]
+) -> None:
+    session_id = _start(rig)
+    rig.store.add_turn(session_id, role="learner", text="Hallo")
+    _status(rig, session_id, status)
+
+    page = rig.client.get(f"/sessions/{session_id}").text
+
+    for wanted in shown:
+        assert wanted in page, wanted
+    for unwanted in hidden:
+        assert unwanted not in page, unwanted
+    assert "Steering toward" in page
+    assert 'id="playback-speed"' in page
+
+
+@pytest.mark.parametrize(
+    ("status", "label"), [("active", "Leave to Home. The session stays open."), ("ended", "Leave to Home")]
+)
+def test_session_header_leave_link_label_says_what_happens(rig: Rig, status: str, label: str) -> None:
+    session_id = _start(rig)
+    _status(rig, session_id, status)
+
+    page = rig.client.get(f"/sessions/{session_id}").text
+
+    assert f'href="{LOCAL}/" aria-label="{label}"' in page
+    assert f"Session {session_id} &middot; Level A2" in page
+
+
+def test_session_header_elapsed_time_counts_from_start(rig: Rig) -> None:
+    session = rig.store.start_session(
+        level="A2", scenario_key=None, live_model="m", now=datetime(2026, 1, 1, 10, 0, tzinfo=UTC)
+    )
+    cast("FastAPI", rig.client.app).state.clock = lambda: datetime(2026, 1, 1, 10, 4, 12, tzinfo=UTC)
+
+    page = rig.client.get(f"/sessions/{session.id}").text
+
+    assert 'data-started-ms="1767261600000">04:12</span>' in page
+    assert "data-ended-ms" not in page
+
+
+def test_session_header_elapsed_time_stops_at_end(rig: Rig) -> None:
+    session = rig.store.start_session(
+        level="A2", scenario_key=None, live_model="m", now=datetime(2026, 1, 1, 10, 0, tzinfo=UTC)
+    )
+    rig.store.end_session(session.id, now=datetime(2026, 1, 1, 11, 2, 3, tzinfo=UTC))
+
+    page = rig.client.get(f"/sessions/{session.id}").text
+
+    assert 'data-ended-ms="1767265323000">1:02:03</span>' in page
+
+
+def test_side_panel_lists_session_focus_with_examples(rig: Rig) -> None:
+    done = rig.store.start_session(level="A2", scenario_key=None, live_model="m")
+    turn = rig.store.add_turn(done.id, role="learner", text="mit mein Freund")
+    rig.store.end_session(done.id)
+    rig.store.set_session_status(done.id, "reviewing", expected="ended")
+    mistake = ProposedMistake(turn.id, "mit mein", "mit meinem", "x", "case", "case.dative", "why", 0.9)
+    patterns = [
+        NewPattern("case.dative", "case", "Dative after mit", "mit meinem Freund"),
+        NewPattern("word_order.v2", "word_order", "Verb in second place", "Heute gehe ich."),
+    ]
+    (stored,) = rig.store.record_review(done.id, ReviewResult([mistake], patterns, [], "m"))
+    rig.store.set_mistake_status(stored.id, "accepted")
+    current = rig.store.start_session(level="A2", scenario_key=None, live_model="m")
+    rig.store.set_session_focus(current.id, ["case.dative", "word_order.v2"])
+
+    page = rig.client.get(f"/sessions/{current.id}").text
+
+    assert "Dative after mit" in page
+    assert '<del class="example-original" lang="de">mit mein</del>' in page
+    assert '<p class="muted" lang="de">Heute gehe ich.</p>' in page  # no accepted mistake: the pattern's example
+
+
+def test_session_page_audio_buttons_name_their_audio(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.transcriber.replies.append(HEARD)
+    rig.model.queue(ANSWER)
+    _speak(rig, session_id)
+
+    page = rig.client.get(f"/sessions/{session_id}").text
+
+    ids = re.findall(r'<audio id="([\w-]+)"', page)
+    assert len(ids) == 3
+    assert re.findall(r'class="replay" data-audio="([\w-]+)"', page) == ids
+    assert "My recording" in page
+    assert " controls" not in page
+
+
+def test_conversation_fragment_keeps_side_panel_out(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.model.queue(ANSWER)
+
+    fragment = rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Hallo"}, headers=HTMX).text
+
+    assert 'id="playback-speed"' not in fragment
+    assert "recasts-switch" not in fragment
+    assert 'id="conversation-end"' in fragment
+
+
+@pytest.mark.parametrize(("text", "shown"), [("Ich bin hier", "Saved."), ("", "Write something first.")])
+def test_edit_turn_while_active_keeps_form_open(rig: Rig, text: str, shown: str) -> None:
+    session_id = _start(rig)
+    turn = rig.store.add_turn(session_id, role="learner", text="Hallo")
+
+    response = rig.client.patch(f"/turns/{turn.id}", data={"text": text}, headers=HTMX)
+
+    assert '<details class="fix" open>' in response.text
+    assert shown in response.text
+
+
+# endregion
 
 # region POST /profile/recasts
 

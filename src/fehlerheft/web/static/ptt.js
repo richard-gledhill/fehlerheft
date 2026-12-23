@@ -1,7 +1,8 @@
 // Push-to-talk and playback of the partner's replies (FR1, FR1.1, FR1.5, FR2.1). Our own small MIT-licensed script; nothing is loaded from the network (NFR2).
 // The learner holds the "Hold to talk" button (or Space) to record; releasing uploads the recording to the session's
 // turn URL. The server decides everything else. The button lives inside #conversation, which is swapped after every
-// turn, so all listeners are delegated to the document.
+// turn, so all listeners are delegated to the document. It also drives the audio buttons and their progress, the
+// side panel's switches, the elapsed time and the scroll to the newest turn.
 (function () {
   "use strict";
 
@@ -49,6 +50,8 @@
     uploading = on;
     var b = button();
     if (b) { b.disabled = on; }
+    var sending = document.getElementById("ptt-sending");
+    if (sending) { sending.hidden = !on; }
   }
 
   function start() {
@@ -170,6 +173,7 @@
     setBusy(false);
     prepareReplies(retarget ? 0 : releasedAt); // a retargeted response is not the reply to this recording
     applyTextToggle();
+    if (!retarget) { scrollToNewest(); }
   }
 
   // NFR3: the time from releasing the button to the start of the spoken reply, which only the browser can see. It is
@@ -281,19 +285,80 @@
     if (attempt && attempt.catch) {
       attempt.catch(function () { // the browser refused: the button stays a Play button, and nothing is measured
         if (cancelMeasure) { cancelMeasure(); }
-        var replay = element.nextElementSibling;
-        if (replay && replay.classList.contains("replay")) { replay.textContent = "Play"; }
+        labelButtons(element, "Play");
       });
     }
   }
 
+  // An audio element and its button are linked by name (data-audio), wherever each of them sits.
+  function buttonsFor(element) {
+    return document.querySelectorAll('.replay[data-audio="' + element.id + '"]');
+  }
+
+  function labelButtons(element, label) {
+    buttonsFor(element).forEach(function (b) { b.querySelector(".replay-label").textContent = label; });
+  }
+
+  // While an element plays, its button pauses it; otherwise the button plays it from the start again.
+  function showPlayback(element) {
+    var playing = !element.paused && !element.ended;
+    buttonsFor(element).forEach(function (b) {
+      b.classList.toggle("is-playing", playing);
+      b.querySelector(".replay-label").textContent = playing ? "Pause" : b.dataset.label;
+      var turn = b.closest(".turn");
+      if (turn) { turn.classList.toggle("is-playing", playing); }
+    });
+    showProgress(element);
+  }
+
+  function clock(totalSeconds) {
+    var seconds = Math.max(0, Math.floor(totalSeconds));
+    var hours = Math.floor(seconds / 3600);
+    var minutes = Math.floor((seconds % 3600) / 60);
+    var two = function (n) { return (n < 10 ? "0" : "") + n; };
+    return (hours ? hours + ":" + two(minutes) : minutes) + ":" + two(seconds % 60);
+  }
+
+  // Only a partner reply has a progress bar. A recording may report an infinite duration: then only the time shows.
+  function showProgress(element) {
+    var box = document.querySelector('[data-progress="' + element.id + '"]');
+    if (!box) { return; }
+    var appears = box.hidden && !(element.ended || (element.paused && !element.currentTime));
+    var following = appears && atNewest(); // the bar makes the bubble taller: stay with the newest turn
+    box.hidden = element.ended || (element.paused && !element.currentTime);
+    var known = isFinite(element.duration) && element.duration > 0;
+    var bar = box.querySelector("progress");
+    var total = box.querySelector(".progress-total");
+    bar.hidden = !known;
+    total.hidden = !known;
+    if (known) {
+      bar.value = Math.min(1, element.currentTime / element.duration);
+      total.textContent = clock(element.duration);
+    }
+    box.querySelector(".progress-now").textContent = clock(element.currentTime);
+    if (following) { scrollToNewest(); }
+  }
+
   document.addEventListener("click", function (event) {
-    var target = event.target;
-    if (!target || !target.classList || !target.classList.contains("replay")) { return; }
-    var element = target.previousElementSibling;
-    if (!element || element.tagName !== "AUDIO") { return; }
-    restart(element);
-    target.textContent = "Replay";
+    var target = event.target && event.target.closest ? event.target.closest(".replay") : null;
+    if (!target) { return; }
+    var element = document.getElementById(target.dataset.audio);
+    if (!element) { return; }
+    if (!element.paused && !element.ended) {
+      element.pause();
+    } else {
+      restart(element);
+    }
+  });
+  ["play", "pause", "ended", "emptied"].forEach(function (name) { // media events do not bubble, so: capture
+    document.addEventListener(name, function (event) {
+      if (event.target && event.target.tagName === "AUDIO") { showPlayback(event.target); }
+    }, true);
+  });
+  ["timeupdate", "durationchange"].forEach(function (name) {
+    document.addEventListener(name, function (event) {
+      if (event.target && event.target.tagName === "AUDIO") { showProgress(event.target); }
+    }, true);
   });
   document.addEventListener("play", function (event) {
     var element = event.target;
@@ -307,6 +372,20 @@
     if (output) { output.textContent = event.target.value + "\u00d7"; }
     document.querySelectorAll("audio.reply").forEach(applyRate);
   });
+  // "Recasts" (FR3.3): saved on the profile, which the partner reads before every reply.
+  document.addEventListener("change", function (event) {
+    var toggle = event.target;
+    if (!toggle || toggle.id !== "recasts-switch") { return; }
+    var body = new URLSearchParams();
+    body.append("recasts", toggle.checked ? "true" : "false");
+    var failed = function () {
+      toggle.checked = !toggle.checked;
+      say("The recasts setting could not be saved.");
+    };
+    fetch(toggle.dataset.url, { method: "POST", body: body, credentials: "same-origin" }).then(function (response) {
+      if (!response.ok) { failed(); }
+    }).catch(failed);
+  });
   document.addEventListener("change", function (event) {
     var slider = event.target;
     if (!slider || slider.id !== "playback-speed") { return; }
@@ -316,8 +395,8 @@
       if (!response.ok) { say("The playback speed could not be saved."); }
     }).catch(function () { say("The playback speed could not be saved."); });
   });
-  // "Hide partner text" (listening practice): the choice is kept in localStorage and applied to the whole page, so it
-  // survives the conversation being swapped. A "Show text" button reveals one reply.
+  // "Show partner text" off (listening practice): the choice is kept in localStorage and applied to the whole page, so
+  // it survives the conversation being swapped. A "Show text" button reveals one reply.
   var HIDE_KEY = "fehlerheft.hidePartnerText";
 
   var hiddenInMemory = null; // the fallback when localStorage is blocked: the choice lasts until reload
@@ -334,27 +413,23 @@
     var hidden = textHidden();
     document.documentElement.classList.toggle("hide-partner-text", hidden);
     var toggle = document.getElementById("toggle-partner-text");
-    if (toggle) {
-      toggle.textContent = hidden ? "Show partner text" : "Hide partner text";
-      toggle.setAttribute("aria-pressed", hidden ? "true" : "false");
-    }
+    if (toggle) { toggle.checked = !hidden; }
   }
 
+  document.addEventListener("change", function (event) {
+    var toggle = event.target;
+    if (!toggle || toggle.id !== "toggle-partner-text") { return; }
+    var next = !toggle.checked;
+    hiddenInMemory = next;
+    try { window.localStorage.setItem(HIDE_KEY, next ? "1" : "0"); } catch (e) { /* storage blocked: kept in memory */ }
+    document.documentElement.classList.toggle("hide-partner-text", next);
+    document.querySelectorAll(".turn.text-shown").forEach(function (li) { li.classList.remove("text-shown"); });
+  });
   document.addEventListener("click", function (event) {
     var target = event.target;
-    if (!target || !target.classList) { return; }
-    if (target.id === "toggle-partner-text") {
-      var next = !textHidden();
-      hiddenInMemory = next;
-      try { window.localStorage.setItem(HIDE_KEY, next ? "1" : "0"); } catch (e) { /* storage blocked: kept in memory */ }
-      document.documentElement.classList.toggle("hide-partner-text", next);
-      document.querySelectorAll(".turn.text-shown").forEach(function (li) { li.classList.remove("text-shown"); });
-      target.textContent = next ? "Show partner text" : "Hide partner text";
-      target.setAttribute("aria-pressed", next ? "true" : "false");
-    } else if (target.classList.contains("show-text")) {
-      var turn = target.closest(".turn");
-      if (turn) { turn.classList.add("text-shown"); }
-    }
+    if (!target || !target.classList || !target.classList.contains("show-text")) { return; }
+    var turn = target.closest(".turn");
+    if (turn) { turn.classList.add("text-shown"); }
   });
   document.addEventListener("htmx:afterSwap", applyTextToggle);
   document.addEventListener("DOMContentLoaded", applyTextToggle);
@@ -362,4 +437,38 @@
   document.addEventListener("htmx:afterSwap", prepareReplies);
   document.addEventListener("DOMContentLoaded", prepareReplies);
   if (document.readyState !== "loading") { prepareReplies(); }
+
+  // After a swap of the conversation the newest turn is brought into view, above the docked composer.
+  // Not scrollIntoView: that keeps the page's scroll-padding free below the target, which here is the composer's own.
+  function scrollToNewest() {
+    var end = document.getElementById("conversation-end");
+    if (end) { window.scrollTo(window.scrollX, window.scrollY + end.getBoundingClientRect().bottom - window.innerHeight); }
+  }
+
+  function atNewest() {
+    var end = document.getElementById("conversation-end");
+    return !!end && Math.abs(end.getBoundingClientRect().bottom - window.innerHeight) < 4;
+  }
+
+  function scrollOnLoad() {
+    if (document.querySelector("#conversation-end[data-scroll-on-load]")) { scrollToNewest(); }
+  }
+
+  // htmx:afterSettle, not afterSwap: the start form scrolls to the top in between. An edited turn is not a swap of
+  // the conversation, so it stays where the learner is.
+  document.addEventListener("htmx:afterSettle", function (event) {
+    var id = event.target && event.target.id;
+    if (id === "conversation" || id === "shell") { scrollOnLoad(); }
+  });
+  document.addEventListener("DOMContentLoaded", scrollOnLoad);
+  if (document.readyState !== "loading") { scrollOnLoad(); }
+
+  // Elapsed time (the header): counted from the session's start in UTC; an ended session's time stands still.
+  window.setInterval(function () {
+    document.querySelectorAll("[data-started-ms]:not([data-ended-ms])").forEach(function (element) {
+      var seconds = (Date.now() - Number(element.dataset.startedMs)) / 1000;
+      var text = clock(seconds);
+      element.textContent = text.length < 5 ? "0" + text : text; // 04:12, as the server writes it
+    });
+  }, 1000);
 })();

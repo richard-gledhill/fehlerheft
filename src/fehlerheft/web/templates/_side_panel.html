@@ -1,0 +1,47 @@
+{# Beside the conversation and outside #conversation, so a turn's swap leaves the switches and the slider alone. #}
+{% from "_icons.html" import icon %}
+{% from "_pattern_example.html" import pattern_example %}
+<aside class="conv-side" aria-label="Session help and settings">
+  <section class="card" aria-labelledby="steering-heading">
+    <h2 id="steering-heading">Steering toward</h2>
+    {% if focus %}
+    <ul class="steering">
+      {% for pattern, mistake in focus %}
+      <li>
+        <p class="steering-name">{{ pattern.description_en }}</p>
+        {% if mistake %}{{ pattern_example(mistake.original_span, mistake.corrected_span) }}{% else %}<p class="muted" lang="de">{{ pattern.example_correct }}</p>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="muted">No focus patterns in this session.</p>
+    {% endif %}
+    <p class="muted steering-note">Nothing is marked as wrong while you talk. You'll see your mistakes in the review.</p>
+  </section>
+
+  <section class="card" aria-labelledby="listening-heading">
+    <h2 id="listening-heading">Listening</h2>
+    <div class="speed">
+      <div class="speed-head">
+        <label for="playback-speed">Playback speed</label>
+        <output id="playback-speed-value">{{ profile.playback_speed }}&times;</output>
+      </div>
+      <input type="range" id="playback-speed" min="0.5" max="1.5" step="0.1" value="{{ profile.playback_speed }}"
+             data-url="{{ url_for('playback_speed') }}" aria-valuetext="{{ profile.playback_speed }} times" autocomplete="off">
+      <div class="speed-scale" aria-hidden="true"><span>0.5&times;</span><span>1.5&times;</span></div>
+    </div>
+    <label class="switch-row" for="toggle-partner-text">
+      <span>Show partner text</span>
+      <input type="checkbox" class="switch" role="switch" id="toggle-partner-text" checked autocomplete="off">
+    </label>
+    {% if session.status == 'active' %}
+    <label class="switch-row" for="recasts-switch">
+      <span>Recasts<span class="hint">The partner repeats your sentence back correctly.</span></span>
+      <input type="checkbox" class="switch" role="switch" id="recasts-switch" data-url="{{ url_for('set_recasts') }}"{% if profile.recasts_enabled %} checked{% endif %} autocomplete="off">
+    </label>
+    {% endif %}
+  </section>
+
+  <p class="conv-privacy">{{ icon('lock') }}<span>Speech recognition and the partner run on this computer.
+    {% if profile.keep_audio %}Your recordings are kept on it.{% else %}Your recordings are deleted when the review starts.{% endif %}</span></p>
+</aside>
