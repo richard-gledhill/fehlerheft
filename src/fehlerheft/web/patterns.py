@@ -16,9 +16,9 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import HTMLResponse
 
 from fehlerheft import memory
-from fehlerheft.store import Mistake, NotFoundError, Pattern
-from fehlerheft.web.common import is_htmx, render, settings_of, store_of
-from fehlerheft.web.reviews import category_names
+from fehlerheft.store import Mistake, NotFoundError, Pattern, PatternMistake
+from fehlerheft.web.common import category_names, is_htmx, render, settings_of, store_of
+from fehlerheft.web.marking import correction_spans, pieces
 
 __all__ = ["router"]
 
@@ -43,6 +43,17 @@ class _Row:
     """Session id and accepted mistakes in each of the last decided reviews, oldest first."""
     focus: bool
     url: str
+
+
+@dataclass(frozen=True)
+class _Example:
+    """One accepted mistake in the learner's sentence, both sentences split at the span."""
+
+    session_id: int
+    said: tuple[tuple[str, bool], ...]
+    fixed: tuple[tuple[str, bool], ...]
+    missing: str
+    """The span to change when it is not in the sentence, else empty."""
 
 
 # endregion
@@ -70,7 +81,8 @@ def show_pattern(request: Request, pattern_key: str) -> Response:
         raise NotFoundError(msg)
     # A history restore that missed HTMX's cache swaps the whole body, so it needs the page.
     if is_htmx(request) and request.headers.get("hx-history-restore-request") != "true":
-        return render(request, "_pattern_detail.html", _detail(request, selected), headers=_VARY)
+        context = {**_detail(request, selected), "fragment": True}
+        return render(request, "_pattern_detail.html", context, headers=_VARY)
     return _page(request, rows, selected)
 
 
@@ -96,6 +108,7 @@ def _rows(request: Request) -> list[_Row]:
             url=f"/patterns/{quote(p.pattern_key, safe='')}",
         )
         for p in patterns
+        if p.pattern_key in latest  # a decision made in another tab between the two reads can leave none
     ]
 
 
@@ -103,8 +116,18 @@ def _detail(request: Request, row: _Row | None) -> dict[str, object]:
     """What the detail panel needs; ``None`` draws the empty panel."""
     if row is None:
         return {"selected": None}
-    examples = store_of(request).pattern_mistakes(row.pattern.pattern_key)
+    examples = [_example(found) for found in store_of(request).pattern_mistakes(row.pattern.pattern_key)]
     return {"selected": row, "examples": examples[:_EXAMPLES_SHOWN], "more": examples[_EXAMPLES_SHOWN:]}
+
+
+def _example(found: PatternMistake) -> _Example:
+    said, fixed = correction_spans(found.turn_text, found.mistake)
+    return _Example(
+        found.session_id,
+        pieces(found.turn_text, [said] if said else []),
+        pieces(found.mistake.corrected_sentence, [fixed] if fixed else []),
+        "" if said else found.mistake.original_span,
+    )
 
 
 def _page(request: Request, rows: list[_Row], selected: _Row | None) -> Response:

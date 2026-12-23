@@ -1,14 +1,18 @@
 {# The panel beside the pattern list; GET /patterns/{key} swaps it in. #}
 {% from "_icons.html" import icon %}
-{% from "_pattern_example.html" import pattern_example %}
+{% macro marked(parts, class_name='') %}{% for part, mark in parts %}{% if mark %}<mark{% if class_name %} class="{{ class_name }}"{% endif %}>{{ part }}</mark>{% else %}{{ part }}{% endif %}{% endfor %}{% endmacro %}
 {% macro example(found) %}
 <li>
   <a href="{{ url_for('show_review', session_id=found.session_id) }}">Session {{ found.session_id }}</a>
-  {{ pattern_example(found.turn_text, found.mistake.corrected_sentence, stacked=true) }}
+  <p class="pattern-said"><span class="visually-hidden">You said:</span> <span lang="de">{{ marked(found.said) }}</span></p>
+  {% if found.missing %}<p>The part to change: <mark>{{ found.missing }}</mark></p>{% endif %}
+  <p class="pattern-fixed"><span class="visually-hidden">Correct:</span> <span lang="de">{{ marked(found.fixed, 'fix') }}</span></p>
 </li>
 {% endmacro %}
 {% if selected %}
 {% set pattern = selected.pattern %}
+{# HTMX takes the tab title from here; a full page has its own. #}
+{% if fragment %}<title>{{ pattern.description_en }} - Patterns - Fehlerheft</title>{% endif %}
 <section id="pattern-detail" class="card pattern-detail" data-key="{{ pattern.pattern_key }}" aria-labelledby="pattern-detail-title">
   <div class="pattern-meta">
     <span class="chip">{{ selected.category_name }}</span>

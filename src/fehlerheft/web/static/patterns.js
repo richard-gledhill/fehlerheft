@@ -56,6 +56,11 @@
     if (below || panel.top < 0) { detail.scrollIntoView({ block: "start" }); }
   }
 
+  // A click that asks for a new tab or window is the browser's: kept from HTMX, which would swap the panel instead.
+  document.addEventListener("click", function (event) {
+    var modified = event.ctrlKey || event.metaKey || event.shiftKey;
+    if (modified && event.target.closest && event.target.closest("[data-pattern-link]")) { event.stopPropagation(); }
+  }, true);
   document.addEventListener("click", function (event) {
     var chip = event.target.closest && event.target.closest("[data-filter]");
     if (chip) {
@@ -75,6 +80,12 @@
     mark();
     document.getElementById("pattern-detail-title").focus({ preventScroll: true });
     reveal();
+  });
+  // The message about a pattern that did not open is at the top of the page, which may be scrolled out of sight.
+  document.addEventListener("htmx:sendError", function (event) {
+    if (event.detail.requestConfig.elt.matches("[data-pattern-link]")) {
+      document.getElementById("flash").scrollIntoView({ block: "nearest" });
+    }
   });
   document.addEventListener("htmx:historyRestore", function () {
     apply();

@@ -35,14 +35,16 @@
     document.body.addEventListener("htmx:beforeSwap", function (event) {
       if (event.detail.xhr.getResponseHeader("X-Fragment")) { event.detail.shouldSwap = true; }
     });
-    // No answer at all (Fehlerheft was stopped): say so, or the click would seem to have worked. Polling stays quiet.
+    // No answer at all (Fehlerheft was stopped): say so, or the click would seem to have worked. Only the review's
+    // polling, which tries again by itself, stays quiet.
     document.body.addEventListener("htmx:sendError", function (event) {
       var flash = document.getElementById("flash");
-      if (!flash || event.detail.requestConfig.verb === "get") { return; }
+      var asked = event.detail.requestConfig;
+      if (!flash || (asked.verb === "get" && asked.elt.id === "review")) { return; }
       var message = document.createElement("p");
       message.setAttribute("role", "alert");
       message.className = "error";
-      message.textContent = "That was not saved: Fehlerheft did not answer. Is it still running?";
+      message.textContent = "Fehlerheft did not answer. Is it still running?";
       flash.replaceChildren(message);
     });
   </script>

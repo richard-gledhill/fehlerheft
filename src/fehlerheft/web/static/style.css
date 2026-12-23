@@ -453,6 +453,11 @@
 .pattern-examples { margin: 0; padding: 0; list-style: none; }
 .pattern-examples li { padding: 0.75rem 0; border-bottom: 1px solid var(--line-soft); }
 .pattern-examples a { display: inline-block; min-height: 1.5rem; font-size: 0.875rem; }
+.pattern-examples p { margin: 0.35rem 0; line-height: 1.8; }
+.pattern-examples mark { padding: 0.05rem 0.25rem; border-radius: 4px; background: var(--warn-soft);
+  color: var(--warn-text); text-decoration: line-through; }
+.pattern-examples mark.fix { background: var(--accent-soft); color: var(--accent-text); font-weight: 600;
+  text-decoration: none; }
 .pattern-more summary { min-height: var(--control); padding: 0.6rem 0; color: var(--accent-text); font-weight: 600;
   cursor: pointer; }
 .pattern-start { width: 100%; margin-top: 1.25rem; }

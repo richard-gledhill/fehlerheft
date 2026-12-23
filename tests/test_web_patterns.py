@@ -6,7 +6,7 @@ Covers: FR4, FR4.2
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -17,7 +17,7 @@ from fakes import FakeChatModel
 from fastapi.testclient import TestClient
 
 from fehlerheft import config, web
-from fehlerheft.store import NewPattern, ProposedMistake, ReviewResult, Store
+from fehlerheft.store import Mistake, NewPattern, ProposedMistake, ReviewResult, Store
 
 # region Test helpers
 
@@ -109,13 +109,17 @@ def _chips(page: str) -> list[tuple[str, str]]:
 
 
 def _examples(page: str) -> list[tuple[str, str]]:
-    """Each example of the detail panel: its session link and the learner's sentence."""
+    """Each example of the detail panel: its session link and the learner's sentence, marks included."""
     panel = page.split('id="pattern-detail"')[1]
     return re.findall(
-        r'<a href="[^"]*(/sessions/\d+/review)">Session \d+</a>.*?<del class="example-original" lang="de">(.*?)</del>',
+        r'<a href="[^"]*(/sessions/\d+/review)">Session \d+</a>\s*<p class="pattern-said">.*?<span lang="de">(.*?)</span></p>',
         panel,
         re.S,
     )
+
+
+def _fixed(page: str) -> list[str]:
+    return re.findall(r'<p class="pattern-fixed">.*?<span lang="de">(.*?)</span></p>', page, re.S)
 
 
 # endregion
@@ -124,13 +128,14 @@ def _examples(page: str) -> list[tuple[str, str]]:
 
 
 def test_patterns_page_chips_count_accepted_mistakes(rig: Rig) -> None:
-    _reviewed(rig.store, Said("order"), Said("dative"), Said("dative"), Said("sein", accept=False))
+    _reviewed(rig.store, *[Said("order")] * 3, Said("dative"), Said("sein", accept=False))
     _reviewed(rig.store, Said("sein", accept=None))
 
     page = rig.page()
 
-    assert _chips(page) == [("", "All 3"), ("case", "Case 2"), ("word_order", "Word order 1")]
-    assert "Accepted mistakes by category: Case 2, Word order 1." in page
+    # Most mistakes first, which here is not the order by name.
+    assert _chips(page) == [("", "All 4"), ("word_order", "Word order 3"), ("case", "Case 1")]
+    assert "Accepted mistakes by category: Word order 3, Case 1." in page
 
 
 def test_patterns_page_rows_show_counts_and_latest_example(rig: Rig) -> None:
@@ -144,7 +149,9 @@ def test_patterns_page_rows_show_counts_and_latest_example(rig: Rig) -> None:
     assert '<td class="pattern-count">2</td>' in rows["sein"]
     assert '<td class="pattern-count">1</td>' in rows["dative"]
     assert '<td class="pattern-category">Perfekt auxiliary</td>' in rows["sein"]
+    assert re.search(r'<a class="pattern-name"[^>]*>About sein\.</a>', rows["sein"])
     assert 'lang="de">newer</del>' in rows["sein"]
+    assert 'lang="de">bin</ins>' in rows["sein"]
     assert 'data-category="perfekt_auxiliary"' in rows["sein"]
     assert 'data-search="About sein. | Perfekt auxiliary | newer | bin"' in rows["sein"]
 
@@ -264,7 +271,8 @@ def test_pattern_fragment_is_the_panel_only(rig: Rig) -> None:
 
     response = rig.client.get("/patterns/sein", headers=HTMX)
 
-    assert response.text.strip().startswith('<section id="pattern-detail"')
+    assert response.text.count('<section id="pattern-detail"') == 1
+    assert re.findall(r"<title>(.*?)</title>", response.text) == ["About sein. - Patterns - Fehlerheft"]
     assert "<html" not in response.text
     assert "<table" not in response.text
     assert response.headers["vary"] == "HX-Request, HX-History-Restore-Request"
@@ -278,6 +286,7 @@ def test_pattern_page_has_the_list_with_one_row_selected(rig: Rig, headers: dict
 
     rows = _rows(page)
     assert "<html" in page
+    assert re.findall(r"<title>(.*?)</title>", page) == ["About dative. - Patterns - Fehlerheft"]
     assert [key for key, row in rows.items() if 'aria-selected="true"' in row] == ["dative"]
     assert [key for key, row in rows.items() if 'aria-current="true"' in row] == ["dative"]
     assert 'data-key="dative" aria-labelledby="pattern-detail-title"' in page
@@ -293,7 +302,7 @@ def test_pattern_detail_shows_rule_and_accepted_examples(rig: Rig) -> None:
 
     assert '<p class="pattern-rule">New rule.</p>' in panel
     assert _examples(panel) == [(f"/sessions/{new}/review", "Zwei."), (f"/sessions/{old}/review", "Eins.")]
-    assert 'lang="de">Zwei richtig.</ins>' in panel
+    assert _fixed(panel) == ["Zwei richtig.", 'Ich <mark class="fix">bin</mark> gegangen.']
     assert "Times wrong: 2 &middot; Times right: 2" in panel
     assert "Perfekt auxiliary</span>" in panel
     assert f'href="{LOCAL}/">' in panel  # Start a session
@@ -308,8 +317,80 @@ def test_pattern_detail_folds_older_examples(rig: Rig) -> None:
 
     shown, folded = panel.split("<details")
     assert [said for _, said in _examples(shown)] == ["Tag 1.", "Tag 2.", "Tag 3."]
-    assert re.findall(r'lang="de">(Tag \d\.)</del>', folded) == ["Tag 4.", "Tag 5."]
+    assert re.findall(r'lang="de">(Tag \d\.)</span>', folded) == ["Tag 4.", "Tag 5."]
     assert "<summary>Show all 5</summary>" in folded
+
+
+def test_pattern_detail_marks_only_the_spans(rig: Rig) -> None:
+    _reviewed(rig.store, Said("sein"))
+
+    panel = rig.page("/patterns/sein", **HTMX)
+
+    assert [said for _, said in _examples(panel)] == ["Ich <mark>habe</mark> gegangen."]
+    assert _fixed(panel) == ['Ich <mark class="fix">bin</mark> gegangen.']
+    assert "The part to change" not in panel
+
+
+def test_pattern_detail_missing_span_is_named_beside_sentence(rig: Rig) -> None:
+    _reviewed(rig.store, Said("sein", original="xyz", corrected="qqq"))
+
+    panel = rig.page("/patterns/sein", **HTMX)
+
+    assert [said for _, said in _examples(panel)] == ["Ich habe gegangen."]
+    assert _fixed(panel) == ["Ich bin gegangen."]
+    assert "The part to change: <mark>xyz</mark>" in panel
+
+
+def test_pattern_detail_escapes_the_marked_sentences(rig: Rig) -> None:
+    said = Said("sein", original="<b>", corrected="&", sentence="A <b> & <i>.", fixed="A & & <i>.")
+    _reviewed(rig.store, said)
+
+    panel = rig.page("/patterns/sein", **HTMX)
+
+    assert [text for _, text in _examples(panel)] == ["A <mark>&lt;b&gt;</mark> &amp; &lt;i&gt;."]
+    assert _fixed(panel) == ['A <mark class="fix">&amp;</mark> &amp; &lt;i&gt;.']
+
+
+@pytest.mark.parametrize(("key", "chip"), [("sein", "Focus"), ("order", "Mastered")])
+def test_pattern_detail_shows_its_status_chip(tmp_path: Path, key: str, chip: str) -> None:
+    rig = _rig(tmp_path, focus_count=1)
+    _reviewed(rig.store, Said("sein"), Said("sein"), Said("order"), days_ago=2)
+    _reviewed(rig.store, days_ago=1, correct=("order",) * 3)
+
+    panel = rig.page(f"/patterns/{key}", **HTMX)
+
+    assert re.findall(r"(Focus|Mastered)</span>", panel) == [chip]
+
+
+@pytest.mark.parametrize("path", ["/patterns", "/patterns/sein"])
+def test_patterns_full_page_varies_on_htmx_headers(rig: Rig, path: str) -> None:
+    _reviewed(rig.store, Said("sein"))
+
+    assert rig.client.get(path).headers["vary"] == "HX-Request, HX-History-Restore-Request"
+
+
+def test_patterns_page_unloadable_categories_show_their_keys(rig: Rig, tmp_path: Path) -> None:
+    _reviewed(rig.store, Said("sein"))
+    override = tmp_path / "config" / "languages" / "de"
+    override.mkdir(parents=True)
+    (override / "categories.toml").write_text("not toml [", encoding="utf-8")
+
+    page = rig.page()
+
+    assert _chips(page)[1:] == [("perfekt_auxiliary", "perfekt_auxiliary 1")]
+    assert '<td class="pattern-category">perfekt_auxiliary</td>' in _rows(page)["sein"]
+
+
+def test_patterns_page_leaves_out_pattern_decided_meanwhile(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    _reviewed(rig.store, Said("sein"), Said("dative"))
+    real = rig.store.latest_accepted_mistakes
+
+    def rejected_in_another_tab(keys: Iterable[str]) -> dict[str, Mistake]:
+        return {key: mistake for key, mistake in real(keys).items() if key != "sein"}
+
+    monkeypatch.setattr(rig.store, "latest_accepted_mistakes", rejected_in_another_tab)
+
+    assert list(_rows(rig.page())) == ["dative"]
 
 
 @pytest.mark.parametrize("key", ["gone", "rejected", "a%2Fb", ""])
