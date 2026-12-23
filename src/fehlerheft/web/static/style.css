@@ -353,8 +353,15 @@
 
 /* Positioned, so the hidden text in its cells scrolls with it instead of widening the page. */
 .home-sessions { position: relative; max-height: 26rem; }
-/* All but Status (the one before the actions), whose failure text wraps. */
-.home-sessions th, .home-sessions td:not(:nth-last-child(2)) { white-space: nowrap; }
+/* Only the scenario and Status (the one before the actions, with its failure text) wrap. */
+.home-sessions th, .home-sessions td:not(:nth-child(3), :nth-last-child(2)) { white-space: nowrap; }
+.home-sessions th, .home-sessions td { padding-inline: 0.75rem; }
+.home-sessions td:nth-last-child(2) { min-width: 8rem; }
+/* The actions stay in view when the table is wider than the page, and slide under the header row. */
+.home-sessions td:last-child { position: sticky; right: 0; padding-block: 0.5rem; padding-inline: 0.25rem;
+  background: var(--surface); text-align: right; }
+.home-sessions thead th { z-index: 1; }
+.home-sessions .btn { padding-inline: 0.5rem; }
 .home-sessions tbody th a { color: var(--text); }
 .home-reviewed { display: inline-flex; align-items: center; gap: 0.35rem; font-weight: 600; font-size: 0.875rem; }
 .home-failure { display: block; color: var(--warn-text); font-size: 0.8rem; }
