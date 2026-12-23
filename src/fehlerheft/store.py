@@ -151,6 +151,7 @@ _MIGRATIONS: tuple[tuple[str, ...], ...] = (
     # The owner found 1.0 too fast: the default playback speed is 0.8. A profile still at the old default moves to it;
     # a speed the learner chose with the slider stays.
     ("UPDATE learner_profile SET playback_speed = 0.8 WHERE playback_speed = 1.0",),
+    ("ALTER TABLE learner_profile ADD COLUMN voice TEXT",),  # NULL means the tts_voice setting
 )
 
 
@@ -162,6 +163,8 @@ class Profile:
     recasts_enabled: bool
     keep_audio: bool
     playback_speed: float
+    voice: str | None = None
+    """The partner voice the learner chose; ``None`` means the ``tts_voice`` setting."""
 
 
 @dataclass(frozen=True)
@@ -386,7 +389,14 @@ class Store:
         """Return the learner profile."""
         with self._tx() as conn:
             row = conn.execute("SELECT * FROM learner_profile WHERE id = 1").fetchone()
-        return Profile(row["level"], bool(row["recasts_enabled"]), bool(row["keep_audio"]), row["playback_speed"])
+        return Profile(
+            row["level"], bool(row["recasts_enabled"]), bool(row["keep_audio"]), row["playback_speed"], row["voice"]
+        )
+
+    def set_voice(self, voice: str | None) -> None:
+        """Set the chosen partner voice; ``None`` goes back to the ``tts_voice`` setting."""
+        with self._tx() as conn:
+            conn.execute("UPDATE learner_profile SET voice = ? WHERE id = 1", (voice,))
 
     def update_profile(
         self,

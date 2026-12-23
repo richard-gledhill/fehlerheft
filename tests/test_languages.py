@@ -1,6 +1,6 @@
 """Tests for the language data loaders, the user-folder overrides and the shipped German categories and scenarios.
 
-Covers: FR1.3 (scenario data), FR3.1 (editable categories), FR7.3
+Covers: FR1.3 (scenario data), FR3.1 (editable categories), FR7 and FR7.3 (offered partner voices)
 """
 
 from __future__ import annotations
@@ -16,10 +16,14 @@ from fehlerheft.languages import (
     LanguageDataError,
     Scenario,
     ScenarioError,
+    Voice,
+    VoiceError,
     load_categories,
     load_scenarios,
+    load_voices,
     parse_categories,
     parse_scenarios,
+    parse_voices,
 )
 
 # region Test helpers
@@ -37,6 +41,14 @@ def _scenarios(*entries: str, free_chat: str = _FREE_CHAT) -> str:
     return free_chat + "".join(f"[[scenarios]]\n{entry}\n" for entry in entries)
 
 
+_MALE = 'name = "de_DE-a-low"\nlabel = "A"\ngender = "male"\nlicence = "CC0"\nsource = "card a"\n'
+_FEMALE = 'name = "de_DE-b-low"\nlabel = "B"\ngender = "female"\nlicence = "CC0"\nsource = "card b"\n'
+
+
+def _voices(*entries: str) -> str:
+    return "".join(f"[[voices]]\n{entry}\n" for entry in entries)
+
+
 # endregion
 
 # region Errors
@@ -45,6 +57,7 @@ def _scenarios(*entries: str, free_chat: str = _FREE_CHAT) -> str:
 def test_language_errors_share_base_class() -> None:
     assert issubclass(CategoryError, LanguageDataError)
     assert issubclass(ScenarioError, LanguageDataError)
+    assert issubclass(VoiceError, LanguageDataError)
 
 
 # endregion
@@ -277,6 +290,68 @@ def test_parse_scenarios_duplicate_key_raises() -> None:
 def test_parse_scenarios_invalid_file_raises(text: str, message: str) -> None:
     with pytest.raises(ScenarioError, match=message):
         parse_scenarios(text, source="s.toml")
+
+
+# endregion
+
+# region load_voices
+
+
+def test_load_voices_de_offers_cc0_male_and_female_with_sources() -> None:
+    voices = load_voices("de")
+
+    assert [(v.name, v.label, v.gender, v.licence, v.min_piper) for v in voices] == [
+        ("de_DE-thorsten-high", "Thorsten", "male", "CC0", None),
+        ("de_DE-kerstin-medium", "Kerstin", "female", "CC0", "1.5"),
+    ]
+    assert all(v.source.startswith("https://huggingface.co/rhasspy/piper-voices/") for v in voices)
+    assert all(v.name.split("-")[1] in v.source for v in voices)  # each card is the voice's own
+
+
+def test_load_voices_override_file_replaces_packaged(tmp_path: Path) -> None:
+    (tmp_path / "voices.toml").write_text(_voices(_MALE, _FEMALE), encoding="utf-8")
+
+    assert load_voices("de", tmp_path) == [
+        Voice("de_DE-a-low", "A", "male", "CC0", "card a"),
+        Voice("de_DE-b-low", "B", "female", "CC0", "card b"),
+    ]
+
+
+def test_load_voices_override_folder_without_file_uses_packaged(tmp_path: Path) -> None:
+    assert load_voices("de", tmp_path) == load_voices("de")
+
+
+def test_load_voices_unknown_language_raises() -> None:
+    with pytest.raises(VoiceError, match="No voices"):
+        load_voices("xx")
+
+
+# endregion
+
+# region parse_voices
+
+
+@pytest.mark.parametrize(
+    ("text", "problem"),
+    [
+        (_voices(_MALE), "one male and one female"),
+        (_voices(_FEMALE), "one male and one female"),
+        (_voices(_MALE, _FEMALE, _FEMALE), "more than once"),
+        (_voices(_MALE, _FEMALE.replace('"female"', '"other"')), "gender must be"),
+        (_voices(_MALE, _FEMALE.replace('licence = "CC0"\n', "")), "missing licence"),
+        (_voices(_MALE, _FEMALE.replace('source = "card b"\n', "")), "missing source"),
+        (_voices(_MALE, _FEMALE + 'speed = "1"\n'), "unknown speed"),
+        (_voices(_MALE, _FEMALE + 'min_piper = "new"\n'), "min_piper must be"),
+        (_voices(_MALE, _FEMALE + "min_piper = 1.5\n"), "min_piper must be a non-empty string"),
+        (_voices(_MALE, _FEMALE.replace("de_DE-b-low", "../b")), "must be letters"),
+        (_voices(_MALE, _FEMALE.replace("de_DE-b-low", "C:/b")), "must be letters"),
+        (_voices(_MALE, _FEMALE.replace("de_DE-b-low", "b.onnx")), "must be letters"),
+        ("", "non-empty"),
+    ],
+)
+def test_parse_voices_invalid_file_raises(text: str, problem: str) -> None:
+    with pytest.raises(VoiceError, match=problem):
+        parse_voices(text, source="voices.toml")
 
 
 # endregion

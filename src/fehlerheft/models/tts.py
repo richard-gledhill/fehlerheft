@@ -16,6 +16,10 @@ tests passed (``test_http_synthesizer_real_server_returns_wav``, ``test_http_syn
 For "Guten Tag, wie geht es Ihnen heute?" the WAV lasted 1.59 s at ``length_scale`` 0.7, 1.85 s at 1.0 and 2.55 s at
 1.5, so a larger value is slower, as inferred (1.5 is about 1.4 times as long as 1.0). The request took 145, 158 and
 215 ms. The JSON ``voice`` field was accepted by a server started with ``-m de_DE-thorsten-high``.
+
+**[Src]** 2026-12-23, ``http_server.py`` of piper-tts 1.9.2: one process serves several voices. ``/synthesize`` takes
+the ``voice`` name, loads ``<data dir>/<voice>.onnx`` the first time it is asked for and keeps it. A name it cannot find
+gets the ``-m`` voice, with only a warning in the server's log and HTTP 200.
 """
 
 from __future__ import annotations
@@ -53,12 +57,13 @@ class Synthesis:
 class Synthesizer(Protocol):
     """A text-to-speech model that turns text into a WAV file."""
 
-    def synthesize(self, text: str, *, length_scale: float = 1.0) -> Synthesis:
+    def synthesize(self, text: str, *, length_scale: float = 1.0, voice: str | None = None) -> Synthesis:
         """Speak a text.
 
         Args:
             text: The text to speak.
             length_scale: Speaking speed; 1.0 is normal and larger is slower.
+            voice: Voice name; ``None`` for the synthesizer's own voice.
 
         Returns:
             A complete WAV file and the time it took in milliseconds.
@@ -89,7 +94,7 @@ class HttpSynthesizer:
 
         Args:
             base_url: Base URL of the Piper server (a loopback address, NFR1).
-            voice: Voice name sent with each request, for example ``de_DE-thorsten-high``.
+            voice: Voice name sent with a request that names none, for example ``de_DE-thorsten-high``.
             client: HTTP client to use; tests inject one with ``httpx.MockTransport``.
             timeout: Seconds to wait for audio when no client is injected.
         """
@@ -111,7 +116,7 @@ class HttpSynthesizer:
         if self._owns_client:
             self._client.close()
 
-    def synthesize(self, text: str, *, length_scale: float = 1.0) -> Synthesis:
+    def synthesize(self, text: str, *, length_scale: float = 1.0, voice: str | None = None) -> Synthesis:
         """Ask the Piper server to speak ``text``.
 
         Markdown emphasis characters (``*``, ``_``, ``#``) are removed first, because the language model sometimes
@@ -120,6 +125,7 @@ class HttpSynthesizer:
         Args:
             text: The text to speak.
             length_scale: Sent as Piper's ``length_scale``; larger is slower.
+            voice: Sent as Piper's ``voice`` instead of the adapter's own.
 
         Returns:
             The WAV bytes and the time the request took in milliseconds.
@@ -127,7 +133,7 @@ class HttpSynthesizer:
         Raises:
             ModelError: The server is unreachable, times out, answers non-200, or sends something that is not a WAV.
         """
-        body = {"text": _MARKDOWN_CHARS.sub("", text), "voice": self._voice, "length_scale": length_scale}
+        body = {"text": _MARKDOWN_CHARS.sub("", text), "voice": voice or self._voice, "length_scale": length_scale}
         url = f"{self._base_url}/synthesize"
         started = time.perf_counter()
         try:

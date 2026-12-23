@@ -94,7 +94,7 @@ editing the categories and scenarios):
 ```bash
 uv run fehlerheft config                      # the effective settings and where the files are
 uv run fehlerheft config --init [--languages] # write a commented config.toml; --languages also copies the
-                                              # category and scenario files so you can edit them
+                                              # category, scenario and voice files so you can edit them
 ```
 
 Settings come from `config.toml` in your user config folder (`fehlerheft config` prints the path), overridden by
@@ -111,7 +111,8 @@ uv run fehlerheft serve [--no-browser]       # --no-browser: don't open the brow
 ```
 
 Ollama must be running with the live model pulled. On the start page choose your level, a scenario (or free chat),
-whether the partner uses recasts, and whether to keep your recordings, then hold a conversation. Speak your turns:
+the partner's voice (if more than one is installed), whether the partner uses recasts, and whether to keep your
+recordings, then hold a conversation. Speak your turns:
 hold the "Hold to talk" button (or Space) while you speak, and allow the microphone when the browser asks. Your speech
 is turned into text on your computer (the `whisper_model`, `whisper_device` and `whisper_compute_type` settings; a
 recording stops by itself after `max_recording_seconds`). You can also type, and "Try again" retries if the model
@@ -132,8 +133,8 @@ See [docs/how-to-use.md](https://github.com/richard-gledhill/fehlerheft/blob/mai
 
 ### Spoken replies
 
-The partner's voice is [Piper](https://github.com/OHF-Voice/piper1-gpl) with the German Thorsten voice. Piper is
-GPL-licensed, so Fehlerheft never imports it: it runs as a separate server process that Fehlerheft talks to over HTTP
+The partner's voice is [Piper](https://github.com/OHF-Voice/piper1-gpl), by default with the German Thorsten voice. Piper
+is GPL-licensed, so Fehlerheft never imports it: it runs as a separate server process that Fehlerheft talks to over HTTP
 on your own computer. Install it once as a uv tool, then download the voice into `voice_dir`:
 
 ```bash
@@ -141,7 +142,10 @@ uv tool install "piper-tts[http]"
 uv tool run --from "piper-tts[http]" python -m piper_tts.download_voices de_DE-thorsten-high --download-dir "<voice_dir>"
 ```
 
-`fehlerheft doctor` prints the exact download command for your `voice_dir` when the voice file is missing. The
+A second voice, Kerstin (female, CC0, needs Piper 1.5 or newer), can be downloaded the same way with
+`de_DE-kerstin-medium`; the start page then lets you choose.
+
+`fehlerheft doctor` prints the exact download command for your `voice_dir` when a voice file is missing. The
 `tts_url` (default `http://127.0.0.1:5000`; the host must be `127.0.0.1` or `localhost`), `tts_voice`
 (default `de_DE-thorsten-high`), `voice_dir` (default: `voices` in the data folder), `tts_command` (replaces the
 default command that starts the server) and `tts_start_timeout_s` settings are in
@@ -162,7 +166,7 @@ uv run fehlerheft doctor [--model NAME] [--ollama-url URL] [--tts-url URL] [--vo
 fails. It checks the Python version and platform (Windows 11 or Linux), that Ollama is reachable and that each
 `--model` you name has been pulled, that the Piper tool is installed, whether the text-to-speech server is reachable
 (only a warning, since `serve` will start it), free disk space for your data, CUDA and the Whisper model, and that the
-Piper voice file exists.
+voice file of `tts_voice` exists; the other offered voices are only reported (`[INFO]` when missing).
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -234,5 +238,5 @@ discussed before it is built).
 ## License
 
 Released under the MIT License. See [LICENSE](https://github.com/richard-gledhill/fehlerheft/blob/main/LICENSE) for
-the full text. Every model and voice Fehlerheft uses by default must allow use in an open-source project; the German
-Thorsten voices are CC0.
+the full text. Every model and voice Fehlerheft uses by default or offers must allow use in an open-source project;
+the German Thorsten and Kerstin voices are CC0.

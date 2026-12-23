@@ -21,15 +21,23 @@ from typing import Annotated, BinaryIO
 from fastapi import APIRouter, File, Form, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from fehlerheft import audio, memory, tutor
-from fehlerheft.languages import LEVELS, LanguageDataError, Scenario, load_scenarios
+from fehlerheft import audio, memory, services, tutor
+from fehlerheft.languages import LEVELS, LanguageDataError, Scenario, Voice, load_scenarios, load_voices
 from fehlerheft.models import ModelError
 from fehlerheft.store import ConflictError, Mistake, Pattern, Session, Store, Turn
 from fehlerheft.web.common import FRAGMENT_HEADER, Refusal, format_local, is_htmx, render, settings_of, store_of
 from fehlerheft.web.in_flight import InFlightRoute
 from fehlerheft.web.media import timing_summary
 
-__all__ = ["MAX_TURN_CHARS", "SLOW_LENGTH_SCALE", "router", "scenarios_of"]
+__all__ = [
+    "MAX_TURN_CHARS",
+    "SLOW_LENGTH_SCALE",
+    "router",
+    "scenarios_of",
+    "session_voice",
+    "voice_choices",
+    "voices_of",
+]
 
 # region Constants and types
 
@@ -65,6 +73,48 @@ def scenarios_of(request: Request) -> list[Scenario]:
         raise Refusal(500, msg) from error
 
 
+def voices_of(request: Request) -> list[Voice]:
+    """Load the offered partner voices; an unreadable file answers 500 with a message."""
+    settings = settings_of(request)
+    try:
+        return load_voices(settings.language, settings.language_override_dir)
+    except LanguageDataError as error:
+        _logger.exception("Cannot load the voices")
+        msg = f"The voice list could not be read: {error}"
+        raise Refusal(500, msg) from error
+
+
+def voice_choices(request: Request) -> dict[str, str]:
+    """The voices the learner can choose, name to label: the installed offered ones and ``tts_voice`` (FR7).
+
+    ``tts_voice`` is offered even if its files are not in ``voice_dir`` (a server started elsewhere may have it).
+    """
+    settings = settings_of(request)
+    voice_dir = settings.voice_dir or settings.data_dir / "voices"
+    choices = {
+        v.name: f"{v.label} ({v.gender})"
+        for v in voices_of(request)
+        if v.name == settings.tts_voice or services.voice_installed(voice_dir, v.name)
+    }
+    if settings.tts_voice not in choices:
+        choices = {settings.tts_voice: settings.tts_voice, **choices}
+    return choices
+
+
+def session_voice(request: Request) -> str | None:
+    """The voice the learner chose, or ``None`` for ``tts_voice``: nothing chosen, or no longer installed.
+
+    An unreadable voices file also gives ``None``: a reply that is already stored is still spoken.
+    """
+    chosen = store_of(request).get_profile().voice
+    if chosen is None:
+        return None
+    try:
+        return chosen if chosen in voice_choices(request) else None
+    except Refusal:  # voices_of has logged why
+        return None
+
+
 @router.post("/sessions", name="start_session")
 def start_session(
     request: Request,
@@ -72,8 +122,9 @@ def start_session(
     scenario: Annotated[str, Form()] = "",
     recasts: Annotated[bool, Form()] = False,
     keep_audio: Annotated[bool, Form()] = False,
+    voice: Annotated[str | None, Form()] = None,
 ) -> Response:
-    """Save level, recasts and keep-audio to the profile, start a session and store the partner's opening line as turn 0.
+    """Save level, recasts, keep-audio and the voice (if posted) to the profile, start a session and store the partner's opening line as turn 0.
 
     An active session is continued instead. If the model cannot answer, the session is still created and its page
     offers to try the opening line again.
@@ -93,7 +144,12 @@ def start_session(
             msg = f"Choose a level: {', '.join(LEVELS)}."
             raise Refusal(422, msg)
         chosen = _scenario(request, scenario)
+        if voice is not None and voice not in voice_choices(request):
+            msg = "Choose one of the listed voices."
+            raise Refusal(422, msg)
         store.update_profile(level=level, recasts_enabled=recasts, keep_audio=keep_audio)
+        if voice is not None:  # tts_voice is stored as NULL, so a later change of the setting still takes effect
+            store.set_voice(None if voice == settings_of(request).tts_voice else voice)
         session = store.start_session(level=level, scenario_key=chosen.key, live_model=settings_of(request).live_model)
     focus = memory.top_focus_patterns(store, settings_of(request), request.app.state.clock())
     store.set_session_focus(session.id, [p.pattern_key for p in focus])
@@ -395,7 +451,7 @@ def _speak(request: Request, turn: Turn) -> str | None:
     if request.app.state.synthesizer is None:
         return None
     try:
-        synthesis = request.app.state.synthesizer.synthesize(turn.text_final)
+        synthesis = request.app.state.synthesizer.synthesize(turn.text_final, voice=session_voice(request))
         name = _save_reply(request, turn, synthesis.audio, None)
     except (ModelError, audio.AudioError, OSError) as error:
         _logger.warning("The partner's line in session %s could not be spoken: %s", turn.session_id, error)
@@ -442,7 +498,9 @@ def _speak_variant(
     if request.app.state.synthesizer is None:
         return None, "Voice replies are not available."
     try:
-        synthesis = request.app.state.synthesizer.synthesize(text, length_scale=length_scale)
+        synthesis = request.app.state.synthesizer.synthesize(
+            text, length_scale=length_scale, voice=session_voice(request)
+        )
         name = _save_reply(request, turn, synthesis.audio, variant)
     except (ModelError, audio.AudioError, OSError) as error:
         _logger.warning("Help audio in session %s could not be made: %s", session.id, error)

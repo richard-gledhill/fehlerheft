@@ -43,6 +43,7 @@ import ctypes
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -228,6 +229,53 @@ def tts_command(settings: Settings, uv_tool_dir: Path, *, platform: str = sys.pl
         "--port",
         str(urlsplit(settings.tts_url).port or _DEFAULT_PORT),
     ]
+
+
+def voice_installed(voice_dir: Path, name: str) -> bool:
+    """Whether both files of a voice, ``<name>.onnx`` and ``<name>.onnx.json``, are in ``voice_dir`` (FR7).
+
+    Args:
+        voice_dir: The folder holding the voice files.
+        name: A voice name from the offered list or the settings, never one as a browser sent it.
+    """
+    return all((voice_dir / f"{name}{suffix}").is_file() for suffix in (".onnx", ".onnx.json"))
+
+
+def voice_download_command(name: str, voice_dir: Path) -> str:
+    """The command that downloads a Piper voice into ``voice_dir``, for the learner to run."""
+    return (
+        f'uv tool run --from "piper-tts[http]" python -m piper_tts.download_voices {name} --download-dir "{voice_dir}"'
+    )
+
+
+def installed_piper_version(settings: Settings, *, tool_dir: Callable[[], Path] | None = None) -> str | None:
+    """The version of the Piper tool ``serve`` would start, read from its environment without importing it (ADR-003).
+
+    Args:
+        settings: The settings; with their own ``tts_command``, which Piper runs is unknown.
+        tool_dir: Returns the ``uv tool dir`` folder; default :func:`uv_tool_dir`.
+
+    Returns:
+        The version such as ``1.9.2``, or ``None`` when it cannot be told.
+    """
+    if settings.tts_command:
+        return None
+    try:
+        tool = (tool_dir or uv_tool_dir)() / "piper-tts"
+    except ServiceError:
+        return None
+    for pattern in ("Lib/site-packages", "lib/python*/site-packages"):  # Windows, Linux
+        for folder in tool.glob(f"{pattern}/piper_tts-*.dist-info"):
+            return folder.name.removeprefix("piper_tts-").removesuffix(".dist-info")
+    return None
+
+
+def piper_too_old(version: str | None, minimum: str | None) -> bool:
+    """Whether Piper ``version`` is older than ``minimum``; ``False`` when either is unknown."""
+    if version is None or minimum is None:
+        return False
+    found, needed = ([int(part) for part in re.findall(r"\d+", v)] for v in (version, minimum))
+    return found < needed
 
 
 class TtsServer:

@@ -1,0 +1,21 @@
+# Partner voices the learner can choose on Home (FR7, FR7.3). `name` is the Piper voice name: its files are
+# <name>.onnx and <name>.onnx.json in voice_dir. Keep at least one male and one female voice. `min_piper` (optional)
+# is the oldest piper-tts version that can load the voice.
+#
+# Only offer voices whose licence suits an MIT project (ADR-003, PRD Constraints). Licences checked 2026-12-23 against
+# each voice's model card (`source`). Left out: pavoque (non-commercial) and the M-AILABS voices (no licence stated).
+
+[[voices]]
+name = "de_DE-thorsten-high"
+label = "Thorsten"
+gender = "male"
+licence = "CC0"
+source = "https://huggingface.co/rhasspy/piper-voices/blob/main/de/de_DE/thorsten/high/MODEL_CARD"
+
+[[voices]]
+name = "de_DE-kerstin-medium"
+label = "Kerstin"
+gender = "female"
+licence = "CC0"
+source = "https://huggingface.co/rhasspy/piper-voices/blob/main/de/de_DE/kerstin/medium/MODEL_CARD"
+min_piper = "1.5"
