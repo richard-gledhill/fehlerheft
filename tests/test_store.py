@@ -1,6 +1,6 @@
 """Tests for the SQLite store.
 
-Covers: FR2, FR2.2, FR4, FR4.2, NFR3, NFR5, NFR8
+Covers: FR2, FR2.2, FR3, FR3.2, FR4, FR4.1, FR4.2, NFR3, NFR5, NFR8
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ from fehlerheft.store import (
     ReviewResult,
     Store,
     StoreError,
+    review_state,
 )
 
 # region Test helpers
@@ -683,6 +684,173 @@ def test_mastery_timestamp_is_the_use_that_completed_the_run(tmp_path: Path) -> 
 
 
 # endregion
+
+
+# endregion
+
+# region Screen reads
+
+
+def _reviewed(
+    store: Store, days: int, *keys: str, accept: bool = True, edited: str | None = None
+) -> tuple[int, list[int]]:
+    """A session reviewed on day ``days`` with one mistake per key in its one turn, accepted unless ``accept`` is off."""
+    at = _day(days)
+    session = store.start_session(level="A2", scenario_key=None, live_model="live", now=at)
+    turn = store.add_turn(session.id, role="learner", text="Ich habe gegangen.", now=at)
+    store.end_session(session.id, now=at)
+    if edited is not None:
+        store.edit_turn_text(turn.id, edited)
+    store.set_session_status(session.id, "reviewing", expected="ended", now=at)
+    result = ReviewResult(
+        mistakes=[_mistake(turn.id, key) for key in keys], new_patterns=[_pattern(key) for key in keys]
+    )
+    ids = [m.id for m in store.record_review(session.id, result, now=at)]
+    if accept:
+        for mistake_id in ids:
+            store.set_mistake_status(mistake_id, "accepted")
+    return session.id, ids
+
+
+@pytest.mark.parametrize(
+    ("status", "proposed", "expected"),
+    [
+        ("active", 0, "active"),
+        ("ended", 0, "to_review"),
+        ("reviewing", 0, "reviewing"),
+        ("review_failed", 0, "to_review"),
+        ("reviewed", 0, "reviewed"),
+        ("reviewed", 1, "to_review"),
+    ],
+)
+def test_review_state_by_status_and_proposed(status: Any, proposed: int, expected: str) -> None:
+    assert review_state(status, proposed) == expected
+
+
+def test_session_counts_covers_every_session(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    reviewed, (first, second, _) = _reviewed(store, 0, "a", "b", "c", accept=False)
+    store.set_mistake_status(first, "accepted")
+    store.set_mistake_status(second, "rejected")
+    empty = store.start_session(level="A2", scenario_key=None, live_model="live").id  # no turns at all
+
+    counts = store.session_counts()
+
+    assert set(counts) == {reviewed, empty}
+    assert (counts[reviewed].status, counts[reviewed].accepted, counts[reviewed].proposed) == ("reviewed", 1, 1)
+    assert counts[reviewed].review_state == "to_review"
+    assert (counts[empty].accepted, counts[empty].proposed, counts[empty].review_state) == (0, 0, "active")
+
+
+def test_session_counts_without_sessions_is_empty(tmp_path: Path) -> None:
+    assert _store(tmp_path).session_counts() == {}
+
+
+def test_latest_accepted_mistakes_picks_newest_turn_per_key(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _, (newest,) = _reviewed(store, 2, "a")
+    _reviewed(store, 1, "a")  # stored later, said earlier
+    _, (only_b,) = _reviewed(store, 0, "b")
+    _reviewed(store, 3, "a", accept=False)
+    _, (rejected,) = _reviewed(store, 4, "c", accept=False)
+    store.set_mistake_status(rejected, "rejected")
+
+    latest = store.latest_accepted_mistakes(["a", "b", "c", "unknown"])
+
+    assert {key: m.id for key, m in latest.items()} == {"a": newest, "b": only_b}
+
+
+def test_latest_accepted_mistakes_only_asked_keys(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _reviewed(store, 0, "a", "b")
+
+    assert set(store.latest_accepted_mistakes(iter(["b"]))) == {"b"}
+    assert store.latest_accepted_mistakes([]) == {}
+
+
+def test_recent_pattern_counts_keeps_last_five_reviewed(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _reviewed(store, 0, "old")  # sixth newest, so it drops out
+    first, _ = _reviewed(store, 1, "a", "a", "b")
+    second, (rejected,) = _reviewed(store, 2, "a", accept=False)
+    store.set_mistake_status(rejected, "rejected")  # nothing accepted, still one of the five
+    others = [_reviewed(store, day, "b")[0] for day in (3, 4, 5)]
+    unreviewed = store.start_session(level="A2", scenario_key=None, live_model="live")
+    store.end_session(unreviewed.id)
+
+    recent = store.recent_pattern_counts()
+
+    assert recent.session_ids == (first, second, *others)  # oldest first
+    assert recent.for_pattern("a") == (2, 0, 0, 0, 0)
+    assert recent.for_pattern("b") == (1, 0, 1, 1, 1)
+    assert recent.for_pattern("old") == (0, 0, 0, 0, 0)
+    assert "old" not in recent.by_pattern
+
+
+def test_recent_pattern_counts_leaves_out_undecided_session(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    decided, _ = _reviewed(store, 0, "a")
+    _, (first, _) = _reviewed(store, 1, "a", "b", accept=False)
+    store.set_mistake_status(first, "accepted")  # the other is still proposed
+
+    recent = store.recent_pattern_counts()
+
+    assert recent.session_ids == (decided,)
+    assert recent.by_pattern == {"a": (1,)}
+
+
+def test_recent_pattern_counts_without_reviews_is_empty(tmp_path: Path) -> None:
+    recent = _store(tmp_path).recent_pattern_counts()
+
+    assert (recent.session_ids, recent.by_pattern, recent.for_pattern("a")) == ((), {}, ())
+
+
+def test_patterns_seen_before_needs_accepted_mistake_in_earlier_session(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    first, _ = _reviewed(store, 0, "accepted")
+    _, (rejected,) = _reviewed(store, 1, "rejected", accept=False)
+    store.set_mistake_status(rejected, "rejected")
+    _reviewed(store, 2, "proposed", accept=False)
+    current, _ = _reviewed(store, 3, "current")
+    _reviewed(store, 4, "later")
+
+    assert store.patterns_seen_before(current) == {"accepted"}
+    assert store.patterns_seen_before(first) == set()
+
+
+def test_patterns_seen_before_equal_start_time_goes_by_id(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    first, _ = _reviewed(store, 0, "first")
+    second, _ = _reviewed(store, 0, "second")
+
+    assert store.patterns_seen_before(first) == set()
+    assert store.patterns_seen_before(second) == {"first"}
+
+
+def test_patterns_seen_before_goes_by_start_time_before_id(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    later, _ = _reviewed(store, 1, "later")  # stored first, started later
+    earlier, _ = _reviewed(store, 0, "earlier")
+
+    assert store.patterns_seen_before(later) == {"earlier"}
+    assert store.patterns_seen_before(earlier) == set()
+
+
+def test_pattern_mistakes_newest_first_with_session_and_final_text(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    newer_session, (newer,) = _reviewed(store, 1, "a", edited="Zweite.")  # stored first, said later
+    older_session, (older,) = _reviewed(store, 0, "a", edited="Erste.")
+    _reviewed(store, 2, "a", accept=False)
+    _reviewed(store, 3, "b")
+
+    found = store.pattern_mistakes("a")
+
+    assert [(m.mistake.id, m.session_id, m.turn_text) for m in found] == [
+        (newer, newer_session, "Zweite."),
+        (older, older_session, "Erste."),
+    ]
+    assert found[0].mistake == store.get_mistake(newer)
+    assert store.pattern_mistakes("unknown") == []
 
 
 # endregion

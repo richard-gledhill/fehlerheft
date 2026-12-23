@@ -5,9 +5,9 @@ Task list for [`plan.md`](plan.md). Tick a task when its check passes and its pu
 
 ## Checkpoint 1: Shell and store reads (`feat/ui-shell`)
 
-- [ ] Task 1: Store reads and the review state (SPEC §3; FR3, FR4). Check: store tests, including no accepted mistakes, more than five sessions, and a rejected mistake.
-- [ ] Task 2: Vendored fonts and licences (NFR2). Check: files in the wheel; no external URL in templates, CSS or scripts.
-- [ ] Task 3: Tokens, components, `#shell`, all icons, the pattern example partial and dark mode (NFR7, FR9). Check: route tests for the sidebar and badge; browser check in both themes; contrast of token pairs computed.
+- [x] Task 1: Store reads and the review state (SPEC §3; FR3, FR4). Check: store tests, including no accepted mistakes, more than five sessions, and a rejected mistake.
+- [x] Task 2: Vendored fonts and licences (NFR2). Check: files in the wheel; no external URL in templates, CSS or scripts.
+- [x] Task 3: Tokens, components, `#shell`, all icons, the pattern example partial and dark mode (NFR7, FR9). Check: route tests for the sidebar and badge; browser check in both themes; contrast of token pairs computed.
 
 ## Checkpoint 2: Home (`feat/ui-home`)
 

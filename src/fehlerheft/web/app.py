@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import mimetypes
 import socket
 import threading
 import webbrowser
@@ -114,6 +115,7 @@ def create_app(
         loader=jinja2.FileSystemLoader(_WEB_DIR / "templates"), autoescape=jinja2.select_autoescape(["html"])
     )
     app.state.templates = Jinja2Templates(env=environment)
+    mimetypes.add_type("font/woff2", ".woff2")  # not every Windows registry or Python 3.12 knows it
     app.mount("/static", StaticFiles(directory=_WEB_DIR / "static"), name="static")
 
     allowed_hosts = {f"{name}:{settings.port}" for name in _LOCAL_HOSTS}

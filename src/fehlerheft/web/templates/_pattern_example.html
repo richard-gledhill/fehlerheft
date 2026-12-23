@@ -1,0 +1,6 @@
+{# The "original -> corrected" pair of a pattern or mistake: the learner's wording struck through, then the correct
+   form. ``stacked`` puts the two on their own lines. Usage:
+   {% from "_pattern_example.html" import pattern_example %}{{ pattern_example(original, corrected) }} #}
+{% macro pattern_example(original, corrected, stacked=false) -%}
+<p class="example{% if stacked %} example-stacked{% endif %}"><span class="visually-hidden">You said:</span> <del class="example-original" lang="de">{{ original }}</del> <span class="example-arrow" aria-hidden="true">&rarr;</span> <span class="visually-hidden">Correct:</span> <ins class="example-corrected" lang="de">{{ corrected }}</ins></p>
+{%- endmacro %}

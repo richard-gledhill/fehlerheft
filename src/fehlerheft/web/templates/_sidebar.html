@@ -1,0 +1,24 @@
+{# The navigation beside every page but the conversation. #}
+{% from "_icons.html" import icon %}
+<div class="sidebar">
+  <a class="brand" href="{{ url_for('start_page') }}"><span class="brand-mark">{{ icon('notebook') }}</span>Fehlerheft</a>
+  <nav class="sidebar-nav" aria-label="Main">
+    <a class="nav-link" href="{{ url_for('start_page') }}"{% if request.url.path == '/' %} aria-current="page"{% endif %}>
+      {{ icon('home') }}<span>Home</span>
+      {% include "_review_badge.html" %}
+    </a>
+    <a class="nav-link" href="{{ url_for('show_patterns') }}"{% if request.url.path.startswith('/patterns') %} aria-current="page"{% endif %}>
+      {{ icon('notebook') }}<span>Patterns</span>
+    </a>
+  </nav>
+  <div class="sidebar-foot">
+    <label class="theme-row" data-theme-control hidden>
+      {{ icon('moon') }}<span>Dark mode</span>
+      <input type="checkbox" class="switch" role="switch" data-theme-toggle autocomplete="off">
+    </label>
+    <div class="privacy-note">
+      <p class="privacy-title">{{ icon('lock') }}Runs on this computer</p>
+      <p>Audio, transcripts and mistakes never leave this device.</p>
+    </div>
+  </div>
+</div>

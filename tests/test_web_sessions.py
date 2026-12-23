@@ -273,7 +273,7 @@ def test_start_session_htmx_answers_with_session_page_that_autoplays_opening_aft
     assert active is not None
     session_id = active.id
     assert response.headers["hx-push-url"] == f"/sessions/{session_id}"
-    assert "<main>" in response.text  # the whole page, from which the start form selects <main>
+    assert 'id="shell"' in response.text  # the whole page, from which the start form selects #shell
     assert response.text.count('data-autoplay="true"') == 1
     assert 'data-autoplay-delay="700"' in response.text
     assert OPENING in response.text
@@ -296,7 +296,7 @@ def test_start_session_htmx_refusal_shows_message_in_flash(rig: Rig) -> None:
 
     assert response.status_code == 422
     assert response.headers["hx-retarget"] == "#flash"
-    assert response.headers["hx-reselect"] == "unset"  # the form's hx-select="main" must not empty the fragment
+    assert response.headers["hx-reselect"] == "unset"  # the form's hx-select="#shell" must not empty the fragment
     assert "Choose a level" in response.text
 
 
@@ -1200,7 +1200,7 @@ def test_start_page_form_posts_with_htmx_and_loads_playback_script(rig: Rig) -> 
     page = rig.client.get("/").text
 
     assert f'hx-post="{LOCAL}/sessions"' in page
-    assert 'hx-select="main"' in page
+    assert 'hx-target="#shell" hx-select="#shell"' in page
     assert "/static/ptt.js" in page  # the script is already loaded when the session page is swapped in
 
 
