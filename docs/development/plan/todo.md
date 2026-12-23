@@ -31,8 +31,8 @@ Task list for [`plan.md`](plan.md). Tick a task when its check passes and its pu
 
 ## Checkpoint 6: Patterns (`feat/ui-patterns`)
 
-- [ ] Task 1: Table, bar chart, labels, filter and search (FR4, FR4.2). Check: route tests; browser check of filter with search.
-- [ ] Task 2: Detail panel (FR4). Check: fragment, full page, unknown key, key needing URL encoding.
+- [x] Task 1: Table, bar chart, labels, filter and search (FR4, FR4.2). Check: route tests; browser check of filter with search.
+- [x] Task 2: Detail panel (FR4). Check: fragment, full page, unknown key, key needing URL encoding.
 
 ## Checkpoint 7: Partner voice (`feat/partner-voice`, #23)
 
