@@ -432,6 +432,127 @@ def test_review_turn_long_key_truncated() -> None:
     assert not pattern.pattern_key.endswith("-")
 
 
+@pytest.mark.parametrize("key", ["other", "Other", "vocabulary", "perfekt_auxiliary", "word order"])
+def test_review_turn_category_name_as_key_uses_wording(key: str) -> None:
+    fake = FakeChatModel()
+    fake.queue(_reply(_item(pattern_key=key, pattern_description="The learner confused two words.")))
+
+    result = _review_turn(fake, {})
+
+    assert result.mistakes[0].pattern_key == "perfekt-auxiliary-bin"
+    assert result.new_patterns == [
+        NewPattern(
+            "perfekt-auxiliary-bin",
+            "perfekt_auxiliary",
+            "Correct wording: \u201cbin\u201d",
+            "Gestern ich bin ins Kino gegangen.",
+        )
+    ]
+
+
+def test_review_turn_unrelated_mistakes_keyed_other_kept_apart() -> None:
+    said = "Es ist Kata und Horthemd und Hortenhemd."
+    words = [("Kata", "Karte"), ("Horthemd", "Hemd"), ("Hortenhemd", "Hemd")]
+    fake = FakeChatModel()
+    fake.queue(
+        _reply(
+            *(
+                _item(
+                    original_span=wrong,
+                    corrected_span=right,
+                    corrected_sentence=said.replace(wrong, right),
+                    category_key="vocabulary",
+                    pattern_key="other",
+                )
+                for wrong, right in words
+            )
+        )
+    )
+
+    result = _review_turn(fake, {}, text=said)
+
+    # The same correct word is the same pattern; another word is another one.
+    assert [m.pattern_key for m in result.mistakes] == ["vocabulary-karte", "vocabulary-hemd", "vocabulary-hemd"]
+    assert [p.pattern_key for p in result.new_patterns] == ["vocabulary-karte", "vocabulary-hemd"]
+
+
+def _known_word(key: str, description: str, category: str = "vocabulary") -> dict[str, list[KnownPattern]]:
+    return {category: [Pattern(key, category, description, "Satz.", 1, 0, "2026-12-23", None)]}
+
+
+_CHOCOLATE = "Hast du einmal Schokolade?"
+
+
+@pytest.mark.parametrize(
+    ("known", "corrected", "expected"),
+    [
+        # about another word: never shown with this mistake
+        (
+            _known_word("vocabulary-noch", "Correct wording: \u201cnoch\u201d"),
+            "Hättest du mal",
+            "vocabulary-haettest-du-mal",
+        ),
+        (_known_word("vocabulary-geschenk", "'Gift' is 'Geschenk'."), "Hättest du mal", "vocabulary-haettest-du-mal"),
+        # the word is in the sentence, but not in what was corrected
+        (
+            _known_word("vocabulary-schokolade", "The word is 'Schokolade'."),
+            "Hättest du mal",
+            "vocabulary-haettest-du-mal",
+        ),
+        # about this word, also in a longer form
+        (_known_word("vocabulary-noch", "Correct wording: \u201cnoch\u201d"), "Hast du noch", "vocabulary-noch"),
+        (_known_word("vocabulary-noch-schokolade", "Say 'noch'."), "Hast du noch", "vocabulary-noch-schokolade"),
+        (_known_word("vocabulary-hat", "Say 'hat'."), "Hattest du", "vocabulary-hat"),
+        # a key that names no word of its category is a rule
+        (_known_word("false-friends", "Do not trust look-alikes."), "Hättest du mal", "false-friends"),
+    ],
+)
+def test_review_turn_known_word_pattern_kept_only_for_its_word(
+    known: dict[str, list[KnownPattern]], corrected: str, expected: str
+) -> None:
+    fake = FakeChatModel()
+    fake.queue(
+        _reply(
+            _item(
+                original_span="Hast du einmal",
+                corrected_span=corrected,
+                corrected_sentence=f"{corrected} Schokolade?",
+                category_key="vocabulary",
+                pattern_key=known["vocabulary"][0].pattern_key,
+                pattern_description="",
+            )
+        )
+    )
+
+    assert _review_turn(fake, known, text=_CHOCOLATE).mistakes[0].pattern_key == expected
+
+
+def test_review_turn_known_rule_with_category_prefix_kept() -> None:
+    known = _known_word("spelling-umlaut", "Some vowels need an umlaut.", "spelling")
+    fake = FakeChatModel()
+    item = {"original_span": "mude", "corrected_span": "müde", "corrected_sentence": "Ich bin müde."}
+    fake.queue(_reply(_item(**item, category_key="spelling", pattern_key="spelling-umlaut", pattern_description="")))
+
+    assert _review_turn(fake, known, text="Ich bin mude.").mistakes[0].pattern_key == "spelling-umlaut"
+
+
+def test_review_turn_wording_pattern_outside_vocabulary_checked() -> None:
+    known = _known_word("spelling-fleisch", "Correct wording: \u201cFleisch\u201d", "spelling")
+    fake = FakeChatModel()
+    item = {"original_span": "mude", "corrected_span": "müde", "corrected_sentence": "Ich bin müde."}
+    fake.queue(_reply(_item(**item, category_key="spelling", pattern_key="spelling-fleisch", pattern_description="")))
+
+    assert _review_turn(fake, known, text="Ich bin mude.").mistakes[0].pattern_key == "spelling-muede"
+
+
+def test_review_turn_catch_all_key_ignores_known_catch_all() -> None:
+    known = Pattern("other", "perfekt_auxiliary", "Confused words.", "Ich bin da.", 11, 0, "2026-12-23", None)
+    fake = FakeChatModel()
+    fake.queue(_reply(_item(pattern_key="other", pattern_description="")))
+
+    assert _review_turn(fake, {"perfekt_auxiliary": [known]}).mistakes[0].pattern_key == "perfekt-auxiliary-bin"
+
+
 @pytest.mark.parametrize("key", ["", "  ", "!!!", "→"])
 def test_review_turn_unusable_key_dropped(key: str, caplog: pytest.LogCaptureFixture) -> None:
     fake = FakeChatModel()

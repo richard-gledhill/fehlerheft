@@ -10,6 +10,10 @@ model can still return something unusable. A reply that is not JSON or breaks th
 bad item does not lose the rest: an unknown category, an ``original_span`` that is not in the sentence, a
 correction that changes nothing, or a confidence below the threshold (NFR6: when unsure, omit).
 
+**Catch-all keys.** A pattern must fit every mistake in it, because the review shows its description with each one.
+So a category's name (``other``) is never a pattern, and a pattern about one word is only used for that word; see
+:func:`_resolve_pattern`.
+
 **Pattern identity (SPEC.md §4).** The model picks a known ``pattern_key`` or proposes a new one. The key is
 slugified, then compared with every known pattern of the mistake's category, zero-count ones and those proposed
 earlier in the same review included: key against key, and the proposed description against known descriptions. A
@@ -28,7 +32,7 @@ import logging
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from importlib import resources
 from string import Template
@@ -39,7 +43,18 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from fehlerheft.config import Settings
 from fehlerheft.languages import LEVELS, Category, load_categories
 from fehlerheft.models import ChatMessage, ChatModel, ModelError, Think
-from fehlerheft.store import NewPattern, Pattern, ProposedMistake, ReviewResult, Store, Turn
+from fehlerheft.store import (
+    NewPattern,
+    Pattern,
+    ProposedMistake,
+    ReviewResult,
+    Store,
+    Turn,
+    is_wording_pattern,
+    pattern_slug,
+    wording_pattern_description,
+    wording_pattern_key,
+)
 
 __all__ = [
     "DEFAULT_CONFIDENCE_THRESHOLD",
@@ -63,9 +78,8 @@ _WORD = re.compile(r"[^\W\d_]+")
 _PROMPT_FILE = "review.md"
 _HEADER_COMMENT = re.compile(r"\A\s*<!--.*?-->\s*", re.DOTALL)
 _MAX_REPORTED_ERRORS = 3
-_MAX_KEY_LENGTH = 60
-_TRANSLITERATION = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"})
-_NOT_SLUG = re.compile(r"[^a-z0-9]+")
+_VOCABULARY = "vocabulary"
+"""The category whose patterns are each about one word or phrase (rule 7 of the prompt), named in their key."""
 _NO_CONTEXT = "There is no earlier line from the partner: the sentence opens the conversation or stands alone."
 _NO_PATTERNS = "None yet. Propose a new pattern for each mistake."
 _NO_FOCUS = 'None for this session, so "correct_uses" is always [].'
@@ -268,13 +282,14 @@ def review_turn(
     )
     reply = _ask(chat_model, messages, model, keep_alive, think)
     known_categories = {category.key for category in categories}
+    catch_all = {pattern_slug(key) for key in known_categories} | {"other"}
     working = {key: list(patterns) for key, patterns in patterns_by_category.items()}
     result = TurnReview()
     dropped = 0
     for mistake in reply.mistakes:
         if not _keep(mistake, turn_text, known_categories, threshold):
             continue
-        resolved = _resolve_pattern(mistake, working)
+        resolved = _resolve_pattern(mistake, working, catch_all)
         if resolved is None:
             dropped += 1
             continue
@@ -420,12 +435,6 @@ def _keep(mistake: Mistake, sentence: str, known: set[str], threshold: float) ->
     return True
 
 
-def _slugify(text: str) -> str:
-    folded = unicodedata.normalize("NFKD", text.lower().translate(_TRANSLITERATION))
-    ascii_only = folded.encode("ascii", "ignore").decode("ascii")
-    return _NOT_SLUG.sub("-", ascii_only).strip("-")[:_MAX_KEY_LENGTH].rstrip("-")
-
-
 def _words(text: str, *, split_key: bool) -> list[str]:
     """Words of a pattern key (split on ``-``) or of a description (split on non-letters), NFC-normalised and folded."""
     folded = unicodedata.normalize("NFC", text).casefold()
@@ -440,17 +449,21 @@ def _same_words(a: Sequence[str], b: Sequence[str]) -> bool:
 
 
 def _resolve_pattern(
-    mistake: Mistake, known: Mapping[str, Sequence[KnownPattern]]
+    mistake: Mistake, known: Mapping[str, Sequence[KnownPattern]], catch_all: Collection[str]
 ) -> tuple[Mistake, NewPattern | None] | None:
     """Return the mistake with its resolved pattern key and, for a new pattern, the pattern to create.
 
     ``None`` if the pattern key is empty. A key of a known pattern in another category moves the mistake to that
-    pattern's category.
+    pattern's category. Two keys are not trusted, and the mistake gets the pattern for its own correct wording instead:
+    one in ``catch_all`` (a category's name), and a known word's pattern when the correction does not use that word.
     """
-    key = _slugify(mistake.pattern_key)
+    key = pattern_slug(mistake.pattern_key)
     if not key:
         _logger.warning("Dropped a suggestion without a usable pattern key %r: %r", mistake.pattern_key, mistake)
         return None
+    if key in catch_all:
+        _logger.info("The pattern key %r names no rule: using the correct wording instead", key)
+        return _match_or_create(_by_wording(mistake), known)
     category = mistake.category_key
     for other, patterns in known.items():
         if other != category and any(p.pattern_key == key for p in patterns):
@@ -459,18 +472,62 @@ def _resolve_pattern(
             )
             category = other
             break
+    resolved, new_pattern = _match_or_create(
+        mistake.model_copy(update={"pattern_key": key, "category_key": category}), known
+    )
+    if new_pattern is None:
+        pattern = next(p for p in known[category] if p.pattern_key == resolved.pattern_key)
+        if not _wording_fits(pattern, mistake):
+            _logger.info("The pattern %r is about another word: using the correct wording instead", pattern.pattern_key)
+            return _match_or_create(_by_wording(mistake), known)
+    return resolved, new_pattern
+
+
+def _match_or_create(
+    mistake: Mistake, known: Mapping[str, Sequence[KnownPattern]]
+) -> tuple[Mistake, NewPattern | None]:
+    """Give the mistake the known pattern with the same words in its category, or a new pattern for its (slug) key."""
+    key, category = mistake.pattern_key, mistake.category_key
     match = _closest(key, mistake.pattern_description, known.get(category, ()))
     if match is not None:
         if match != key:
             _logger.info("Merged proposed pattern %r into the known pattern %r", key, match)
-        return mistake.model_copy(update={"pattern_key": match, "category_key": category}), None
-    new_pattern = NewPattern(
+        return mistake.model_copy(update={"pattern_key": match}), None
+    return mistake, NewPattern(
         pattern_key=key,
         category_key=category,
         description_en=mistake.pattern_description.strip() or mistake.explanation_en,
         example_correct=mistake.example_correct.strip() or mistake.corrected_sentence,
     )
-    return mistake.model_copy(update={"pattern_key": key, "category_key": category}), new_pattern
+
+
+def _by_wording(mistake: Mistake) -> Mistake:
+    """The mistake with the pattern for its own correct wording, whatever pattern the model named."""
+    return mistake.model_copy(
+        update={
+            "pattern_key": wording_pattern_key(mistake.category_key, mistake.corrected_span),
+            "pattern_description": wording_pattern_description(mistake.corrected_span),
+            "example_correct": "",
+        }
+    )
+
+
+def _wording_fits(pattern: KnownPattern, mistake: Mistake) -> bool:
+    """Whether a pattern about one word or phrase is about this correction; a pattern about a rule always fits.
+
+    The pattern's words are those of its key after the category. All must be in the corrected sentence, and one in the
+    part that was corrected. A longer form of a word counts (``vollkornbrote``).
+    """
+    prefix = f"{pattern_slug(pattern.category_key)}-"
+    about_words = pattern.category_key == _VOCABULARY or is_wording_pattern(pattern.description_en)
+    if not (about_words and pattern.pattern_key.startswith(prefix)):
+        return True
+    wanted = pattern.pattern_key.removeprefix(prefix).split("-")
+    in_sentence = pattern_slug(mistake.corrected_sentence, max_length=None).split("-")
+    in_span = pattern_slug(mistake.corrected_span, max_length=None).split("-")
+    return all(any(w.startswith(word) for w in in_sentence) for word in wanted) and any(
+        w.startswith(word) for word in wanted for w in in_span
+    )
 
 
 def _closest(key: str, description: str, candidates: Sequence[KnownPattern]) -> str | None:

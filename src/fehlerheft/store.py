@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import unicodedata
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
@@ -40,7 +41,11 @@ __all__ = [
     "Store",
     "StoreError",
     "Turn",
+    "is_wording_pattern",
+    "pattern_slug",
     "review_state",
+    "wording_pattern_description",
+    "wording_pattern_key",
 ]
 
 # region Constants and types
@@ -53,6 +58,23 @@ RECENT_SESSIONS = 5
 """How many reviewed sessions :meth:`Store.recent_pattern_counts` covers by default."""
 _EDITABLE = ("active", "ended", "review_failed")
 _DECISIONS = ("accepted", "rejected")
+
+_MAX_KEY_LENGTH = 60
+_WORDING = "Correct wording: "
+_TRANSLITERATION = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"})
+_NOT_SLUG = re.compile(r"[^a-z0-9]+")
+_CATCH_ALL_KEYS = frozenset({
+    "other",
+    "word-order",
+    "case",
+    "article-gender",
+    "verb-conjugation",
+    "perfekt-auxiliary",
+    "vocabulary",
+    "prepositions",
+    "spelling",
+})
+"""The packaged category keys as pattern keys when migration 5 was written; part of that migration, so never change."""
 
 # Each migration is a tuple of single statements, run in one explicit transaction (no SQL is split on ";").
 _MIGRATIONS: tuple[tuple[str, ...], ...] = (
@@ -152,6 +174,34 @@ _MIGRATIONS: tuple[tuple[str, ...], ...] = (
     # a speed the learner chose with the slider stays.
     ("UPDATE learner_profile SET playback_speed = 0.8 WHERE playback_speed = 1.0",),
     ("ALTER TABLE learner_profile ADD COLUMN voice TEXT",),  # NULL means the tts_voice setting
+    # The review model could name a pattern after a category ("other"), which then collected unrelated mistakes. Each
+    # of those mistakes moves to a pattern for its own correction, with its decision and its use.
+    (
+        """
+        INSERT OR IGNORE INTO pattern (pattern_key, category_key, description_en, example_correct)
+        SELECT wording_pattern_key(category_key, corrected_span), category_key,
+            wording_pattern_description(corrected_span), corrected_sentence
+        FROM mistake WHERE is_catch_all(pattern_key) ORDER BY id
+        """,
+        """
+        UPDATE mistake SET pattern_key = wording_pattern_key(category_key, corrected_span)
+        WHERE is_catch_all(pattern_key)
+        """,
+        """
+        UPDATE pattern_use SET pattern_key = (SELECT m.pattern_key FROM mistake m WHERE m.id = mistake_id)
+        WHERE is_catch_all(pattern_key) AND mistake_id IS NOT NULL
+        """,
+        "DELETE FROM pattern_use WHERE is_catch_all(pattern_key)",  # correct uses of no real pattern
+        "DELETE FROM session_focus WHERE is_catch_all(pattern_key)",
+        "DELETE FROM pattern WHERE is_catch_all(pattern_key)",
+        """
+        UPDATE pattern SET
+            times_wrong = (SELECT COUNT(*) FROM pattern_use u WHERE u.pattern_key = pattern.pattern_key),
+            last_seen_at = (SELECT MAX(u.created_at) FROM pattern_use u WHERE u.pattern_key = pattern.pattern_key)
+        WHERE times_wrong = 0 AND EXISTS
+            (SELECT 1 FROM pattern_use u WHERE u.pattern_key = pattern.pattern_key AND u.correct = 0)
+        """,
+    ),
 )
 
 
@@ -361,6 +411,35 @@ def review_state(status: SessionStatus, proposed: int) -> ReviewState:
     if status == "reviewed" and not proposed:
         return "reviewed"
     return "to_review"
+
+
+def pattern_slug(text: str, *, max_length: int | None = _MAX_KEY_LENGTH) -> str:
+    """Return ``text`` as a pattern key: lowercase ASCII words joined by hyphens; empty if it has none.
+
+    ``max_length`` cuts it to the length of a key; ``None`` keeps every word.
+    """
+    folded = unicodedata.normalize("NFKD", text.lower().translate(_TRANSLITERATION))
+    ascii_only = folded.encode("ascii", "ignore").decode("ascii")
+    return _NOT_SLUG.sub("-", ascii_only).strip("-")[:max_length].rstrip("-")
+
+
+def wording_pattern_key(category_key: str, corrected_span: str) -> str:
+    """Return the key of the pattern for one correct wording, such as ``vocabulary-vollkornbrot``.
+
+    It is used when the review model names no specific rule: the same correction then counts as the same pattern,
+    and unrelated mistakes never share one. A correction without letters or digits is about punctuation.
+    """
+    return pattern_slug(f"{category_key} {pattern_slug(corrected_span) or 'punctuation'}")
+
+
+def wording_pattern_description(corrected_span: str) -> str:
+    """Return the description of the pattern for one correct wording."""
+    return f"{_WORDING}\u201c{corrected_span}\u201d"
+
+
+def is_wording_pattern(description: str) -> bool:
+    """Whether a pattern's description comes from :func:`wording_pattern_description`."""
+    return description.startswith(_WORDING)
 
 
 class Store:
@@ -1045,6 +1124,9 @@ class Store:
             if current > len(_MIGRATIONS):
                 msg = f"The database is from a newer version (schema {current})."
                 raise StoreError(msg)
+            conn.create_function("is_catch_all", 1, _CATCH_ALL_KEYS.__contains__, deterministic=True)
+            conn.create_function("wording_pattern_key", 2, wording_pattern_key, deterministic=True)
+            conn.create_function("wording_pattern_description", 1, wording_pattern_description, deterministic=True)
             for version, statements in enumerate(_MIGRATIONS[current:], start=current + 1):
                 for statement in statements:
                     conn.execute(statement)
