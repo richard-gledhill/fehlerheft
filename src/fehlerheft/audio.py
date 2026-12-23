@@ -31,6 +31,7 @@ __all__ = [
     "AudioDirs",
     "AudioError",
     "clean_orphans",
+    "delete_session_audio",
     "delete_turn_audio",
     "discard_reply",
     "finish_session",
@@ -275,6 +276,23 @@ def finish_session(
             target.mkdir(parents=True, exist_ok=True)
             shutil.move(file, target / file.name)
     shutil.rmtree(work, ignore_errors=True)
+
+
+def delete_session_audio(dirs: AudioDirs, session_id: int) -> None:
+    """Delete a session's working folder and its kept recordings; a folder that is not there is fine.
+
+    Args:
+        dirs: The audio roots.
+        session_id: The session being deleted.
+
+    Raises:
+        OSError: A file cannot be deleted (Windows, while it is being played). Some files may be gone already; calling
+            again finishes the rest.
+    """
+    for root in (dirs.work, dirs.kept):
+        folder = _session_folder(root, session_id)
+        if folder.is_dir():
+            shutil.rmtree(folder)
 
 
 def has_recordings(dirs: AudioDirs, session_id: int) -> bool:
