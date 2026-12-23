@@ -1,9 +1,9 @@
 ---
 title: RFC-001 Desktop UI redesign
-status: Accepted         # Draft | In review | Accepted | Rejected | Withdrawn | Implemented
+status: Implemented      # Draft | In review | Accepted | Rejected | Withdrawn | Implemented
 owner: Richard Gledhill
 created: 2026-12-21
-updated: 2026-12-23
+updated: 2026-12-24
 links:                   # leave blank any that don't apply
   issue: "#30"
   prd: requirements/speaking-tutor-prd.md
@@ -270,6 +270,7 @@ with shipping inside an MIT project (ADR-003 concerns imported code, not font fi
 ## Decision
 
 **Accepted** on 2026-12-23 by Richard Gledhill, with the default answer to every open question. Recorded in
-[ADR-006](../adr/ADR-006-desktop-ui-with-css-tokens.md). The build is specified in `plan/SPEC.md`, which also settles
+[ADR-006](../adr/ADR-006-desktop-ui-with-css-tokens.md). The build is specified in
+[`plan/archive/2026-12-ui-redesign/SPEC.md`](../plan/archive/2026-12-ui-redesign/SPEC.md), which also settles
 four points this text leaves open: the last-edits step after **End & review**, the meaning of "recurring", what a
 decision refreshes on the review page, and the Recasts switch's route.
