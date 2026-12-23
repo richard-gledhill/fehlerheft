@@ -740,7 +740,7 @@ emoji = "👧"
 words = ["Mädchen", "Mädchens"]
 [[cues]]
 emoji = "👩"
-words = ["Frau", "Frauen"]
+words = ["Frauen"]  # not "Frau", which is mostly a form of address ("Frau Schmidt")
 [[cues]]
 emoji = "👨"
 words = ["Mann", "Manns", "Mannes", "Männer", "Männern"]
