@@ -222,6 +222,11 @@ def finish_session(dirs: AudioDirs, session_id: int, keep: bool) -> None:
     shutil.rmtree(work, ignore_errors=True)
 
 
+def has_recordings(dirs: AudioDirs, session_id: int) -> bool:
+    """Whether learner recordings are still in the session's working folder, as after a failed deletion."""
+    return any(_session_folder(dirs.work, session_id).glob("rec-*"))
+
+
 def clean_orphans(dirs: AudioDirs, store: Store, keep: bool) -> list[int]:
     """Finish every working folder whose session is neither active nor ended (or unknown) and clear its paths.
 

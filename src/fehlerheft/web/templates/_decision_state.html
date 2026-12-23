@@ -1,0 +1,1 @@
+<span id="decision-{{ item.mistake.id }}" class="decision muted"{% if state_oob %} hx-swap-oob="true"{% endif %}>{% if item.mistake.status == 'accepted' %}Accepted{% elif item.mistake.status == 'rejected' %}Rejected{% else %}Not decided yet{% endif %}</span>

@@ -12,7 +12,11 @@
       <p class="muted">{% if scenario_title %}{{ scenario_title }} &middot; {% endif %}Level {{ session.level }} &middot; {{ started }}</p>
       {% if duration %}<p class="muted duration">The review took {{ duration }}.</p>{% endif %}
     </div>
-    {% if session.status == 'reviewed' %}{% include "_review_finish.html" %}{% endif %}
+    <div class="review-actions">
+      {# In every state: after a failed review the turns can still be corrected. #}
+      <a class="btn btn-lg" href="{{ url_for('show_session', session_id=session.id) }}">{{ icon('notebook') }}Open transcript</a>
+      {% if session.status == 'reviewed' %}{% include "_review_finish.html" %}{% endif %}
+    </div>
   </div>
   {% if session.status == 'reviewing' %}
   <p class="card" role="status">The review is running. This page updates when it is done.</p>
@@ -52,14 +56,9 @@
     </section>
     <aside class="review-side" aria-label="After this review">
       {% include "_review_next.html" %}
-      <section class="card">
-        <h3>Transcript</h3>
-        <p class="muted">The whole conversation, with the text of your turns that the review read.</p>
-        <a class="btn" href="{{ url_for('show_session', session_id=session.id) }}">{{ icon('notebook') }}Open transcript</a>
-      </section>
       {% if recordings %}
       <p class="muted recordings-note">{{ icon('lock') }}
-        <span>{% if recordings == 'deleted' %}Your recordings were deleted when this review started.{% else %}Your recordings are kept on this computer.{% endif %}</span></p>
+        <span>{% if recordings == 'deleted' %}Your recordings were deleted when this review started.{% elif recordings == 'kept' %}Your recordings are kept on this computer.{% else %}Some recordings could not be deleted yet. Fehlerheft tries again the next time it starts.{% endif %}</span></p>
       {% endif %}
     </aside>
   </div>
@@ -68,3 +67,4 @@
     to correct your turns and start the review.</p>
   {% endif %}
 </div>
+{% if badge_oob %}{% with oob=True %}{% include "_review_badge.html" %}{% endwith %}{% endif %}

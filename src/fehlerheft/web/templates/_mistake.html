@@ -1,5 +1,5 @@
 {% from "_icons.html" import icon %}
-<li id="mistake-{{ item.mistake.id }}" class="mistake card card-quiet {{ item.mistake.status }}">
+<li id="mistake-{{ item.mistake.id }}" class="mistake card card-quiet">
   <div class="mistake-head">
     <span class="chip">{{ item.category_name }}</span>
     <h3 id="pattern-{{ item.mistake.id }}">{{ item.pattern_name }}</h3>
@@ -14,17 +14,15 @@
     <span class="line-text" lang="de">{% for text, marked in item.fixed %}{% if marked %}<mark class="fix">{{ text }}</mark>{% else %}{{ text }}{% endif %}{% endfor %}</span></p>
   <p class="explanation">{{ item.mistake.explanation_en }}</p>
   <div class="decide">
-    {% for choice, label, mark in (('accepted', 'Accept', 'check'), ('rejected', 'Reject', 'close')) %}
-    {# Both stay, with the same ids, so that HTMX puts the focus back on the one that was used. One decision at a time:
-       each answer also brings the page's totals, which must not arrive out of order. #}
-    <form hx-patch="{{ url_for('decide_mistake', mistake_id=item.mistake.id) }}" hx-target="#mistake-{{ item.mistake.id }}"
-          hx-swap="outerHTML" hx-sync="#review:queue all">
+    {% for choice in ('accepted', 'rejected') %}
+    {# The form is never swapped: HTMX drops a queued request, and the rest of the queue, once its element has left the
+       page. One decision at a time, in the order made: the last one wins and no answer overtakes another. #}
+    <form hx-patch="{{ url_for('decide_mistake', mistake_id=item.mistake.id) }}" hx-swap="none"
+          hx-sync="#review:queue all">
       <input type="hidden" name="status" value="{{ choice }}">
-      <button type="submit" id="decide-{{ item.mistake.id }}-{{ choice }}" class="btn"
-              aria-pressed="{{ 'true' if item.mistake.status == choice else 'false' }}"
-              aria-describedby="pattern-{{ item.mistake.id }}">{{ icon(mark) }}{{ label }}</button>
+      {% include "_decide_button.html" %}
     </form>
     {% endfor %}
-    <span class="decision muted">{% if item.mistake.status == 'accepted' %}Accepted{% elif item.mistake.status == 'rejected' %}Rejected{% else %}Not decided yet{% endif %}</span>
+    {% include "_decision_state.html" %}
   </div>
 </li>

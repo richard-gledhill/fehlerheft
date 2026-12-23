@@ -13,7 +13,7 @@ import logging
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Form, Request, Response
@@ -25,7 +25,7 @@ from fehlerheft.languages import LanguageDataError, load_categories, load_scenar
 from fehlerheft.memory import top_focus_patterns
 from fehlerheft.models import ChatModel, ModelError
 from fehlerheft.store import ConflictError, Mistake, Session, SessionStatus, Store, StoreError, Turn
-from fehlerheft.web.common import Refusal, is_htmx, render, settings_of, store_of
+from fehlerheft.web.common import Refusal, format_local, is_htmx, render, settings_of, store_of
 
 __all__ = ["ReviewRunner", "router", "thread_runner"]
 
@@ -117,15 +117,19 @@ def show_review(request: Request, session_id: int) -> Response:
     """Show the review's progress, its mistakes grouped by turn with accept and reject, or why it failed."""
     session = store_of(request).get_session(session_id)
     context = _review_context(request, session)
-    return render(request, "_review.html" if is_htmx(request) else "review.html", context)
+    if not is_htmx(request):
+        return render(request, "review.html", context)
+    # The poll that finds the review over also brings the sidebar's to-review badge up to date.
+    return render(request, "_review.html", context | {"badge_oob": session.status != "reviewing"})
 
 
 @router.patch("/mistakes/{mistake_id}", response_class=HTMLResponse, name="decide_mistake")
 def decide_mistake(request: Request, mistake_id: int, status: Annotated[str, Form()] = "") -> Response:
     """Accept or reject a mistake (and change the decision later); the store updates the pattern counts.
 
-    The response is the mistake's card. Out of band it also brings the tiles, Finish review, the next conversation's
-    focus patterns, the to-review badge and an announcement for screen readers.
+    The response is the mistake's card. The page swaps none of it (its forms must survive, or queued decisions are
+    lost) and takes what changed out of band: the card's buttons and decision, the tiles, Finish review, the next
+    conversation's focus patterns, the to-review badge and an announcement for screen readers.
 
     Raises:
         Refusal: The decision is not ``accepted`` or ``rejected`` (422).
@@ -224,7 +228,7 @@ def _review_context(request: Request, session: Session) -> dict[str, Any]:
     context: dict[str, Any] = {
         "session": session,
         "scenario_title": _scenario_title(request, session),
-        "started": _local(session.started_at),
+        "started": format_local(request, session.started_at, with_time=True),
     }
     if session.status != "reviewed":
         return context
@@ -233,7 +237,7 @@ def _review_context(request: Request, session: Session) -> dict[str, Any]:
     mistakes = store.list_mistakes(session.id)
     recurring = store.patterns_seen_before(session.id)
     proposed = [m for m in mistakes if m.status == "proposed"]
-    focus = top_focus_patterns(store, settings_of(request), datetime.now(UTC))
+    focus = top_focus_patterns(store, settings_of(request), request.app.state.clock())
     accepted_here = {m.pattern_key for m in mistakes if m.status == "accepted"}
     return context | {
         "duration": _duration(session),
@@ -242,7 +246,7 @@ def _review_context(request: Request, session: Session) -> dict[str, Any]:
         "proposed_count": len(proposed),
         "recurring_count": sum(m.pattern_key in recurring for m in proposed),
         "focus": [(p, p.pattern_key in accepted_here - recurring) for p in focus],
-        "recordings": _recordings(turns),
+        "recordings": _recordings(request, session.id, turns),
     }
 
 
@@ -320,12 +324,15 @@ def _pieces(text: str, spans: list[tuple[int, int]]) -> tuple[tuple[str, bool], 
     return tuple(piece for piece in pieces if piece[0])
 
 
-def _recordings(turns: list[Turn]) -> str:
+def _recordings(request: Request, session_id: int, turns: list[Turn]) -> str:
     """What became of the recordings when the review started (FR2.2): ``""`` if nothing was spoken."""
     spoken = [t for t in turns if t.role == "learner" and t.input_mode == "voice"]
     if not spoken:
         return ""
-    return "kept" if any(t.audio_path for t in spoken) else "deleted"
+    if any(t.audio_path for t in spoken):
+        return "kept"
+    # Windows does not delete a file that is still open; the next start of the app tries again.
+    return "leftover" if audio.has_recordings(request.app.state.audio_dirs, session_id) else "deleted"
 
 
 def _scenario_title(request: Request, session: Session) -> str:
@@ -338,11 +345,6 @@ def _scenario_title(request: Request, session: Session) -> str:
     # A scenario removed from the file since the session started falls back to free chat.
     free = next(s.title for s in scenarios if s.is_free_chat)
     return next((s.title for s in scenarios if s.key == session.scenario_key), free)
-
-
-def _local(stamp: str) -> str:
-    moment = datetime.fromisoformat(stamp).astimezone()
-    return f"{moment.day} {moment:%b %Y, %H:%M}"
 
 
 def _duration(session: Session) -> str:
