@@ -544,7 +544,7 @@ class Store:
 
         Raises:
             NotFoundError: If there is no such session.
-            ConflictError: If the session is active or being reviewed, or was not started at ``stamp``.
+            ConflictError: If the session is active, any session is being reviewed, or it was not started at ``stamp``.
         """
         with self._tx() as conn:
             return _deletable(conn, session_id, stamp)
@@ -568,7 +568,7 @@ class Store:
 
         Raises:
             NotFoundError: If there is no such session.
-            ConflictError: If the session is active or being reviewed, or was not started at ``stamp``.
+            ConflictError: If the session is active, any session is being reviewed, or it was not started at ``stamp``.
         """
         with self._tx() as conn:
             conn.execute("BEGIN IMMEDIATE")  # the status cannot change between the check and the deletes
@@ -1139,13 +1139,16 @@ def _one(conn: sqlite3.Connection, sql: str, params: tuple[object, ...], what: s
 
 
 def _deletable(conn: sqlite3.Connection, session_id: int, stamp: str | None) -> Session:
-    """The session, if it may be deleted: not active or being reviewed, and started at ``stamp`` when given."""
+    """The session, if it may be deleted: not active, no review running, and started at ``stamp`` when given.
+
+    A running review may be about to use a pattern which only this session has, so nothing is deleted meanwhile.
+    """
     session = _session(_one(conn, "SELECT * FROM session WHERE id = ?", (session_id,), "session"))
     if session.status == "active":
         msg = f"Session {session_id} is still active, so it cannot be deleted. End it first."
         raise ConflictError(msg)
-    if session.status == "reviewing":
-        msg = f"Session {session_id} is being reviewed, so it cannot be deleted. Wait for the review to finish."
+    if conn.execute("SELECT 1 FROM session WHERE status = 'reviewing'").fetchone() is not None:
+        msg = "A review is running. Wait for it to finish before you delete a session."
         raise ConflictError(msg)
     if stamp is not None and session.started_at != stamp:
         msg = "The sessions have changed, so nothing was deleted. Go back to Home and try again."

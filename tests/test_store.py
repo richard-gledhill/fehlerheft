@@ -359,7 +359,7 @@ def test_delete_session_removes_only_orphaned_patterns(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     ("status", "stamp", "reason"),
-    [("active", None, "still active"), ("reviewing", None, "being reviewed"), ("ended", "other", "have changed")],
+    [("active", None, "still active"), ("reviewing", None, "review is running"), ("ended", "other", "have changed")],
 )
 def test_delete_session_refused_removes_nothing(tmp_path: Path, status: str, stamp: str | None, reason: str) -> None:
     store = _store(tmp_path)
@@ -374,6 +374,20 @@ def test_delete_session_refused_removes_nothing(tmp_path: Path, status: str, sta
         store.deletable_session(session_id, stamp=stamp)
 
     assert _row_counts(store, session_id) == before
+
+
+def test_delete_session_during_another_review_removes_nothing(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    session_id = _accepted_session(store, 0, wrong=("mine",))
+    reviewing, _ = _reviewing_session(store, _day(1))
+    before = _row_counts(store, session_id), store.list_patterns()
+
+    with pytest.raises(ConflictError, match="review is running"):
+        store.delete_session(session_id)
+
+    assert (_row_counts(store, session_id), store.list_patterns()) == before
+    store.set_session_status(reviewing, "review_failed", expected="reviewing")
+    store.delete_session(session_id)
 
 
 def test_delete_session_unknown_session(tmp_path: Path) -> None:

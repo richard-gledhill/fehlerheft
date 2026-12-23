@@ -1,7 +1,7 @@
 """Deleting a session: the confirmation page and the deletion itself (FR4, NFR1, NFR8; RFC-002).
 
 ``GET /sessions/{id}/delete`` says what will go and ``POST`` deletes it. Both work without JavaScript. An active
-session and one being reviewed are refused.
+session is refused, and every session while a review is running.
 
 The audio is deleted before the rows: SQLite can give a deleted id to the next session, so no file may outlive its row.
 A file that cannot be deleted keeps the session listed, to be tried again.
@@ -53,7 +53,7 @@ def delete_session(request: Request, session_id: int, stamp: Annotated[str, Form
     another session now, nothing is deleted.
 
     Raises:
-        Refusal: No ``stamp`` (422), the session is busy, or a file of its audio cannot be deleted (409).
+        Refusal: No ``stamp`` (422), a request is in flight, or a file of its audio cannot be deleted (409).
     """
     store = store_of(request)
     if not stamp:

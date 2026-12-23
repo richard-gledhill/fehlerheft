@@ -40,7 +40,9 @@ belongs to a session, so removing a session's rows and recomputing gives correct
   `GET /sessions/{id}/delete`. It shows the session's number, date, scenario, how many turns it has, how many accepted
   mistakes will leave the pattern counts, and whether kept recordings will go. Its buttons are "Delete session" and
   "Cancel". A page works without JavaScript, unlike a script dialog.
-- **Which sessions.** Any session that is not `active` or `reviewing`. Those have no link, and the routes answer 409.
+- **Which sessions.** Any session that is not `active`, and none at all while a review is running: the review may be
+  using patterns which only that session has, and deleting it would remove them before the review is stored. A session
+  which cannot be deleted has no link, and the routes answer 409.
 - **What goes.** In one transaction (`Store.delete_session`): the session's `pattern_use`, `mistake`,
   `session_focus` and `turn` rows, then the `session` row. Every pattern it touched is recomputed. A pattern left with
   no mistake and no use in any session is deleted, because its description and example came from this learner's words.

@@ -22,7 +22,7 @@
 </div>
 {% endif %}
 {% if reviewing %}
-<p class="notice" role="status">A review is running. You can start a new session when it has finished.</p>
+<p class="notice" role="status">A review is running. You can start a new session, or delete one, when it has finished.</p>
 {% endif %}
 {% if waiting %}
 {% set next_up = waiting[0] %}
@@ -151,7 +151,7 @@
           {% if row.failure is not none %}<span class="home-failure">the review failed ({{ row.failure }})</span>{% endif %}
         </td>
         <td>
-          {% if row.state not in ('active', 'reviewing') %}<a class="btn btn-quiet" href="{{ url_for('confirm_delete', session_id=row.id) }}">Delete<span class="visually-hidden"> session {{ row.id }}</span></a>{% endif %}
+          {% if not reviewing and row.state != 'active' %}<a class="btn btn-quiet" href="{{ url_for('confirm_delete', session_id=row.id) }}">Delete<span class="visually-hidden"> session {{ row.id }}</span></a>{% endif %}
         </td>
       </tr>
       {% endfor %}

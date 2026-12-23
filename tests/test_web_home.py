@@ -480,6 +480,16 @@ def test_sessions_table_delete_link_by_status(rig: Rig, status: str, deletable: 
     assert '<span class="visually-hidden">Actions</span>' in page
 
 
+def test_sessions_table_no_delete_links_during_review(rig: Rig) -> None:
+    for status in ("ended", "reviewed", "reviewing"):
+        _session(rig.store, status)
+
+    page = rig.page()
+
+    assert "/delete" not in page
+    assert "or delete one, when it has finished" in page
+
+
 def test_sessions_table_keeps_removed_scenario(rig: Rig) -> None:
     session_id = _session(rig.store, "ended", scenario="old_market")
 

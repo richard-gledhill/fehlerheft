@@ -214,7 +214,7 @@ Above the form, Home says what needs attention:
 - **A session is waiting for review** (or several are). "Review session N" opens the newest of them: its transcript
   if the review has not been started, otherwise its review page. Its mistakes don't shape your next conversations
   until you review it.
-- **A review is running.** You can't start a new session until it has finished.
+- **A review is running.** You can't start a new session or [delete one](#delete-a-session) until it has finished.
 
 Under "New conversation", choose:
 
@@ -244,7 +244,8 @@ Deleting removes the session's conversation, its mistakes and its recordings, in
 pattern it touched is counted again as if the session had never happened, so a pattern may lose or gain "Mastered", and
 a pattern found in no other session is removed.
 
-An active session and one being reviewed have no "Delete" link: end it, or wait for the review to finish. If one of its
+An active session has no "Delete" link: end it first. While a review is running, no session has one, because the review
+may be using a pattern which only the session you delete has: wait for it to finish. If one of its
 recordings is in use (for example still playing in another tab, on Windows), the session is not deleted and stays in the
 list; try again. Copies of the database which you made yourself are not changed, and the database file may hold the
 deleted text until the space is used again.

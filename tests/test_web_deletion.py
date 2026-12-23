@@ -140,14 +140,14 @@ def test_confirm_delete_counts_recording_left_without_turn_path(rig: Rig) -> Non
     assert "Your recordings of this session are deleted." in page
 
 
-@pytest.mark.parametrize("status", ["active", "reviewing"])
-def test_confirm_delete_busy_session_is_409(rig: Rig, status: str) -> None:
+@pytest.mark.parametrize(("status", "reason"), [("active", "cannot be deleted"), ("reviewing", "A review is running")])
+def test_confirm_delete_busy_session_is_409(rig: Rig, status: str, reason: str) -> None:
     session_id = rig.session(status)
 
     response = rig.client.get(f"/sessions/{session_id}/delete")
 
     assert response.status_code == 409
-    assert "cannot be deleted" in response.text
+    assert reason in response.text
 
 
 def test_confirm_delete_unknown_session_is_404(rig: Rig) -> None:
@@ -206,6 +206,20 @@ def test_delete_session_refused_keeps_audio(rig: Rig, status: str, stamp: str | 
     response = rig.delete(session_id, stamp)
 
     assert response.status_code == code
+    assert all(f.exists() for f in files)
+    assert len(rig.store.list_turns(session_id)) == 1
+
+
+def test_delete_session_during_another_review_is_409(rig: Rig) -> None:
+    session_id = rig.session("reviewed")
+    files = rig.audio(session_id)
+    stamp = rig.store.get_session(session_id).started_at
+    rig.session("reviewing")
+
+    for response in (rig.client.get(f"/sessions/{session_id}/delete"), rig.delete(session_id, stamp)):
+        assert response.status_code == 409
+        assert "A review is running. Wait for it to finish before you delete a session." in response.text
+
     assert all(f.exists() for f in files)
     assert len(rig.store.list_turns(session_id)) == 1
 
