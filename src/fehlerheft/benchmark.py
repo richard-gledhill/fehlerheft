@@ -65,6 +65,7 @@ _MS_PER_S = 1000.0
 _MB_PER_GB = 1024
 _MAX_PROBLEMS = 5
 _NOT_MEASURED = "not measured"
+_NOT_FILE_NAME = re.compile(r"[^\w-]+")
 # The folders of an absolute Windows or POSIX path, not its file name; URLs do not match.
 _SUBFOLDERS = r"(?:[^\\/\s'\":,]+[\\/])*"
 _ABSOLUTE_FOLDERS = re.compile(r"(?<![\w:/.\\])(?:[A-Za-z]:[\\/]|/(?=[^\\/\s'\"]+/))" + _SUBFOLDERS)
@@ -504,7 +505,8 @@ def _synthetic_set(
 ) -> _Set | None:
     """Bring the synthetic recordings up to date, speaking only what is new or changed; ``None`` if that fails."""
     script = {s.id: (s.sentence, text) for s in sentences if (text := bracketed_reference(s)) is not None}
-    folder = (settings.data_dir / "eval" / SYNTHETIC / settings.tts_voice).resolve()
+    # ``tts_voice`` may be a path, and old files are deleted here: the folder must stay inside ``synthetic``.
+    folder = (settings.data_dir / "eval" / SYNTHETIC / _NOT_FILE_NAME.sub("_", settings.tts_voice)).resolve()
     try:
         folder.mkdir(parents=True, exist_ok=True)
         for path in folder.iterdir():

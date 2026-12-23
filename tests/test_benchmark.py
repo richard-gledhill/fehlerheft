@@ -268,6 +268,16 @@ def test_run_synthetic_set_respeaks_only_what_changed_and_drops_removed() -> Non
     assert world.tts_starts == 0
 
 
+def test_run_voice_given_as_path_stays_in_synthetic_folder() -> None:
+    settings = Settings(tts_voice="../recordings")
+    private = _recordings(benchmark.recordings_dir(settings))
+
+    _run(_World(), settings=settings)
+
+    assert (private / "01.wav").is_file()  # not cleaned up as an old synthetic file
+    assert [p.name for p in (settings.data_dir / "eval" / "synthetic").iterdir()] == ["_recordings"]
+
+
 def test_run_piper_unavailable_skips_speech_and_reports_it() -> None:
     world = _World(tts_error=ServiceError("Piper is not installed"))
 
