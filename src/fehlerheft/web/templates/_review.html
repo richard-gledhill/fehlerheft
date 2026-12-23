@@ -13,9 +13,10 @@
       {% if duration %}<p class="muted duration">The review took {{ duration }}.</p>{% endif %}
     </div>
     <div class="review-actions">
-      {# In every state: after a failed review the turns can still be corrected. #}
+      {% if session.status == 'reviewed' %}{% include "_review_finish.html" %}
+      {% else %}{# After a failed review the turns can still be corrected. A finished one has the link in its side panel. #}
       <a class="btn btn-lg" href="{{ url_for('show_session', session_id=session.id) }}">{{ icon('notebook') }}Open transcript</a>
-      {% if session.status == 'reviewed' %}{% include "_review_finish.html" %}{% endif %}
+      {% endif %}
     </div>
   </div>
   {% if session.status == 'reviewing' %}
@@ -56,6 +57,11 @@
     </section>
     <aside class="review-side" aria-label="After this review">
       {% include "_review_next.html" %}
+      <section class="card">
+        <h3>Transcript</h3>
+        <p class="muted">The whole conversation, with the text of your turns that the review read.</p>
+        <a class="btn" href="{{ url_for('show_session', session_id=session.id) }}">{{ icon('notebook') }}Open transcript</a>
+      </section>
       {% if recordings %}
       <p class="muted recordings-note">{{ icon('lock') }}
         <span>{% if recordings == 'deleted' %}Your recordings were deleted when this review started.{% elif recordings == 'kept' %}Your recordings are kept on this computer.{% else %}Some recordings could not be deleted yet. Fehlerheft tries again the next time it starts.{% endif %}</span></p>
