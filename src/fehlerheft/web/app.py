@@ -1,7 +1,8 @@
 """The web app factory, its request guards and the ``serve`` entry point (FR9, NFR1, NFR2).
 
 Every collaborator (settings, store, chat model) is injected into :func:`create_app`, so tests build the app with
-fakes. The Home routes live in ``web.home`` and the session routes in ``web.sessions``; this module owns what they all share: templates, static
+fakes. The Home routes live in ``web.home``, the session routes in ``web.sessions`` and the Patterns routes in
+``web.patterns``; this module owns what they all share: templates, static
 files, the Host and Origin checks, and the error pages.
 """
 
@@ -37,7 +38,7 @@ from fehlerheft.models import (
     Transcriber,
 )
 from fehlerheft.store import ConflictError, NotFoundError, Store
-from fehlerheft.web import home, media, reviews, sessions
+from fehlerheft.web import home, media, patterns, reviews, sessions
 from fehlerheft.web.common import Refusal
 
 __all__ = ["create_app", "serve"]
@@ -158,6 +159,7 @@ def create_app(
     app.include_router(home.router)
     app.include_router(sessions.router)
     app.include_router(reviews.router)
+    app.include_router(patterns.router)
     app.include_router(media.router)
 
     return app

@@ -1,4 +1,4 @@
-"""Review routes: run the review, decide on its mistakes, show the patterns (FR3, FR3.2, FR4, FR4.2, NFR4, NFR5).
+"""Review routes: run the review and decide on its mistakes (FR3, FR3.2, FR4, FR4.2, NFR4, NFR5).
 
 ``POST /sessions/{id}/review`` marks the session ``reviewing`` and hands the review to a runner (a background thread
 in the app, a synchronous call in tests). The review page polls with HTMX until the session is ``reviewed`` or
@@ -27,7 +27,7 @@ from fehlerheft.models import ChatModel, ModelError
 from fehlerheft.store import ConflictError, Mistake, Session, SessionStatus, Store, StoreError, Turn
 from fehlerheft.web.common import Refusal, format_local, is_htmx, render, settings_of, store_of
 
-__all__ = ["ReviewRunner", "router", "thread_runner"]
+__all__ = ["ReviewRunner", "category_names", "router", "thread_runner"]
 
 # region Constants and types
 
@@ -74,6 +74,16 @@ class _Group:
 def thread_runner(job: Callable[[], None]) -> None:
     """Run ``job`` on a daemon thread (the app's default review runner)."""
     threading.Thread(target=job, name="fehlerheft-review", daemon=True).start()
+
+
+def category_names(request: Request) -> dict[str, str]:
+    """The category names by key; empty, with the failure logged, if the categories cannot be loaded."""
+    settings = settings_of(request)
+    try:
+        return {c.key: c.name for c in load_categories(settings.language, settings.language_override_dir)}
+    except LanguageDataError:
+        _logger.exception("Cannot load the categories; showing their keys")
+        return {}
 
 
 @router.post("/sessions/{session_id}/review", name="start_review")
@@ -151,19 +161,6 @@ def decide_mistake(request: Request, mistake_id: int, status: Annotated[str, For
     return render(request, "_decision.html", {**context, "group": group, "item": item, "oob": True})
 
 
-@router.get("/patterns", response_class=HTMLResponse, name="show_patterns")
-def show_patterns(request: Request) -> Response:
-    """Show accepted mistakes per category, then every pattern with its counts and whether it is mastered."""
-    store = store_of(request)
-    names = _category_names(request)
-    totals = sorted(
-        ((names.get(key, key), count) for key, count in store.category_counts().items()), key=lambda t: (-t[1], t[0])
-    )
-    patterns = sorted(store.list_patterns(accepted_only=True), key=lambda p: (-p.times_wrong, p.pattern_key))
-    rows = [{"pattern": p, "category_name": names.get(p.category_key, p.category_key)} for p in patterns]
-    return render(request, "patterns.html", {"totals": totals, "patterns": rows})
-
-
 # endregion
 
 # region Helpers
@@ -213,15 +210,6 @@ def _fail(store: Store, session_id: int, reason: str) -> None:
         _logger.exception("Could not mark session %s as review_failed", session_id)
 
 
-def _category_names(request: Request) -> dict[str, str]:
-    settings = settings_of(request)
-    try:
-        return {c.key: c.name for c in load_categories(settings.language, settings.language_override_dir)}
-    except LanguageDataError:
-        _logger.exception("Cannot load the categories; showing their keys")
-        return {}
-
-
 def _review_context(request: Request, session: Session) -> dict[str, Any]:
     """Everything the review page and its out-of-band updates show for a session."""
     store = store_of(request)
@@ -257,7 +245,7 @@ def _first_difference(one: str, other: str) -> int:
 
 
 def _groups(request: Request, turns: dict[int, Turn], mistakes: list[Mistake], recurring: set[str]) -> list[_Group]:
-    names = _category_names(request)
+    names = category_names(request)
     patterns = {p.pattern_key: p.description_en for p in store_of(request).list_patterns()}
     by_turn: dict[int, list[Mistake]] = {}
     for mistake in mistakes:  # already in turn order
