@@ -245,10 +245,13 @@ session added accepted mistakes or correct uses to your patterns, the page asks 
 
 - **Keep the counts.** "Times wrong", "Times right" and "Mastered" stay as they are and still steer your next
   conversations. The patterns lose their examples from this session; one with no other example shows its rule and a
-  correct example instead. That correct example may be a corrected sentence of yours from the deleted session, so choose
-  "Remove the counts" if nothing of it may stay. "Last 5 reviews" covers only the sessions you still have.
+  correct example instead. "Last 5 reviews" covers only the sessions you
+  still have.
 - **Remove the counts.** Every pattern the session touched is counted again as if the session had never happened, so a
   pattern may lose or gain "Mastered", and a pattern found in no other session is removed.
+
+Either way, a pattern that stays keeps its correct example, which may be a corrected sentence of yours from the deleted
+session.
 
 An active session has no "Delete" link: end it first. While a review is running, no session has one, because the review
 may be using a pattern which only the session you delete has: wait for it to finish. If one of its

@@ -38,7 +38,8 @@ knows. Neither answer is chosen in advance, and a session that added nothing to 
 ## Consequences
 - Good: both reasons to delete are served, and the learner sees the effect first.
 - Bad: a kept count can have no example behind it, so the Patterns page falls back to the pattern's own rule and example.
-- Bad: with *keep*, a pattern's correct example can still be a corrected sentence from the session; the page says so.
+- Bad: a pattern that stays, whichever the answer, can have a corrected sentence from the session as its correct
+  example; the page says so.
 - Bad: `pattern_use.session_id` allows NULL (migration 6), so code that reads uses must not expect a session.
 - Neutral: counts are still computed only from `pattern_use` rows.
 

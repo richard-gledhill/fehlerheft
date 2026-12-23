@@ -122,7 +122,7 @@ def test_confirm_delete_shows_what_goes(rig: Rig) -> None:
     assert "It added 1 accepted mistake and 0 correct uses." in page
     assert '<input type="radio" name="counts" value="keep" required>' in page  # neither is chosen for the learner
     assert '<input type="radio" name="counts" value="remove" required>' in page
-    assert "may be a corrected sentence of yours" in page  # what stays with "keep"
+    assert "may be a corrected sentence of yours" in page  # what can stay either way
     assert "Your recordings of this session are deleted." in page
     assert "This cannot be undone." in page
     assert f'action="{LOCAL}/sessions/{session_id}/delete"' in page
