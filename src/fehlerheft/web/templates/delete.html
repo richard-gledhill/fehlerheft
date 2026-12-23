@@ -6,15 +6,25 @@
   <p class="muted">{{ started }} &middot; {{ scenario }} &middot; {{ turn_count }} turn{{ '' if turn_count == 1 else 's' }}</p>
   <ul>
     <li>Its conversation and its review are removed.</li>
-    <li>{{ accepted }} accepted mistake{{ ' leaves' if accepted == 1 else 's leave' }} your pattern counts.</li>
-    <li>Patterns are counted again without this session, so one may lose or gain mastery. A pattern found in no other session is removed.</li>
     <li>{% if recordings %}Your recordings of this session are deleted.{% else %}It has no recordings.{% endif %}</li>
   </ul>
   <p><strong>This cannot be undone.</strong></p>
   <form method="post" action="{{ url_for('delete_session', session_id=session.id) }}">
     <input type="hidden" name="stamp" value="{{ session.started_at }}">
-    <button type="submit" class="btn btn-danger">Delete session</button>
-    <a class="btn" href="{{ url_for('start_page') }}">Cancel</a>
+    {% if uses.mistakes or uses.correct %}
+    <fieldset class="delete-counts">
+      <legend>Keep this session's pattern counts?</legend>
+      <p class="muted">It added {{ uses.mistakes }} accepted mistake{{ '' if uses.mistakes == 1 else 's' }} and {{ uses.correct }} correct use{{ '' if uses.correct == 1 else 's' }}.</p>
+      <label><input type="radio" name="counts" value="keep" required>
+        <span>Keep the counts<span class="hint">They still count and steer your next conversations. The patterns keep their description and correct example, but lose the examples from this session.</span></span></label>
+      <label><input type="radio" name="counts" value="remove" required>
+        <span>Remove the counts<span class="hint">As if the session never happened. A pattern may lose or gain mastery, and one found in no other session is removed.</span></span></label>
+    </fieldset>
+    {% endif %}
+    <div class="delete-actions">
+      <button type="submit" class="btn btn-danger">Delete session</button>
+      <a class="btn" href="{{ url_for('start_page') }}">Cancel</a>
+    </div>
   </form>
 </div>
 {% endblock %}

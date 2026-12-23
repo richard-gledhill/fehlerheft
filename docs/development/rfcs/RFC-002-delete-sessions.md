@@ -1,6 +1,6 @@
 ---
 title: RFC-002 Delete a session
-status: In review        # Draft | In review | Accepted | Rejected | Withdrawn | Implemented
+status: Accepted         # Draft | In review | Accepted | Rejected | Withdrawn | Implemented
 owner: Richard Gledhill
 created: 2026-12-23
 updated: 2026-12-23
@@ -8,7 +8,7 @@ links:                   # leave blank any that don't apply
   issue:
   prd: requirements/speaking-tutor-prd.md
   rfcs: RFC-001
-  adrs: ADR-004
+  adrs: ADR-004, ADR-007
   supersedes:
   superseded-by:
 ---
@@ -19,8 +19,8 @@ links:                   # leave blank any that don't apply
 
 ## Summary
 
-Let the learner delete a session from Home. Deleting removes its transcript, mistakes and recordings, and undoes its
-effect on pattern counts, as if the session had never happened. A confirmation page says what will go. It cannot be
+Let the learner delete a session from Home. Deleting removes its transcript, mistakes and recordings. A confirmation
+page says what will go and asks whether to keep or remove what the session added to the pattern counts. It cannot be
 undone.
 
 ## Context
@@ -52,14 +52,21 @@ belongs to a session, so removing a session's rows and recomputing gives correct
 - **Stale pages.** The form carries the session's `started_at`. If the id now belongs to another session, nothing is
   deleted (409). This is the same guard Redo uses for turns.
 
-No schema change is needed.
+- **Counts.** If the session added accepted mistakes or correct uses, the confirmation page asks whether to keep or
+  remove them, with neither chosen in advance, and the server refuses a deletion without an answer (422). *Remove* works
+  as described under "What goes". *Keep* leaves the `pattern_use` rows, tied to no session or mistake, so counts,
+  mastery and focus do not change. A pattern whose examples have all gone shows its own rule and correct example.
+
+*Keep* needs `pattern_use.session_id` to allow NULL. SQLite cannot change that in place, so migration 6 makes the table
+again with the same rows.
 
 ## Alternatives considered
 
 | Option | Pros | Cons | Why not |
 |--------|------|------|---------|
-| A: delete, and undo its pattern counts (proposed) | Really gone; a bad session stops steering focus | Deleting a good session loses its progress | — |
-| B: delete, but keep the counts | Progress stays | Counts nobody can explain, with no example behind them; bad sessions keep steering focus | Defeats the main reason to delete |
+| A: delete, and undo its pattern counts | Really gone; a bad session stops steering focus | Deleting a good session loses its progress | Right for a bad session only |
+| B: delete, but keep the counts | Progress stays | Counts with no example behind them; bad sessions keep steering focus | Right for a good session only |
+| A or B, asked each time (chosen) | Fits both reasons to delete | One more question; a schema change | — |
 | C: hide (archive) the session | Can be undone | The data stays on disk, so it is not deletion | Could be added later |
 | Do nothing | No work | Test and bad sessions stay forever | |
 
@@ -79,18 +86,18 @@ by the learner are not touched.
 
 ## Testing and rollout
 
-- **Test plan:** store tests (rows gone, other sessions untouched, counts and mastery recomputed, orphaned patterns
+- **Test plan:** store tests (rows gone, other sessions untouched, counts and mastery recomputed or kept, orphaned patterns
   removed, refused while active or reviewing, stale stamp refused); audio tests (both folders, locked file); route
   tests (confirmation, delete, 404, 409).
-- **Rollout:** ships in a normal release; no migration.
+- **Rollout:** ships in a normal release, with migration 6. Older code then refuses the database, so back it up first.
 - **Rollback:** revert the change. Sessions already deleted cannot be restored.
 - **Observability:** the server log records the deleted session's id, never its content.
 
 ## Open questions
 
-- [ ] Should deleting a session undo its pattern counts (option A) or keep them (option B)? The implementation follows
-      A. (owner: Richard Gledhill, due: 2027-01-15)
+- [x] Should deleting a session undo its pattern counts (option A) or keep them (option B)? Ask each time.
 
 ## Decision
 
-Pending.
+Accepted on 2026-12-23 by Richard Gledhill, with the learner asked at each deletion whether to keep or remove the counts.
+Recorded in [ADR-007](../adr/ADR-007-ask-about-counts-when-deleting-a-session.md).

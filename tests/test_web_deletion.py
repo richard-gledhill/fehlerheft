@@ -66,12 +66,15 @@ class Rig:
             file.write_bytes(b"x")
         return files
 
-    def delete(self, session_id: int, stamp: str | None = None) -> Response:
+    def delete(self, session_id: int, stamp: str | None = None, counts: str = "remove") -> Response:
         """Post the deletion as the confirmation page would, unless ``stamp`` is given."""
         if stamp is None:
             stamp = self.store.get_session(session_id).started_at
         return self.client.post(
-            f"/sessions/{session_id}/delete", data={"stamp": stamp}, headers=ORIGIN, follow_redirects=False
+            f"/sessions/{session_id}/delete",
+            data={"stamp": stamp, "counts": counts},
+            headers=ORIGIN,
+            follow_redirects=False,
         )
 
 
@@ -116,8 +119,9 @@ def test_confirm_delete_shows_what_goes(rig: Rig) -> None:
     page = response.text
     assert f"Delete session {session_id}?" in page
     assert "Ordering at a café &middot; 1 turn<" in page
-    assert "1 accepted mistake leaves your pattern counts." in page
-    assert "lose or gain mastery" in page
+    assert "It added 1 accepted mistake and 0 correct uses." in page
+    assert '<input type="radio" name="counts" value="keep" required>' in page  # neither is chosen for the learner
+    assert '<input type="radio" name="counts" value="remove" required>' in page
     assert "Your recordings of this session are deleted." in page
     assert "This cannot be undone." in page
     assert f'action="{LOCAL}/sessions/{session_id}/delete"' in page
@@ -131,7 +135,7 @@ def test_confirm_delete_typed_session_has_no_recordings(rig: Rig) -> None:
 
     page = rig.client.get(f"/sessions/{session_id}/delete").text
 
-    assert "0 accepted mistakes leave your pattern counts." in page
+    assert 'name="counts"' not in page  # nothing to keep or remove
     assert "It has no recordings." in page
 
 
@@ -148,7 +152,7 @@ def test_confirm_delete_counts_all_turns_and_only_accepted_mistakes(rig: Rig) ->
     page = rig.client.get(f"/sessions/{session.id}/delete").text
 
     assert "2 turns<" in page
-    assert "0 accepted mistakes leave" in page  # nobody has decided on it
+    assert 'name="counts"' not in page  # nobody has decided on the mistake
     assert "It has no recordings." in page  # the partner's audio is not a recording
 
 
@@ -260,6 +264,33 @@ def test_delete_session_with_request_in_flight_is_409(rig: Rig) -> None:
     assert "was not deleted" in response.text
     assert all(f.exists() for f in files)
     assert rig.delete(session_id).status_code == 303
+
+
+@pytest.mark.parametrize(("counts", "times_wrong"), [("keep", [1]), ("remove", [])])
+def test_delete_session_follows_choice_about_counts(rig: Rig, counts: str, times_wrong: list[int]) -> None:
+    session_id = rig.session("reviewed")
+
+    assert rig.delete(session_id, counts=counts).status_code == 303
+
+    assert rig.store.list_sessions() == []
+    assert [p.times_wrong for p in rig.store.list_patterns()] == times_wrong
+
+
+@pytest.mark.parametrize("counts", ["", "both"])
+def test_delete_session_without_choice_deletes_nothing(rig: Rig, counts: str) -> None:
+    session_id = rig.session("reviewed", spoken=True)
+    files = rig.audio(session_id)
+
+    response = rig.delete(session_id, counts=counts)
+
+    assert response.status_code == 422
+    assert "Choose whether to keep or remove" in response.text
+    assert rig.store.get_session(session_id).status == "reviewed"
+    assert all(f.exists() for f in files)
+
+
+def test_delete_session_without_counts_needs_no_choice(rig: Rig) -> None:
+    assert rig.delete(rig.session(), counts="").status_code == 303
 
 
 @pytest.mark.parametrize("stage", ["model", "synthesizer"])

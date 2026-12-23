@@ -138,6 +138,21 @@ def test_patterns_page_chips_count_accepted_mistakes(rig: Rig) -> None:
     assert "Accepted mistakes by category: Word order 3, Case 1." in page
 
 
+def test_patterns_page_pattern_with_only_kept_counts_uses_its_own_example(rig: Rig) -> None:
+    session_id = _reviewed(rig.store, Said("sein", original="deleted words"))
+    rig.store.delete_session(session_id, keep_counts=True)
+    (pattern,) = rig.store.list_patterns()
+
+    page = rig.page(f"/patterns/{pattern.pattern_key}")
+
+    assert '<td class="pattern-count">1</td>' in page
+    assert f'<p class="pattern-rule">{pattern.description_en}</p>' in page
+    assert f'<p lang="de">{pattern.example_correct}</p>' in page
+    assert "You deleted the sessions with your own examples" in page
+    assert "From your sessions" not in page
+    assert "deleted words" not in page
+
+
 def test_patterns_page_rows_show_counts_and_latest_example(rig: Rig) -> None:
     _reviewed(rig.store, Said("sein", original="older"), Said("dative"), days_ago=3)
     _reviewed(rig.store, Said("sein", original="newer"), days_ago=2)

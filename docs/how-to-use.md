@@ -237,12 +237,17 @@ transcript while it is active or ended, and the review page afterwards. "Delete"
 #### Delete a session
 
 "Delete" beside a session under "Recent sessions" opens a page which shows its number, date, scenario and number of
-turns, how many accepted mistakes will leave your pattern counts and whether it has recordings. Press "Delete session"
-to delete it, or "Cancel" to go back to Home. **This cannot be undone.** It works without JavaScript.
+turns, and whether it has recordings. Press "Delete session" to delete it, or "Cancel" to go back to Home.
+**This cannot be undone.** It works without JavaScript.
 
-Deleting removes the session's conversation, its mistakes and its recordings, including those you chose to keep. Every
-pattern it touched is counted again as if the session had never happened, so a pattern may lose or gain "Mastered", and
-a pattern found in no other session is removed.
+Deleting removes the session's conversation, its mistakes and its recordings, including those you chose to keep. If the
+session added accepted mistakes or correct uses to your patterns, the page asks what to do with them:
+
+- **Keep the counts.** "Times wrong", "Times right" and "Mastered" stay as they are and still steer your next
+  conversations. The patterns lose their examples from this session; one with no other example shows its rule and a
+  correct example instead. "Last 5 reviews" covers only the sessions you still have.
+- **Remove the counts.** Every pattern the session touched is counted again as if the session had never happened, so a
+  pattern may lose or gain "Mastered", and a pattern found in no other session is removed.
 
 An active session has no "Delete" link: end it first. While a review is running, no session has one, because the review
 may be using a pattern which only the session you delete has: wait for it to finish. If one of its

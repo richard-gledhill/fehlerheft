@@ -202,7 +202,8 @@ Exist now (the MVP's Phases 0 to 2, and the work since):
   guard checks the size of every multipart request first), turn edits, help, Redo, the Recasts switch, the
   conversation and transcript page), `web.media` (`GET /turns/{id}/audio` replays a turn's audio), `web.reviews`
   (start and retry a review in a background thread, delete or keep recordings, the review by turn, decide on mistakes),
-  `web.deletion` (the confirmation page and deleting a session: audio first, then `Store.delete_session`),
+  `web.deletion` (the confirmation page, which asks whether to keep the pattern counts, and deleting a session: audio
+  first, then `Store.delete_session`),
   `web.patterns` (the list and one pattern's detail), `web.marking` (where a mistake is in a sentence) and
   `web.in_flight` (keeps Redo and deletion apart from unfinished requests). Scripts in `static/`:
   `ptt.js` (push-to-talk and playback), `patterns.js` (filter and search) and `theme.js`.
