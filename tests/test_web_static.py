@@ -27,17 +27,18 @@ FONT_FILES = (
     "space-grotesk-latin-wght-normal.woff2",
     "space-grotesk-LICENSE",
 )
-# An absolute URL other than loopback, or a protocol-relative one inside a quote, bracket or attribute.
-EXTERNAL_URL = re.compile(r"https?://(?!127\.0\.0\.1|localhost)[\w.-]+|(?<=[\"'(=])//[\w-]+\.[\w.-]+")
+# A URL that loads from anywhere but loopback: with a scheme, or protocol-relative after a quote, backtick, bracket,
+# equals sign or the comma of a srcset.
+_LOOPBACK = r"(?:127\.0\.0\.1|localhost)(?![\w@-]|\.[\w-]|:[^/\s\"'`]*@)"
+EXTERNAL_URL = re.compile(
+    rf"(?:https?|wss?|ftp)://(?!{_LOOPBACK})[\w\[.-]+|(?<=[\"'`(=,])\s*//(?!{_LOOPBACK})[\w-]+\.[\w.-]+", re.IGNORECASE
+)
 
 
 @pytest.fixture
 def client(tmp_path: Path) -> TestClient:
     app = web.create_app(config.Settings(port=PORT), Store(tmp_path / "test.db"), FakeChatModel())
     return TestClient(app, base_url=f"http://127.0.0.1:{PORT}")
-
-
-# endregion
 
 
 def _css() -> str:
@@ -56,19 +57,34 @@ def _tokens(selector: str) -> dict[str, str]:
 
 THEMES = {"light": ":root", "dark": ':root[data-theme="dark"]'}
 SURFACES = ("ground", "surface", "surface-2", "fill", "fill-2", "accent-soft")
+# Colour written out: a hex value, a colour function or a common colour name (transparent and currentColor are fine).
+HARD_CODED_COLOUR = re.compile(
+    r"#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(|"
+    r"(?<![\w-])(?:white|black|red|green|blue|orange|yellow|purple|pink|brown|gr[ae]y|silver)(?![\w-])",
+    re.IGNORECASE,
+)
 
 
 def _used_pairs() -> set[tuple[str, str]]:
     """Text and background token pairs: the ones inherited from a container, and every rule that sets both."""
     pairs = {(text, background) for text in ("text", "text-2", "text-3") for background in SURFACES}
-    pairs |= {("accent-text", background) for background in ("ground", "surface", "surface-2", "accent-soft")}
-    pairs |= {("warn-text", background) for background in ("ground", "surface", "surface-2", "warn-soft")}
+    pairs |= {(text, background) for text in ("accent-text", "warn-text") for background in SURFACES}
+    pairs.add(("warn-text", "warn-soft"))
     for body in re.findall(r"\{([^{}]*)\}", _css()):
         text = re.search(r"(?<![\w-])color:\s*var\(--([\w-]+)\)", body)
         background = re.search(r"(?<![\w-])background(?:-color)?:\s*var\(--([\w-]+)\)", body)
         if text and background:
             pairs.add((text[1], background[1]))
     return pairs
+
+
+def _rules_outside_tokens() -> list[tuple[str, str]]:
+    """Every rule that does not define tokens, as ``(selector, body)``."""
+    return [
+        (selector.strip(), body)
+        for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", _css())
+        if not re.match(r"\s*(?:color-scheme:[^;]*;\s*)?--", body)
+    ]
 
 
 def _luminance(colour: str) -> float:
@@ -82,14 +98,25 @@ def _contrast(first: str, second: str) -> float:
     return (high + 0.05) / (low + 0.05)
 
 
+# endregion
+
 # region Fonts
 
 
 @pytest.mark.parametrize("name", FONT_FILES)
-def test_vendored_font_file_matches_recorded_sha256(name: str) -> None:
+def test_vendored_font_file_matches_its_recorded_sha256(name: str) -> None:
     digest = hashlib.sha256((WEB / "static" / "fonts" / name).read_bytes()).hexdigest()
+    readme = (WEB / "static" / "README.md").read_text(encoding="utf-8")
 
-    assert digest in (WEB / "static" / "README.md").read_text(encoding="utf-8")
+    assert f"| `fonts/{name}` | `{digest}` |" in readme
+
+
+def test_every_url_in_stylesheet_is_served(client: TestClient) -> None:
+    paths = re.findall(r"url\(\s*[\"']?([^\"')]+)", _css())
+
+    assert paths
+    for path in paths:
+        assert client.get(f"/static/{path}").status_code == 200, path
 
 
 @pytest.mark.parametrize("name", [f for f in FONT_FILES if f.endswith(".woff2")])
@@ -114,9 +141,38 @@ def test_templates_styles_and_scripts_name_no_external_url() -> None:
     assert found == {}
 
 
-@pytest.mark.parametrize("text", ['src="https://cdn.example.com/x.js"', "url(//fonts.example.com/a.woff2)"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        'src="https://cdn.example.com/x.js"',
+        "url(//fonts.example.com/a.woff2)",
+        "url( //fonts.example.com/a.woff2)",
+        "https://localhost.evil.com/x",
+        "https://127.0.0.1.evil.com/x",
+        "http://localhost@evil.com/x",
+        "http://127.0.0.1:80@evil.com/x",
+        "HTTPS://CDN.EXAMPLE.COM/x.js",
+        "new WebSocket('wss://evil.example.com')",
+        "fetch(`//evil.example.com/x`)",
+        'srcset="a.png 1x, //cdn.example.com/b.png 2x"',
+    ],
+)
 def test_external_url_pattern_finds_network_loads(text: str) -> None:
     assert EXTERNAL_URL.search(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Open Fehlerheft at http://127.0.0.1 and type.",
+        "Open it at http://127.0.0.1.",
+        'href="http://localhost:8765/patterns"',
+        "ws://127.0.0.1:8765",
+        "var x = 1; // a comment, e.g. this one",
+    ],
+)
+def test_external_url_pattern_allows_loopback_and_comments(text: str) -> None:
+    assert not EXTERNAL_URL.search(text)
 
 
 # endregion
@@ -135,6 +191,32 @@ def test_tokens_text_pairs_meet_contrast_of_4_5(theme: str) -> None:
     }
 
     assert low == {}
+
+
+@pytest.mark.parametrize("theme", THEMES)
+def test_tokens_switch_boundary_meets_contrast_of_3(theme: str) -> None:
+    # Off and on, the switch must stand out from what it sits on (non-text contrast).
+    tokens = _tokens(THEMES[theme])
+
+    low = {
+        f"{switch} on {background}": round(ratio, 2)
+        for switch in ("switch-off", "accent")
+        for background in ("ground", "surface", "surface-2")
+        if (ratio := _contrast(tokens[switch], tokens[background])) < 3
+    }
+
+    assert low == {}
+
+
+def test_stylesheet_has_no_colour_outside_tokens() -> None:
+    found = {selector: hits for selector, body in _rules_outside_tokens() if (hits := HARD_CODED_COLOUR.findall(body))}
+
+    assert found == {}
+
+
+@pytest.mark.parametrize("value", ["#fff", "rgb(0 0 0)", "1px solid white"])
+def test_hard_coded_colour_pattern_finds_written_colours(value: str) -> None:
+    assert HARD_CODED_COLOUR.search(value)
 
 
 def test_tokens_used_pairs_include_component_rules() -> None:

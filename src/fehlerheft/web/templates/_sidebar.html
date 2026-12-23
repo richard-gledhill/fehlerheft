@@ -1,15 +1,11 @@
-{# The navigation beside every page but the conversation. ``to_review_count`` comes from web.common.render; error
-   pages do not have it, so they show no badge and never query the store. #}
+{# The navigation beside every page but the conversation. #}
 {% from "_icons.html" import icon %}
 <div class="sidebar">
   <a class="brand" href="{{ url_for('start_page') }}"><span class="brand-mark">{{ icon('notebook') }}</span>Fehlerheft</a>
   <nav class="sidebar-nav" aria-label="Main">
     <a class="nav-link" href="{{ url_for('start_page') }}"{% if request.url.path == '/' %} aria-current="page"{% endif %}>
       {{ icon('home') }}<span>Home</span>
-      {% if to_review_count is defined %}
-      {% set to_review = to_review_count() %}
-      {% if to_review %}<span class="chip chip-warn nav-badge">{{ to_review }}<span class="visually-hidden"> to review</span></span>{% endif %}
-      {% endif %}
+      {% include "_review_badge.html" %}
     </a>
     <a class="nav-link" href="{{ url_for('show_patterns') }}"{% if request.url.path.startswith('/patterns') %} aria-current="page"{% endif %}>
       {{ icon('notebook') }}<span>Patterns</span>

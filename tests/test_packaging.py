@@ -42,6 +42,7 @@ def wheel_names(tmp_path_factory: pytest.TempPathFactory) -> set[str]:
         "fehlerheft/web/templates/_flash.html",
         "fehlerheft/web/templates/session.html",
         "fehlerheft/web/templates/_sidebar.html",
+        "fehlerheft/web/templates/_review_badge.html",
         "fehlerheft/web/templates/_icons.html",
         "fehlerheft/web/templates/_pattern_example.html",
         "fehlerheft/web/static/theme.js",

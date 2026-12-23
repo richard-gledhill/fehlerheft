@@ -21,7 +21,8 @@
   {# Everything that differs between pages is inside #shell: the start form swaps it for the conversation page. #}
   <div id="shell" class="shell">
     {% block sidebar %}{% include "_sidebar.html" %}{% endblock %}
-    <div class="content">
+    {# A page adds a class here to choose its own width. #}
+    <div class="content {% block content_class %}{% endblock %}">
       {% if request.app.state.notice %}<p class="notice" role="status">{{ request.app.state.notice }}</p>{% endif %}
       <div id="flash" aria-live="polite"></div>
       <main>

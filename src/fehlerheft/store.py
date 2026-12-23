@@ -296,7 +296,7 @@ class RecentPatternCounts:
     """Accepted mistakes per pattern in the last reviewed sessions."""
 
     session_ids: tuple[int, ...]
-    """The sessions covered, oldest first."""
+    """The sessions covered, oldest first; each has every mistake decided."""
     by_pattern: dict[str, tuple[int, ...]]
     """One count per session in ``session_ids``, for each pattern with an accepted mistake in any of them."""
 
@@ -905,12 +905,15 @@ class Store:
     def recent_pattern_counts(self, limit: int = RECENT_SESSIONS) -> RecentPatternCounts:
         """Count accepted mistakes per pattern in each of the newest ``limit`` reviewed sessions (one query).
 
-        A reviewed session with no accepted mistake still takes one of the places.
+        Only sessions whose review state is ``reviewed`` count: one with a mistake still undecided would look like a
+        session without mistakes. A reviewed session with no accepted mistake still takes one of the places.
         """
         with self._tx() as conn:
             rows = conn.execute(
                 "SELECT r.id, m.pattern_key, COUNT(m.id) AS n "
-                "FROM (SELECT id FROM session WHERE status = 'reviewed' ORDER BY id DESC LIMIT ?) r "
+                "FROM (SELECT s.id FROM session s WHERE s.status = 'reviewed' AND NOT EXISTS ("
+                "SELECT 1 FROM turn t JOIN mistake m ON m.turn_id = t.id "
+                "WHERE t.session_id = s.id AND m.status = 'proposed') ORDER BY s.id DESC LIMIT ?) r "
                 "LEFT JOIN turn t ON t.session_id = r.id "
                 "LEFT JOIN mistake m ON m.turn_id = t.id AND m.status = 'accepted' "
                 "GROUP BY r.id, m.pattern_key ORDER BY r.id",

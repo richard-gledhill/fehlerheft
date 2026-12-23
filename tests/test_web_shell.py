@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
@@ -59,8 +60,34 @@ def _reviewed_with_proposed_mistake(store: Store) -> int:
 
 
 def _badge(page: str) -> int | None:
-    found = re.search(r'nav-badge">(\d+)<', page)
-    return int(found[1]) if found else None
+    assert page.count('id="to-review-badge"') == 1
+    found = re.search(r'id="to-review-badge"[^>]*>(\d*)', page)
+    assert found is not None
+    return int(found[1]) if found[1] else None
+
+
+class _Tree(HTMLParser):
+    """Each element's attributes with the ids of the elements around it."""
+
+    VOID = frozenset({"br", "hr", "img", "input", "link", "meta"})
+
+    def __init__(self, page: str) -> None:
+        super().__init__()
+        self.elements: list[tuple[str, dict[str, str | None], tuple[str, ...]]] = []
+        self._open: list[tuple[str, str]] = []
+        self.feed(page)
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attributes = dict(attrs)
+        self.elements.append((tag, attributes, tuple(i for _, i in self._open if i)))
+        if tag not in self.VOID:
+            self._open.append((tag, attributes.get("id") or ""))
+
+    def handle_endtag(self, tag: str) -> None:
+        for depth in range(len(self._open) - 1, -1, -1):
+            if self._open[depth][0] == tag:
+                del self._open[depth:]
+                return
 
 
 # endregion
@@ -80,10 +107,14 @@ def test_sidebar_on_page_has_navigation_theme_switch_and_privacy_note(rig: Rig, 
     assert current == [f"{LOCAL}{path}"]
 
 
-def test_shell_holds_flash_and_main(rig: Rig) -> None:
-    page = rig.client.get("/").text
+def test_shell_holds_flash_main_and_sidebar(rig: Rig) -> None:
+    elements = _Tree(rig.client.get("/").text).elements
 
-    assert page.index('id="shell"') < page.index('id="flash"') < page.index("<main>")
+    for wanted in (("id", "flash"), ("class", "sidebar")):
+        (around,) = [around for _, attrs, around in elements if attrs.get(wanted[0]) == wanted[1]]
+        assert "shell" in around, wanted
+    (around,) = [around for tag, _, around in elements if tag == "main"]
+    assert "shell" in around
 
 
 def test_sidebar_left_out_of_conversation_page(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -94,7 +125,8 @@ def test_sidebar_left_out_of_conversation_page(rig: Rig, monkeypatch: pytest.Mon
 
     assert response.status_code == 200
     assert 'class="sidebar"' not in response.text
-    assert "data-theme-toggle" in response.text
+    (button,) = [attrs for _, attrs, _ in _Tree(response.text).elements if "data-theme-toggle" in attrs]
+    assert button["aria-label"] == "Dark mode"
     assert f'href="{LOCAL}/"' in response.text
 
 
@@ -148,6 +180,16 @@ def test_error_page_has_sidebar_without_badge_or_store_query(rig: Rig, monkeypat
 # region Partials
 
 
+@pytest.mark.parametrize(("oob", "expected"), [(False, False), (True, True)])
+def test_review_badge_swaps_out_of_band_only_when_asked(rig: Rig, oob: bool, expected: bool) -> None:
+    template = rig.client.app.state.templates.env.get_template("_review_badge.html")  # type: ignore[attr-defined]
+
+    html = template.render(to_review_count=lambda: 2, oob=oob)
+
+    assert ('hx-swap-oob="true"' in html) is expected
+    assert re.search(r'id="to-review-badge"[^>]*>2<', html)
+
+
 def test_icons_every_name_draws_a_hidden_svg(rig: Rig) -> None:
     icons = rig.template("_icons.html")
 
@@ -161,6 +203,7 @@ def test_icons_every_name_draws_a_hidden_svg(rig: Rig) -> None:
 def test_icons_used_in_templates_all_exist(rig: Rig) -> None:
     used = {n for f in TEMPLATES.glob("*.html") for n in re.findall(r"icon\('([\w-]+)'", f.read_text(encoding="utf-8"))}
 
+    assert used
     assert used <= set(rig.template("_icons.html").PATHS)
 
 
