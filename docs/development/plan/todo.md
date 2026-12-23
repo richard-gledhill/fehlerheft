@@ -15,9 +15,9 @@ Task list for [`plan.md`](plan.md). Tick a task when its check passes and its pu
 
 ## Checkpoint 3: Conversation (`feat/ui-conversation`)
 
-- [ ] Task 1: Layout, bubbles, composer and side panel, active and ended states (SPEC §4; FR1 to FR1.5, FR2, FR2.1). Check: route tests for each session status.
-- [ ] Task 2: `ptt.js` playback buttons, progress and elapsed time (FR1.1, FR1.5, NFR3). Check: browser check of record, replay, pause, refused autoplay and Space.
-- [ ] Task 3: Recasts switch route (FR3.3). Check: the next prompt changes.
+- [x] Task 1: Layout, bubbles, composer and side panel, active and ended states (SPEC §4; FR1 to FR1.5, FR2, FR2.1). Check: route tests for each session status.
+- [x] Task 2: `ptt.js` playback buttons, progress and elapsed time (FR1.1, FR1.5, NFR3). Check: browser check of record, replay, pause, refused autoplay and Space.
+- [x] Task 3: Recasts switch route (FR3.3). Check: the next prompt changes.
 
 ## Checkpoint 4: Redo last turn (`feat/redo-last-turn`, #22)
 
