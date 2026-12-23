@@ -1,63 +1,133 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_pattern_example.html" import pattern_example %}
 {% block content %}
-<h1>Fehlerheft</h1>
-<p>Your German speaking tutor. Everything stays on this computer.</p>
+<div class="page-head">
+  <div>
+    <p class="muted">{{ today }}</p>
+    <h1 lang="de">{{ greeting }}</h1>
+  </div>
+  <p class="muted">{{ rows | length }} session{{ '' if rows | length == 1 else 's' }} so far &middot; Level {{ profile.level }}</p>
+</div>
 
 {% if active %}
-<p class="notice"><a href="{{ url_for('show_session', session_id=active.id) }}">Continue your session</a>
-  (level {{ active.level }}). End it before you start another.</p>
+<div class="banner">
+  <span class="banner-icon">{{ icon('mic') }}</span>
+  <div class="banner-body">
+    <p class="banner-title">A session is in progress (level {{ active.level }})</p>
+    <p class="banner-text">End it before you start another.</p>
+  </div>
+  <a class="btn btn-primary" href="{{ url_for('show_session', session_id=active.id) }}">Continue your session {{ icon('arrow-right') }}</a>
+</div>
 {% endif %}
 {% if reviewing %}
-<p class="notice">A review is running. You can start a new session when it has finished.</p>
+<p class="notice" role="status">A review is running. You can start a new session when it has finished.</p>
 {% endif %}
-
-<form method="post" action="{{ url_for('start_session') }}" hx-post="{{ url_for('start_session') }}"
-      hx-target="#shell" hx-select="#shell" hx-swap="outerHTML show:window:top" hx-sync="this:drop" hx-disabled-elt="find button">
-  <h2>New session</h2>
-  <p>
-    <label for="level">Your level</label>
-    <select id="level" name="level">
-      {% for level in levels %}
-      <option value="{{ level }}"{% if level == profile.level %} selected{% endif %}>{{ level }}</option>
-      {% endfor %}
-    </select>
-  </p>
-  <p>
-    <label for="scenario">Scenario</label>
-    <select id="scenario" name="scenario">
-      {% for scenario in scenarios %}
-      <option value="{{ scenario.key or '' }}">{{ scenario.title }} ({{ scenario.levels | join(', ') }})</option>
-      {% endfor %}
-    </select>
-  </p>
-  <p>
-    <input type="checkbox" id="recasts" name="recasts" value="true"{% if profile.recasts_enabled %} checked{% endif %}>
-    <label for="recasts">The partner repeats my sentences correctly (recasts)</label>
-  </p>
-  <p>
-    <input type="checkbox" id="keep_audio" name="keep_audio" value="true"{% if profile.keep_audio %} checked{% endif %}>
-    <label for="keep_audio">Keep my recordings after the review starts</label>
-  </p>
-  <p><button type="submit">{% if active %}Continue session{% else %}Start session{% endif %}</button></p>
-</form>
-
 {% if waiting %}
-<h2>Sessions to finish</h2>
-<ul>
-  {% for s in waiting %}
-  <li>Session {{ s.id }}, {{ s.started_at[:10] }}, level {{ s.level }}:
-    {% if s.status == 'review_failed' %}<a href="{{ url_for('show_review', session_id=s.id) }}">the review failed ({{ s.review_error }})</a>
-    {% elif s.status == 'reviewing' %}<a href="{{ url_for('show_review', session_id=s.id) }}">the review is running</a>
-    {% else %}<a href="{{ url_for('show_session', session_id=s.id) }}">ended, not yet reviewed</a>{% endif %}</li>
-  {% endfor %}
-</ul>
+{% set next_up = waiting[0] %}
+<div class="banner banner-warn">
+  <span class="banner-icon">{{ icon('clock') }}</span>
+  <div class="banner-body">
+    {% if waiting | length == 1 %}
+    <p class="banner-title">Session {{ next_up.id }} is waiting for review</p>
+    <p class="banner-text">Its mistakes won't shape your next conversations until you review it.</p>
+    {% else %}
+    <p class="banner-title">{{ waiting | length }} sessions are waiting for review</p>
+    <p class="banner-text">Their mistakes won't shape your next conversations until you review them.</p>
+    {% endif %}
+  </div>
+  <a class="btn" href="{{ next_up.url }}">Review session {{ next_up.id }} {{ icon('arrow-right') }}</a>
+</div>
 {% endif %}
-{% if reviewed %}
-<h2>Reviewed sessions</h2>
-<ul>
-  {% for s in reviewed %}
-  <li><a href="{{ url_for('show_review', session_id=s.id) }}">Session {{ s.id }}</a>, {{ s.started_at[:10] }}, level {{ s.level }}</li>
-  {% endfor %}
-</ul>
+
+<div class="split">
+  <section class="card" aria-labelledby="new-heading">
+    <h2 id="new-heading">New conversation</h2>
+    <p class="muted">A few minutes of speaking, then a review of what to fix.</p>
+    <form method="post" action="{{ url_for('start_session') }}" hx-post="{{ url_for('start_session') }}"
+          hx-target="#shell" hx-select="#shell" hx-swap="outerHTML show:window:top" hx-sync="this:drop" hx-disabled-elt="find button">
+      <p class="field-label" aria-hidden="true">Your level</p>
+      {# Inside the start form, so it must override what it would inherit from it. #}
+      <fieldset class="segmented" hx-get="{{ url_for('scenario_list') }}" hx-trigger="change"
+                hx-include="[name='level'], [name='scenario']" hx-target="#scenario-picker" hx-select="unset"
+                hx-swap="outerHTML" hx-sync="this:replace" hx-disabled-elt="unset">
+        <legend class="visually-hidden">Your level</legend>
+        {% for option in levels %}
+        <label><input type="radio" name="level" value="{{ option }}"{% if option == level %} checked{% endif %}><span>{{ option }}</span></label>
+        {% endfor %}
+      </fieldset>
+      <noscript>
+        <button type="submit" class="btn" formmethod="get" formaction="{{ url_for('start_page') }}">Show scenarios for this level</button>
+      </noscript>
+
+      {% include "_scenarios.html" %}
+
+      <div class="home-switches">
+        <label class="switch-row" for="recasts">
+          <span>Recasts<span class="hint">The partner repeats your sentence back correctly, without stopping the chat.</span></span>
+          <input type="checkbox" class="switch" role="switch" id="recasts" name="recasts" value="true"{% if profile.recasts_enabled %} checked{% endif %}>
+        </label>
+        <label class="switch-row" for="keep_audio">
+          <span>Keep my recordings after review<span class="hint">Off: your audio is deleted as soon as the review starts.</span></span>
+          <input type="checkbox" class="switch" role="switch" id="keep_audio" name="keep_audio" value="true"{% if profile.keep_audio %} checked{% endif %}>
+        </label>
+      </div>
+
+      <div class="home-start">
+        <button type="submit" class="btn btn-primary btn-lg">{{ icon('mic') }} {% if active %}Continue session{% else %}Start speaking{% endif %}</button>
+        {% if not active %}
+        <p class="muted">{% if focus %}This chat will steer toward your {{ focus | length }} focus pattern{{ '' if focus | length == 1 else 's' }}.{% else %}No focus patterns to steer toward yet.{% endif %}</p>
+        {% endif %}
+      </div>
+    </form>
+  </section>
+
+  <section class="card home-focus" aria-labelledby="focus-heading">
+    <h2 id="focus-heading">Focus patterns</h2>
+    <p class="muted">Your most frequent mistakes. Conversations create chances to practise them.</p>
+    {% for pattern, mistake in focus %}
+    <div class="card card-quiet">
+      <div class="home-pattern-head">
+        <h3>{{ pattern.description_en }}</h3>
+        <span class="muted">{{ pattern.times_wrong }}<span aria-hidden="true">&times;</span><span class="visually-hidden"> times wrong</span></span>
+      </div>
+      {% if mistake %}{{ pattern_example(mistake.original_span, mistake.corrected_span) }}{% endif %}
+    </div>
+    {% else %}
+    <p class="card card-quiet card-dashed">None yet. Accept mistakes in a review and they show up here.</p>
+    {% endfor %}
+    <p class="home-all"><a href="{{ url_for('show_patterns') }}">Open all patterns {{ icon('arrow-right') }}</a></p>
+  </section>
+</div>
+
+<h2 id="sessions-heading">Recent sessions</h2>
+{% if rows %}
+<div class="table-wrap home-sessions" tabindex="0" role="region" aria-labelledby="sessions-heading">
+  <table class="table">
+    <thead>
+      <tr><th scope="col">Session</th><th scope="col">Date</th><th scope="col">Scenario</th><th scope="col">Level</th><th scope="col">Mistakes</th><th scope="col">Status</th></tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <th scope="row"><a href="{{ row.url }}">Session {{ row.id }}</a></th>
+        <td>{{ row.date }}</td>
+        <td>{{ row.scenario }}</td>
+        <td>{{ row.level }}</td>
+        <td>{% if row.mistakes is none %}<span aria-hidden="true">&ndash;</span><span class="visually-hidden">not reviewed</span>{% else %}{{ row.mistakes }}{% endif %}</td>
+        <td>
+          {% if row.state == 'active' %}<span class="chip chip-accent">Active</span>
+          {% elif row.state == 'reviewing' %}<span class="chip">Reviewing</span>
+          {% elif row.state == 'to_review' %}<span class="chip chip-warn">To review</span>
+          {% else %}<span class="home-reviewed">{{ icon('check') }} Reviewed</span>{% endif %}
+          {% if row.failure is not none %}<span class="home-failure">the review failed ({{ row.failure }})</span>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<p class="muted">No sessions yet.</p>
 {% endif %}
 {% endblock %}

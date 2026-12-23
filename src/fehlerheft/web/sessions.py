@@ -26,7 +26,7 @@ from fehlerheft.store import ConflictError, Session, Turn
 from fehlerheft.web.common import FRAGMENT_HEADER, Refusal, is_htmx, render, settings_of, store_of
 from fehlerheft.web.media import timing_summary
 
-__all__ = ["MAX_TURN_CHARS", "SLOW_LENGTH_SCALE", "router"]
+__all__ = ["MAX_TURN_CHARS", "SLOW_LENGTH_SCALE", "router", "scenarios_of"]
 
 # region Constants and types
 
@@ -41,7 +41,6 @@ _SPEAKABLE = ("active", "ended")  # the statuses whose work folder exists; a rev
 SLOW_LENGTH_SCALE = 1.5
 """Piper ``length_scale`` for "Repeat more slowly"; about 1.4 times longer speech on the owner's machine."""
 _EDITABLE = ("active", "ended", "review_failed")
-_LISTED = ("ended", "review_failed", "reviewing")
 
 router = APIRouter()
 
@@ -51,21 +50,15 @@ router = APIRouter()
 # region Public API
 
 
-@router.get("/", response_class=HTMLResponse, name="start_page")
-def start_page(request: Request) -> Response:
-    """Show the start form (level, scenario, recasts), the active session and the sessions to review or already reviewed."""
-    store = store_of(request)
-    sessions = store.list_sessions()
-    context = {
-        "profile": store.get_profile(),
-        "levels": LEVELS,
-        "scenarios": _scenarios(request),
-        "active": store.active_session(),
-        "reviewing": store.active_review(),
-        "waiting": [s for s in sessions if s.status in _LISTED],
-        "reviewed": [s for s in sessions if s.status == "reviewed"],
-    }
-    return render(request, "index.html", context)
+def scenarios_of(request: Request) -> list[Scenario]:
+    """Load the scenario list, free chat first; an unreadable file answers 500 with a message."""
+    settings = settings_of(request)
+    try:
+        return load_scenarios(settings.language, settings.language_override_dir)
+    except LanguageDataError as error:
+        _logger.exception("Cannot load the scenarios")
+        msg = f"The scenario list could not be read: {error}"
+        raise Refusal(500, msg) from error
 
 
 @router.post("/sessions", name="start_session")
@@ -282,18 +275,8 @@ def _store_voice_turn(request: Request, session: Session, upload: BinaryIO) -> R
     return None
 
 
-def _scenarios(request: Request) -> list[Scenario]:
-    settings = settings_of(request)
-    try:
-        return load_scenarios(settings.language, settings.language_override_dir)
-    except LanguageDataError as error:
-        _logger.exception("Cannot load the scenarios")
-        msg = f"The scenario list could not be read: {error}"
-        raise Refusal(500, msg) from error
-
-
 def _scenario(request: Request, key: str) -> Scenario:
-    for scenario in _scenarios(request):
+    for scenario in scenarios_of(request):
         if (scenario.key or "") == key:
             return scenario
     msg = "Choose one of the listed scenarios."
@@ -440,11 +423,11 @@ def _help_slower(request: Request, session: Session, turn: Turn) -> Response:
 
 
 def _scenario_of(request: Request, session: Session) -> Scenario:
-    for scenario in _scenarios(request):
+    for scenario in scenarios_of(request):
         if scenario.key == session.scenario_key:
             return scenario
     # The scenario file was edited after the session started: fall back to free chat rather than lose the session.
-    return next(s for s in _scenarios(request) if s.is_free_chat)
+    return next(s for s in scenarios_of(request) if s.is_free_chat)
 
 
 def _after_change(request: Request, session_id: int, *, error: str | None, notice: str | None = None) -> Response:
