@@ -19,12 +19,13 @@ The orchestrator merges those; only the owner merges the final pull request to `
 | 8 Wrap-up | `docs/ui-redesign-wrap-up` | 7 |
 
 Checkpoints 2 to 4 (`web.sessions`, `web.media`, `ptt.js`) and 5 to 6 (`web.reviews`) run in parallel, each in its
-own worktree. They share only `style.css`, where each screen has its own section, and `web.common`, which changes in
-Checkpoint 1 only.
+own worktree. They share only `style.css`, where each screen has its own section. `web.common`, `_icons.html` and
+`_pattern_example.html` change in Checkpoint 1 only, which also moves the Home assertion out of
+`test_web_reviews.py`. User docs wait for Checkpoint 8.
 
 ## Each checkpoint
 
-1. `implementer` (Sonnet) builds it with tests. Screens update the matching part of `docs/how-to-use.md`.
+1. `implementer` (Sonnet) builds it with tests.
 2. `gate-runner` runs the gates; `code-reviewer` and `test-auditor` check the diff.
 3. The orchestrator checks the screen in a browser with a temporary database and fake models, then merges.
 
@@ -34,6 +35,6 @@ Checkpoint 1 only.
 |---|---|
 | Restyling breaks push-to-talk, autoplay or timing, which tests do not run | SPEC §2 lists what stays; check in a browser; the owner's voice session |
 | Tests weakened while markup changes | `test-auditor` compares old and new assertions |
-| Reused turn ids attach old audio to a new turn | SPEC §4 Redo: delete the files, refuse during in-flight work |
-| No female German voice with a suitable licence | Check licences first in Checkpoint 7; stop and ask |
+| Reused turn ids attach old audio to a new turn | SPEC §4 Redo: delete the files, vary the URL, refuse during in-flight work |
+| No female German voice with a suitable licence | Check licences before Checkpoint 1; stop and ask |
 | CSS conflicts between the two tracks | Components fixed in Checkpoint 1; one section per screen |

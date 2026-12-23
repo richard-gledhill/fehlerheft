@@ -7,7 +7,7 @@ Task list for [`plan.md`](plan.md). Tick a task when its check passes and its pu
 
 - [ ] Task 1: Store reads and the review state (SPEC §3; FR3, FR4). Check: store tests, including no accepted mistakes, more than five sessions, and a rejected mistake.
 - [ ] Task 2: Vendored fonts and licences (NFR2). Check: files in the wheel; no external URL in templates, CSS or scripts.
-- [ ] Task 3: Tokens, components, shell, icons and dark mode (NFR7, FR9). Check: route tests for the sidebar and badge; browser check in both themes; contrast of token pairs computed.
+- [ ] Task 3: Tokens, components, `#shell`, all icons, the pattern example partial and dark mode (NFR7, FR9). Check: route tests for the sidebar and badge; browser check in both themes; contrast of token pairs computed.
 
 ## Checkpoint 2: Home (`feat/ui-home`)
 
@@ -21,7 +21,7 @@ Task list for [`plan.md`](plan.md). Tick a task when its check passes and its pu
 
 ## Checkpoint 4: Redo last turn (`feat/redo-last-turn`, #22)
 
-- [ ] Task 1: Store delete and audio file delete (FR2). Check: reused id has no old audio; only while active.
+- [ ] Task 1: Store delete and audio file delete (FR2). Check: a reused id has no old audio, in the browser too; only while active.
 - [ ] Task 2: Route, in-flight guard and button (FR2, NFR3). Check: 409 during a reply, its speech and help; typed draft returns.
 
 ## Checkpoint 5: Review (`feat/ui-review`, #24)
@@ -36,11 +36,11 @@ Task list for [`plan.md`](plan.md). Tick a task when its check passes and its pu
 
 ## Checkpoint 7: Partner voice (`feat/partner-voice`, #23)
 
-- [ ] Task 1: Voice licences checked and `voices.toml` (FR7, FR7.3). Check: loader tests; licence source recorded.
+- [ ] Task 1: `voices.toml` from the licence check done before Checkpoint 1 (FR7, FR7.3). Check: loader tests; licence source recorded.
 - [ ] Task 2: Migration, `Synthesizer` voice, Home choice and `doctor` (FR7). Check: old database migrates; missing voice falls back; `tts` test for a second voice.
 
 ## Checkpoint 8: Wrap-up (`docs/ui-redesign-wrap-up`)
 
-- [ ] Task 1: User docs, `AGENTS.md`, `README.md`, backlog. Check: `make docs-test`.
+- [ ] Task 1: User docs, `AGENTS.md`, `README.md`, `CONTEXT.md`, `architecture/README.md`, backlog. Check: `make docs-test`.
 - [ ] Task 2: `acceptance-verifier` over SPEC §6. Check: READY FOR OWNER.
 - [ ] Task 3: **NEEDS YOU** — download the second voice (command in the final pull request), then hold one voice session in Edge and one in Firefox: speak, replay, redo a turn, end, edit, review, finish. Pass: every step works and both themes read well.
