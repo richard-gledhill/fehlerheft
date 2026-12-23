@@ -9,26 +9,33 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import os
 import re
 import secrets
 import shutil
+import time
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO
 
 from fehlerheft.store import NotFoundError
 
 if TYPE_CHECKING:
-    from fehlerheft.store import Session, Store
+    from collections.abc import Collection, Iterable
+
+    from fehlerheft.store import Session, Store, Turn
 
 __all__ = [
     "MAX_UPLOAD_BYTES",
     "AudioDirs",
     "AudioError",
     "clean_orphans",
+    "delete_turn_audio",
     "discard_reply",
     "finish_session",
     "has_recordings",
+    "is_newer_than",
     "path_for",
     "save_reply",
     "save_upload",
@@ -45,6 +52,7 @@ _NAME_PATTERN = re.compile(r"(rec-[0-9a-f]{16}|reply-\d+(-slow|-simpler)?)\.(web
 _FOLDER_PATTERN = re.compile(r"session-(\d+)")
 _SNIFF_BYTES = 12
 _PLAYABLE = ("active", "ended")
+_VARIANTS = ("slow", "simpler")
 
 
 @dataclass(frozen=True)
@@ -150,7 +158,7 @@ def save_reply(dirs: AudioDirs, session_id: int, turn_id: int, wav: bytes, varia
         AudioError: The variant is unknown.
         OSError: The file cannot be written.
     """
-    if variant not in (None, "slow", "simpler"):
+    if variant is not None and variant not in _VARIANTS:
         msg = "Unknown audio variant."
         raise AudioError(msg)
     folder = _session_folder(dirs.work, session_id)
@@ -159,6 +167,8 @@ def save_reply(dirs: AudioDirs, session_id: int, turn_id: int, wav: bytes, varia
     temporary = folder / f".reply-{secrets.token_hex(8)}.tmp"
     try:
         temporary.write_bytes(wav)
+        now = time.time_ns()  # the clock the turns are stamped with; the file system's own can lag behind it
+        os.utime(temporary, ns=(now, now))
         temporary.replace(folder / name)
     finally:
         with contextlib.suppress(OSError):
@@ -175,6 +185,43 @@ def discard_reply(dirs: AudioDirs, session_id: int, name: str) -> None:
         name: The bare file name ``save_reply`` returned.
     """
     (_session_folder(dirs.work, session_id) / name).unlink(missing_ok=True)
+
+
+def delete_turn_audio(dirs: AudioDirs, session_id: int, turns: Iterable[Turn]) -> None:
+    """Delete the audio of turns that were removed from an active session, as far as the files allow.
+
+    That is each learner turn's recording, and each partner turn's reply with its help variants. A file that cannot
+    be deleted (Windows, while it is being played) is logged and left: it is never a reason to fail, and the next
+    turn with the same id does not use it (see :func:`is_newer_than`).
+
+    Args:
+        dirs: The audio roots.
+        session_id: The session the turns were in.
+        turns: The turns as they were before the deletion.
+    """
+    folder = _session_folder(dirs.work, session_id)
+    for turn in turns:
+        names = [turn.audio_path] if turn.audio_path else []
+        if turn.role == "partner":
+            names += [f"reply-{turn.id}.wav", *(f"reply-{turn.id}-{variant}.wav" for variant in _VARIANTS)]
+        for name in dict.fromkeys(names):
+            if not _NAME_PATTERN.fullmatch(name):
+                continue
+            try:
+                (folder / name).unlink(missing_ok=True)
+            except OSError as error:
+                _logger.warning("Could not delete %s of session %d: %s", name, session_id, error)
+
+
+def is_newer_than(path: Path, moment: str) -> bool:
+    """Whether a file made by :func:`save_reply` exists and was written at or after ``moment``.
+
+    Args:
+        path: The file.
+        moment: A time as the store keeps it (ISO 8601 text with a zone).
+    """
+    since = (datetime.fromisoformat(moment) - datetime(1970, 1, 1, tzinfo=UTC)) // timedelta(microseconds=1)
+    return path.is_file() and path.stat().st_mtime_ns // 1000 >= since
 
 
 def path_for(dirs: AudioDirs, session: Session, name: str) -> Path:
@@ -203,7 +250,9 @@ def path_for(dirs: AudioDirs, session: Session, name: str) -> Path:
     return path
 
 
-def finish_session(dirs: AudioDirs, session_id: int, keep: bool) -> None:
+def finish_session(
+    dirs: AudioDirs, session_id: int, keep: bool, recordings: Collection[str | None] | None = None
+) -> None:
     """Delete the session's working folder; with ``keep``, first move the learner recordings to the kept folder.
 
     Partner audio is never kept, because it can be made again. Safe to call twice.
@@ -212,6 +261,8 @@ def finish_session(dirs: AudioDirs, session_id: int, keep: bool) -> None:
         dirs: The audio roots.
         session_id: The session whose review starts.
         keep: Whether the learner keeps their recordings.
+        recordings: The file names the session's turns hold. Only these are kept, so that a recording of a turn
+            removed with Redo, which could not be deleted then, is not; ``None`` keeps every recording.
     """
     work = _session_folder(dirs.work, session_id)
     if not work.is_dir():
@@ -219,6 +270,8 @@ def finish_session(dirs: AudioDirs, session_id: int, keep: bool) -> None:
     if keep:
         target = _session_folder(dirs.kept, session_id)
         for file in sorted(work.glob("rec-*")):
+            if recordings is not None and file.name not in recordings:
+                continue  # deleted with the folder
             target.mkdir(parents=True, exist_ok=True)
             shutil.move(file, target / file.name)
     shutil.rmtree(work, ignore_errors=True)
@@ -260,7 +313,10 @@ def clean_orphans(dirs: AudioDirs, store: Store, keep: bool) -> list[int]:
         if in_use:
             continue
         try:
-            finish_session(dirs, session_id, keep)
+            if keep and known:
+                finish_session(dirs, session_id, keep, [t.audio_path for t in store.list_turns(session_id)])
+            else:
+                finish_session(dirs, session_id, keep)  # nothing is moved, or no turns say what to keep
         except OSError:  # a locked file must not stop the app from starting
             _logger.exception("Could not clean up the audio of session %d", session_id)
             continue

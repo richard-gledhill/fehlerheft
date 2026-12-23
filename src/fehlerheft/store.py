@@ -10,6 +10,7 @@ the same transaction, so counts, ``pattern_use`` rows and mastery never disagree
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import closing, contextmanager
@@ -198,6 +199,11 @@ class Turn:
     created_at: str
     reply_ms: int | None = None
     """Release of push-to-talk to the start of this partner reply's audio, measured by the browser (NFR3)."""
+
+    @property
+    def stamp(self) -> str:
+        """The digits of ``created_at``: SQLite reuses a deleted turn's id, and this tells the two turns apart."""
+        return re.sub(r"\D", "", self.created_at)
 
 
 @dataclass(frozen=True)
@@ -675,6 +681,44 @@ class Store:
             sql += " AND role = 'partner'"
         with self._tx() as conn:
             return conn.execute(sql, (session_id,)).rowcount
+
+    def delete_last_exchange(self, session_id: int, *, stamp: str | None = None) -> list[Turn]:
+        """Delete the last learner turn and every turn after it, in one transaction.
+
+        The session must be ``active``, so no mistake or pattern use refers to these turns yet. The caller deletes
+        their audio files afterwards.
+
+        Args:
+            session_id: The session.
+            stamp: The :attr:`Turn.stamp` of the learner turn the caller means; another one there refuses.
+
+        Returns:
+            The deleted turns in order, the learner turn first.
+
+        Raises:
+            NotFoundError: If there is no such session.
+            ConflictError: If the session is not active, has no learner turn, or its last one is not ``stamp``.
+        """
+        with self._tx() as conn:
+            conn.execute("BEGIN IMMEDIATE")  # no turn can be added between finding the last one and deleting
+            status = _one(conn, "SELECT status FROM session WHERE id = ?", (session_id,), "session")["status"]
+            if status != "active":
+                msg = f"This session is {status}, so its turns cannot be removed."
+                raise ConflictError(msg)
+            last = conn.execute(
+                "SELECT * FROM turn WHERE session_id = ? AND role = 'learner' ORDER BY idx DESC LIMIT 1", (session_id,)
+            ).fetchone()
+            if last is None:
+                msg = "There is no turn of yours to redo."
+                raise ConflictError(msg)
+            if stamp is not None and _turn(last).stamp != stamp:
+                msg = "The conversation has changed, so nothing was removed. Reload the page."
+                raise ConflictError(msg)
+            where = (session_id, last["idx"])
+            rows = conn.execute("SELECT * FROM turn WHERE session_id = ? AND idx >= ? ORDER BY idx", where)
+            removed = [_turn(r) for r in rows]
+            conn.execute("DELETE FROM turn WHERE session_id = ? AND idx >= ?", where)
+            return removed
 
     def edit_turn_text(self, turn_id: int, text: str) -> Turn:
         """Set a learner turn's ``text_final`` (never ``text_heard``); no reply is triggered.

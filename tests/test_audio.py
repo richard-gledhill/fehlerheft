@@ -6,6 +6,8 @@ Covers: FR2.2, NFR1, NFR8
 from __future__ import annotations
 
 import io
+import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -135,6 +137,47 @@ def test_path_for_picks_folder_by_status(tmp_path: Path, status: SessionStatus, 
 
 # endregion
 
+# region delete_turn_audio and is_newer_than
+
+
+def test_delete_turn_audio_locked_file_does_not_stop_others(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    dirs, store = _dirs(tmp_path), _store(tmp_path)
+    session = _session(store)
+    learner = store.add_turn(session.id, role="learner", text="x", audio_path=REC)
+    partner = store.add_turn(session.id, role="partner", text="y")
+    other = "rec-ffffffffffffffff.webm"
+    reply = [f"reply-{partner.id}{suffix}.wav" for suffix in ("", "-slow", "-simpler")]
+    _put(dirs.work / f"session-{session.id}", REC, other, *reply)
+    real = Path.unlink
+
+    def unlink(path: Path, missing_ok: bool = False) -> None:
+        if path.name == REC:
+            msg = "in use"
+            raise PermissionError(msg)
+        real(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+
+    audio.delete_turn_audio(dirs, session.id, [learner, partner])
+
+    assert sorted(p.name for p in (dirs.work / f"session-{session.id}").iterdir()) == [REC, other]
+    assert f"Could not delete {REC}" in caplog.text
+
+
+def test_is_newer_than_compares_saved_reply_with_time(tmp_path: Path) -> None:
+    dirs = _dirs(tmp_path)
+    before = datetime.fromtimestamp(time.time_ns() // 1000 / 1_000_000, UTC) - timedelta(milliseconds=1)
+    path = dirs.work / "session-1" / audio.save_reply(dirs, 1, 2, b"x", "slow")
+
+    assert audio.is_newer_than(path, before.isoformat())
+    assert not audio.is_newer_than(path, (datetime.now(UTC) + timedelta(seconds=1)).isoformat())
+    assert not audio.is_newer_than(path.with_name("reply-3-slow.wav"), before.isoformat())
+
+
+# endregion
+
 # region finish_session
 
 
@@ -156,6 +199,28 @@ def test_finish_session_keep_on_moves_recordings_only(tmp_path: Path) -> None:
     assert not (dirs.work / "session-1").exists()
     assert [p.name for p in (dirs.kept / "session-1").iterdir()] == [REC]
     assert (dirs.kept / "session-1" / REC).read_bytes() == b"x"
+
+
+# endregion
+
+
+@pytest.mark.parametrize("through", ["finish_session", "clean_orphans"])
+def test_finish_session_keep_drops_recordings_no_turn_holds(tmp_path: Path, through: str) -> None:
+    # A recording of a turn removed with Redo, left over because it was locked then.
+    dirs, store = _dirs(tmp_path), _store(tmp_path)
+    session = _session(store)
+    store.add_turn(session.id, role="learner", text="x", audio_path=REC)
+    store.end_session(session.id)
+    store.set_session_status(session.id, "reviewing", expected="ended")
+    _put(dirs.work / f"session-{session.id}", REC, "rec-ffffffffffffffff.webm")
+
+    if through == "finish_session":
+        audio.finish_session(dirs, session.id, True, [REC, None])
+    else:
+        audio.clean_orphans(dirs, store, keep=True)
+
+    assert [p.name for p in (dirs.kept / f"session-{session.id}").iterdir()] == [REC]
+    assert not (dirs.work / f"session-{session.id}").exists()
 
 
 # endregion

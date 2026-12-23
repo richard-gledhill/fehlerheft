@@ -46,6 +46,11 @@
       b.setAttribute("aria-pressed", recording ? "true" : "false");
       b.disabled = uploading;
     }
+    var redo = document.querySelector(".redo-button"); // hidden in the page: without this script it cannot confirm
+    if (redo) {
+      redo.hidden = false;
+      redo.disabled = recording || uploading;
+    }
     var indicator = document.getElementById("ptt-indicator");
     if (indicator) { indicator.hidden = !recording; }
     var sending = document.getElementById("ptt-sending");
@@ -213,6 +218,21 @@
   document.addEventListener("focusin", function (event) { // a click on the switch or on its row's label
     var control = event.target;
     if (byPointer && control && control.getAttribute && control.getAttribute("role") === "switch") { control.blur(); }
+  });
+
+  document.addEventListener("click", function (event) { // the same for these, which get the focus by the click
+    var target = event.target;
+    if (!event.detail || !target || !target.closest) { return; } // no detail: pressed with the keyboard
+    var control = target.closest(".redo-button, .theme-button, .fix summary");
+    if (control) { control.blur(); }
+  });
+  // A confirmed Redo removes turns that may be playing: stop the sound, which also lets the server delete the files.
+  document.addEventListener("htmx:beforeRequest", function (event) {
+    var form = event.target;
+    if (form && form.classList && form.classList.contains("redo-form")) {
+      clearMessage(); // such as an earlier refusal to redo
+      pauseOthers(null);
+    }
   });
 
   document.addEventListener("pointerdown", function (event) {
@@ -473,6 +493,8 @@
   });
   document.addEventListener("htmx:afterSwap", applyTextToggle);
   document.addEventListener("htmx:afterSwap", showComposerState);
+  document.addEventListener("DOMContentLoaded", showComposerState);
+  if (document.readyState !== "loading") { showComposerState(); }
   document.addEventListener("DOMContentLoaded", applyTextToggle);
   if (document.readyState !== "loading") { applyTextToggle(); }
   document.addEventListener("htmx:afterSwap", prepareReplies);

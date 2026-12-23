@@ -437,6 +437,53 @@ def test_add_turn_inactive_session_conflicts(tmp_path: Path, status: str) -> Non
     assert store.list_turns(session.id) == []
 
 
+def test_delete_last_exchange_removes_from_last_learner_turn(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    other = store.start_session(level="A2", scenario_key=None, live_model="m")
+    store.add_turn(other.id, role="learner", text="other")
+    store.end_session(other.id)
+    session = store.start_session(level="A2", scenario_key=None, live_model="m")
+    for index, (role, text) in enumerate([
+        ("partner", "p0"),
+        ("learner", "l1"),
+        ("partner", "p1"),
+        ("learner", "l2"),
+        ("partner", "p2"),
+    ]):
+        store.add_turn(session.id, role=role, text=text, now=_day(index))  # type: ignore[arg-type]
+
+    removed = store.delete_last_exchange(session.id)
+
+    assert [t.text_final for t in removed] == ["l2", "p2"]
+    assert [t.text_final for t in store.list_turns(session.id)] == ["p0", "l1", "p1"]
+    assert [t.text_final for t in store.list_turns(other.id)] == ["other"]
+    again = store.add_turn(session.id, role="learner", text="l2 again", now=_day(9))
+    assert (again.id, again.idx) == (removed[0].id, 3)
+    assert again.stamp != removed[0].stamp
+
+
+@pytest.mark.parametrize("problem", ["no learner turn", "ended", "other stamp"])
+def test_delete_last_exchange_refused_removes_nothing(tmp_path: Path, problem: str) -> None:
+    store = _store(tmp_path)
+    session = store.start_session(level="A2", scenario_key=None, live_model="m")
+    store.add_turn(session.id, role="partner", text="p0")
+    if problem != "no learner turn":
+        store.add_turn(session.id, role="learner", text="l1")
+    if problem == "ended":
+        store.end_session(session.id)
+    turns = store.list_turns(session.id)
+
+    with pytest.raises(ConflictError):
+        store.delete_last_exchange(session.id, stamp="1" if problem == "other stamp" else None)
+
+    assert store.list_turns(session.id) == turns
+
+
+def test_delete_last_exchange_unknown_session(tmp_path: Path) -> None:
+    with pytest.raises(NotFoundError):
+        _store(tmp_path).delete_last_exchange(9)
+
+
 def test_edit_turn_text_updates_final_only(tmp_path: Path) -> None:
     store = _store(tmp_path)
     session = store.start_session(level="A2", scenario_key=None, live_model="m")

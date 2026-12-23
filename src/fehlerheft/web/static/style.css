@@ -423,6 +423,9 @@ html:has(.dock) { scroll-padding: 5.5rem 0 16rem; }
 .composer-chips:not(:has(button)) { display: none; }
 .help-buttons { display: contents; }
 .help-buttons form { margin: 0; }
+.redo-form { margin: 0 0 0 auto; }
+.redo-button[hidden] { display: none; }
+.redo-button:disabled { cursor: default; opacity: 0.55; }
 .composer-row { display: flex; align-items: center; gap: 1rem; }
 .typed { display: flex; flex: 1; align-items: center; gap: 0.25rem; min-width: 0; margin: 0; padding: 0.25rem;
   border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface-2); }

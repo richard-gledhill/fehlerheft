@@ -1160,6 +1160,17 @@ def test_start_review_keep_on_keeps_recordings(tmp_path: Path) -> None:
     assert rig.client.get(f"/turns/{turns[1].id}/audio").status_code == 200  # replayable from the kept folder
 
 
+def test_start_review_keep_on_drops_recording_no_turn_holds(tmp_path: Path) -> None:
+    # Left in the folder when Redo removed its turn and the file was locked.
+    rig, session_id, work, kept = _voice_session(tmp_path, keep=True)
+    (work / "rec-ffffffffffffffff.wav").write_bytes(b"RIFF")
+
+    _review(rig, session_id, _reply())
+
+    assert not work.exists()
+    assert [p.name for p in kept.iterdir()] == ["rec-0123456789abcdef.wav"]
+
+
 def test_start_review_audio_cleanup_crash_marks_failed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     rig, session_id, _, _ = _voice_session(tmp_path, keep=False)
 
