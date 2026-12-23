@@ -7,7 +7,8 @@ a redirect otherwise. A fragment that carries a message the learner must see is 
 base layout swaps it in even though its status is an error.
 
 Learner turns are edited with ``PATCH /turns/{id}``, which needs HTMX. The review itself is in ``web.reviews``.
-The conversation's Recasts switch posts to ``/profile/recasts``.
+The conversation's Recasts switch posts to ``/profile/recasts``. Redo (``POST /sessions/{id}/redo``) removes the
+last exchange; ``web.in_flight`` keeps it apart from turns, retries and help that are still being answered.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from fehlerheft.languages import LEVELS, LanguageDataError, Scenario, load_scena
 from fehlerheft.models import ModelError
 from fehlerheft.store import ConflictError, Mistake, Pattern, Session, Store, Turn
 from fehlerheft.web.common import FRAGMENT_HEADER, Refusal, format_local, is_htmx, render, settings_of, store_of
+from fehlerheft.web.in_flight import InFlightRoute
 from fehlerheft.web.media import timing_summary
 
 __all__ = ["MAX_TURN_CHARS", "SLOW_LENGTH_SCALE", "router", "scenarios_of"]
@@ -44,6 +46,7 @@ SLOW_LENGTH_SCALE = 1.5
 _EDITABLE = ("active", "ended", "review_failed")
 
 router = APIRouter()
+_in_flight = APIRouter(route_class=InFlightRoute)  # the routes that make turns or audio, which Redo must wait for
 
 
 # endregion
@@ -105,7 +108,7 @@ def show_session(request: Request, session_id: int) -> Response:
     return _session_page(request, session_id)
 
 
-@router.post("/sessions/{session_id}/turns", name="add_turn")
+@_in_flight.post("/sessions/{session_id}/turns", name="add_turn")
 def add_turn(
     request: Request,
     session_id: int,
@@ -136,7 +139,7 @@ def add_turn(
     return _after_change(request, session_id, error=answer_error, notice=notice)
 
 
-@router.post("/sessions/{session_id}/reply", name="retry_reply")
+@_in_flight.post("/sessions/{session_id}/reply", name="retry_reply")
 def retry_reply(request: Request, session_id: int) -> Response:
     """Ask the partner again for the opening line or the reply to the learner's last turn."""
     session = _active(request, session_id)
@@ -145,15 +148,26 @@ def retry_reply(request: Request, session_id: int) -> Response:
 
 
 @router.patch("/turns/{turn_id}", response_class=HTMLResponse, name="edit_turn")
-def edit_turn(request: Request, turn_id: int, text: Annotated[str, Form()] = "") -> Response:
+def edit_turn(
+    request: Request, turn_id: int, text: Annotated[str, Form()] = "", created: Annotated[str, Form()] = ""
+) -> Response:
     """Change what a learner turn says for the review; the partner never replies to an edit.
 
+    ``created`` is the stamp of the turn the form was drawn for, and is required. An empty or too long text answers 422
+    and a turn that cannot be edited answers 409, both with the turn's fragment and a message.
+
     Raises:
-        Refusal: Not raised; an empty or too long text answers 422 and a turn that cannot be edited answers 409,
-            both with the turn's fragment and a message.
+        Refusal: ``created`` is missing (422), or the turn under this id is not the one the form was drawn for,
+            because of a Redo (409).
     """
     store = store_of(request)
     turn = store.get_turn(turn_id)
+    if not created:
+        msg = "That request did not say which turn to change, so nothing was saved. Reload the page."
+        raise Refusal(422, msg)
+    if created != turn.stamp:
+        msg = "That turn was removed with Redo, so your change was not saved. Reload the page."
+        raise Refusal(409, msg)
     status = store.get_session(turn.session_id).status
     editable, active = status in _EDITABLE, status == "active"
     cleaned = text.strip()
@@ -166,7 +180,7 @@ def edit_turn(request: Request, turn_id: int, text: Annotated[str, Form()] = "")
             headers=FRAGMENT_HEADER,
         )
     try:
-        updated = store.edit_turn_text(turn_id, cleaned)
+        updated = store.edit_turn_text(turn_id, cleaned, stamp=created)
     except ConflictError as error:
         return render(
             request,
@@ -178,7 +192,7 @@ def edit_turn(request: Request, turn_id: int, text: Annotated[str, Form()] = "")
     return render(request, "_turn.html", {"turn": updated, "editable": True, "active": active, "saved": True})
 
 
-@router.post("/sessions/{session_id}/help/{kind}", response_class=HTMLResponse, name="help")
+@_in_flight.post("/sessions/{session_id}/help/{kind}", response_class=HTMLResponse, name="help")
 def help_command(request: Request, session_id: int, kind: str) -> Response:
     """Answer a help command about the partner's last reply; the answer is shown inline and is not a turn."""
     if kind not in tutor.HELP_KINDS:
@@ -206,9 +220,29 @@ def help_command(request: Request, session_id: int, kind: str) -> Response:
             help_text=answer,
             help_kind=kind,
             notice=problem,
-            help_audio=(last.id, "simpler") if problem is None else None,
+            help_audio=(last, "simpler") if problem is None else None,
         )
     return _session_page(request, session_id, help_text=answer, help_kind=kind)
+
+
+@router.post("/sessions/{session_id}/redo", name="redo_turn")
+def redo_turn(request: Request, session_id: int, turn: Annotated[str, Form()] = "") -> Response:
+    """Remove the learner's last turn and the partner's reply to it, so the learner can say it again (FR2).
+
+    ``turn`` is the stamp of the learner turn the page shows as last. It is required, and if another turn is last now,
+    nothing is removed, so a request sent twice cannot remove two exchanges.
+    The store commits before any file is deleted: a failure in between leaves a stray file, never a turn without its
+    audio. A typed turn's text comes back in the composer.
+    """
+    _active(request, session_id)
+    if not turn:
+        msg = "That request did not say which turn to redo, so nothing was removed. Reload the page."
+        raise Refusal(422, msg)
+    with request.app.state.in_flight.redoing(session_id):
+        removed = store_of(request).delete_last_exchange(session_id, stamp=turn)
+        audio.delete_turn_audio(request.app.state.audio_dirs, session_id, removed)
+    draft = removed[0].text_final if removed[0].input_mode == "typed" else ""
+    return _session_page(request, session_id, draft=draft, autoplay=False)
 
 
 @router.post("/profile/recasts", name="set_recasts")
@@ -224,6 +258,8 @@ def end_session(request: Request, session_id: int) -> Response:
     store_of(request).end_session(session_id)
     return _see_session(session_id)
 
+
+router.include_router(_in_flight)
 
 # endregion
 
@@ -428,11 +464,11 @@ def _help_slower(request: Request, session: Session, turn: Turn) -> Response:
     """Say the partner's last reply again at ``SLOW_LENGTH_SCALE``; the file is made once and reused. No model call."""
     dirs: audio.AudioDirs = request.app.state.audio_dirs
     cached = audio.path_for(dirs, session, f"reply-{turn.id}-slow.wav")
-    if not cached.is_file():
+    if not audio.is_newer_than(cached, turn.created_at):  # an older one is left over from a turn Redo removed
         _name, problem = _speak_variant(request, session, turn, turn.text_final, "slow", SLOW_LENGTH_SCALE)
         if problem is not None:
             return _session_page(request, session.id, error=problem, status=502)
-    return _session_page(request, session.id, help_kind="slower", help_audio=(turn.id, "slow"))
+    return _session_page(request, session.id, help_kind="slower", help_audio=(turn, "slow"))
 
 
 def _scenario_of(request: Request, session: Session) -> Scenario:
@@ -462,7 +498,7 @@ def _session_page(
     draft: str = "",
     help_text: str | None = None,
     help_kind: str | None = None,
-    help_audio: tuple[int, str] | None = None,
+    help_audio: tuple[Turn, str] | None = None,
     full_page: bool = False,
 ) -> Response:
     store = store_of(request)
@@ -481,6 +517,7 @@ def _session_page(
         "profile": store.get_profile(),
         "autoplay_turn": _newest_partner_turn(turns) if autoplay and session.status == "active" else None,
         "draft": draft,
+        "redo_turn": next((t for t in reversed(turns) if t.role == "learner"), None),
         "help_text": help_text,
         "help_kind": help_kind,
         "help_audio": help_audio,

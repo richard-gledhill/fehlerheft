@@ -197,8 +197,9 @@ def _seed_pattern(store: Store, key: str, *, wrong: int = 1) -> None:
 
 def test_review_full_session_accept_counts_and_next_prompt_has_focus(rig: Rig) -> None:
     session_id = _ended(rig)
+    turn = rig.store.list_turns(session_id)[1]
     rig.client.patch(
-        f"/turns/{rig.store.list_turns(session_id)[1].id}", data={"text": SENTENCE}, headers=HTMX
+        f"/turns/{turn.id}", data={"text": SENTENCE, "created": turn.stamp}, headers=HTMX
     )  # last edit, same text
 
     response = _review(rig, session_id, _reply(_item()))
@@ -271,10 +272,10 @@ def test_review_edit_refused_during_and_after(rig: Rig) -> None:
     rig.hold = True
     _review(rig, session_id)
 
-    during = rig.client.patch(f"/turns/{turn.id}", data={"text": "Neu"}, headers=HTMX)
+    during = rig.client.patch(f"/turns/{turn.id}", data={"text": "Neu", "created": turn.stamp}, headers=HTMX)
     rig.model.queue(_reply())
     rig.run_held()
-    after = rig.client.patch(f"/turns/{turn.id}", data={"text": "Neu"}, headers=HTMX)
+    after = rig.client.patch(f"/turns/{turn.id}", data={"text": "Neu", "created": turn.stamp}, headers=HTMX)
 
     assert during.status_code == after.status_code == 409
     assert rig.store.list_turns(session_id)[1].text_final == SENTENCE
@@ -1158,6 +1159,17 @@ def test_start_review_keep_on_keeps_recordings(tmp_path: Path) -> None:
     assert [t.audio_path for t in turns if t.role == "learner"] == ["rec-0123456789abcdef.wav"]
     assert [t.audio_path for t in turns if t.role == "partner"] == [None, None]
     assert rig.client.get(f"/turns/{turns[1].id}/audio").status_code == 200  # replayable from the kept folder
+
+
+def test_start_review_keep_on_drops_recording_no_turn_holds(tmp_path: Path) -> None:
+    # Left in the folder when Redo removed its turn and the file was locked.
+    rig, session_id, work, kept = _voice_session(tmp_path, keep=True)
+    (work / "rec-ffffffffffffffff.wav").write_bytes(b"RIFF")
+
+    _review(rig, session_id, _reply())
+
+    assert not work.exists()
+    assert [p.name for p in kept.iterdir()] == ["rec-0123456789abcdef.wav"]
 
 
 def test_start_review_audio_cleanup_crash_marks_failed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

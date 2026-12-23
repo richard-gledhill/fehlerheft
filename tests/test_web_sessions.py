@@ -5,24 +5,30 @@ Covers: FR1, FR1.1, FR1.5, FR1.2, FR1.3, FR1.4, FR2, FR2.1, FR2.2, FR3.3, FR7.1,
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import threading
+from collections.abc import Callable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
+import anyio
 import pytest
 from fakes import FakeChatModel, FakeSynthesizer, FakeTranscriber
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx import Response
+from starlette.requests import Request as StarletteRequest
 
 from fehlerheft import audio, config, web
 from fehlerheft.audio import AudioDirs, AudioError
 from fehlerheft.models import ModelError, Transcription
-from fehlerheft.store import NewPattern, ProposedMistake, ReviewResult, Store
+from fehlerheft.store import NewPattern, ProposedMistake, ReviewResult, Store, Turn
 from fehlerheft.web.sessions import MAX_TURN_CHARS
 
 # region Test helpers
@@ -701,7 +707,9 @@ def test_edit_voice_turn_shows_heard_and_final(rig: Rig) -> None:
     assert f"/turns/{learner.id}/audio" in page
     assert f'<audio id="audio-turn-{learner.id}" preload="none"' in page
 
-    response = rig.client.patch(f"/turns/{learner.id}", data={"text": "Ich möchte einen Kaffee"}, headers=HTMX)
+    response = rig.client.patch(
+        f"/turns/{learner.id}", data={"text": "Ich möchte einen Kaffee", "created": learner.stamp}, headers=HTMX
+    )
 
     assert f"Heard: {HEARD}" in response.text
     assert "Ich möchte einen Kaffee" in response.text
@@ -715,7 +723,9 @@ def test_edit_turn_updates_final_never_replies(rig: Rig) -> None:
     calls = len(rig.model.calls)
     learner = rig.store.list_turns(session_id)[1]
 
-    response = rig.client.patch(f"/turns/{learner.id}", data={"text": "Ich bin gegangen"}, headers=HTMX)
+    response = rig.client.patch(
+        f"/turns/{learner.id}", data={"text": "Ich bin gegangen", "created": learner.stamp}, headers=HTMX
+    )
 
     assert response.status_code == 200
     assert "Saved." in response.text
@@ -731,7 +741,7 @@ def test_edit_turn_empty_or_too_long_rejected(rig: Rig, text: str) -> None:
     rig.store.add_turn(session_id, role="learner", text="Hallo")
     turn = rig.store.list_turns(session_id)[1]
 
-    response = rig.client.patch(f"/turns/{turn.id}", data={"text": text}, headers=HTMX)
+    response = rig.client.patch(f"/turns/{turn.id}", data={"text": text, "created": turn.stamp}, headers=HTMX)
 
     assert response.status_code == 422
     assert response.headers["x-fragment"] == "1"
@@ -747,7 +757,7 @@ def test_edit_turn_refused_during_and_after_review(rig: Rig, status: str) -> Non
     if status == "reviewed":
         rig.store.set_session_status(session_id, "reviewed", expected="reviewing")
 
-    response = rig.client.patch(f"/turns/{turn.id}", data={"text": "Neu"}, headers=HTMX)
+    response = rig.client.patch(f"/turns/{turn.id}", data={"text": "Neu", "created": turn.stamp}, headers=HTMX)
 
     assert response.status_code == 409
     assert response.headers["x-fragment"] == "1"
@@ -760,7 +770,7 @@ def test_edit_turn_invalid_text_after_review_stays_read_only(rig: Rig) -> None:
     rig.store.end_session(session_id)
     rig.store.set_session_status(session_id, "reviewing", expected="ended")
 
-    response = rig.client.patch(f"/turns/{turn.id}", data={"text": ""}, headers=HTMX)
+    response = rig.client.patch(f"/turns/{turn.id}", data={"text": "", "created": turn.stamp}, headers=HTMX)
 
     assert response.status_code == 422
     assert "<textarea" not in response.text
@@ -770,7 +780,10 @@ def test_edit_turn_partner_turn_refused(rig: Rig) -> None:
     session_id = _start(rig)
     partner = rig.store.list_turns(session_id)[0]
 
-    assert rig.client.patch(f"/turns/{partner.id}", data={"text": "x"}, headers=HTMX).status_code == 409
+    assert (
+        rig.client.patch(f"/turns/{partner.id}", data={"text": "x", "created": partner.stamp}, headers=HTMX).status_code
+        == 409
+    )
 
 
 def test_edit_turn_allowed_after_end(rig: Rig) -> None:
@@ -778,7 +791,10 @@ def test_edit_turn_allowed_after_end(rig: Rig) -> None:
     turn = rig.store.add_turn(session_id, role="learner", text="Hallo")
     rig.client.post(f"/sessions/{session_id}/end", headers=ORIGIN)
 
-    assert rig.client.patch(f"/turns/{turn.id}", data={"text": "Hallo!"}, headers=HTMX).status_code == 200
+    assert (
+        rig.client.patch(f"/turns/{turn.id}", data={"text": "Hallo!", "created": turn.stamp}, headers=HTMX).status_code
+        == 200
+    )
 
 
 def test_edit_turn_unknown_is_404(rig: Rig) -> None:
@@ -1278,7 +1294,7 @@ def test_edit_turn_while_active_keeps_form_open(rig: Rig, text: str, shown: str)
     session_id = _start(rig)
     turn = rig.store.add_turn(session_id, role="learner", text="Hallo")
 
-    response = rig.client.patch(f"/turns/{turn.id}", data={"text": text}, headers=HTMX)
+    response = rig.client.patch(f"/turns/{turn.id}", data={"text": text, "created": turn.stamp}, headers=HTMX)
 
     assert '<details class="fix" open>' in response.text
     assert shown in response.text
@@ -1322,7 +1338,7 @@ def test_edit_turn_error_stays_in_its_own_turn(rig: Rig) -> None:
     session_id = _start(rig)
     turn = rig.store.add_turn(session_id, role="learner", text="Hallo")
 
-    response = rig.client.patch(f"/turns/{turn.id}", data={"text": ""}, headers=HTMX)
+    response = rig.client.patch(f"/turns/{turn.id}", data={"text": "", "created": turn.stamp}, headers=HTMX)
 
     assert response.text.lstrip().startswith(f'<li id="turn-{turn.id}"')
     assert response.text.count("Write something first.") == 1
@@ -1473,7 +1489,7 @@ def test_session_page_without_script_can_play_audio(rig: Rig) -> None:
     page = rig.client.get(f"/sessions/{session_id}").text
 
     for turn in turns:
-        source = f"{LOCAL}/turns/{turn.id}/audio"
+        source = f"{LOCAL}/turns/{turn.id}/audio?v={turn.stamp}"
         assert f'<noscript><audio controls preload="none" src="{source}"></audio></noscript>' in page
     assert "<noscript" not in fragment  # HTMX parses a fragment as if scripts were off, which would add players
 
@@ -1483,7 +1499,9 @@ def test_help_audio_without_script_can_play(rig: Rig) -> None:
 
     page = rig.client.post(f"/sessions/{session_id}/help/slower", headers=ORIGIN).text
 
-    assert re.search(r'<noscript><audio controls preload="none" src="[^"]+variant=slow"></audio></noscript>', page)
+    assert re.search(
+        r'<noscript><audio controls preload="none" src="[^"]+variant=slow&amp;v=\d+"></audio></noscript>', page
+    )
 
 
 # endregion
@@ -1629,6 +1647,499 @@ def test_add_turn_without_synthesizer_stays_text_only(tmp_path: Path) -> None:
     assert response.status_code == 200
     assert store.list_turns(1)[0].audio_path is None
     assert "voice is not available" not in response.text
+
+
+# endregion
+
+
+# region POST /sessions/{id}/redo
+
+
+def _say(rig: Rig, session_id: int, text: str, reply: str = ANSWER) -> None:
+    rig.model.queue(reply)
+    assert rig.client.post(f"/sessions/{session_id}/turns", data={"text": text}, headers=HTMX).status_code == 200
+
+
+def _redo(rig: Rig, session_id: int, **form: str) -> Response:
+    """Post a Redo as the page would, with the stamp of the last learner turn unless ``turn`` is given."""
+    learner = [t for t in rig.store.list_turns(session_id) if t.role == "learner"]
+    form.setdefault("turn", learner[-1].stamp if learner else "1")
+    return rig.client.post(f"/sessions/{session_id}/redo", data=form, headers=HTMX)
+
+
+def _rows(rig: Rig, session_id: int) -> list[tuple[int, str, str]]:
+    return [(t.id, t.role, t.text_final) for t in rig.store.list_turns(session_id)]
+
+
+def _files(rig: Rig) -> set[str]:
+    return {p.name for p in rig.audio_dir.rglob("*") if p.is_file()}
+
+
+def _help(rig: Rig, session_id: int, kind: str) -> Response:
+    if kind != "slower":
+        rig.model.queue("Einfach gesagt.")
+    return rig.client.post(f"/sessions/{session_id}/help/{kind}", headers=HTMX)
+
+
+def _audio_urls(page: str) -> list[str]:
+    return re.findall(r'<audio [^>]*src="([^"]+)"', page)
+
+
+@contextmanager
+def _held(
+    monkeypatch: pytest.MonkeyPatch, target: object, name: str, request: Callable[[], Response]
+) -> Iterator[Future[Response]]:
+    """Send ``request`` from a thread and hold it inside ``target.name`` for as long as the block runs."""
+    entered, release = threading.Event(), threading.Event()
+    real = getattr(target, name)
+
+    def waiting(*args: Any, **kwargs: Any) -> Any:
+        monkeypatch.setattr(target, name, real)  # only the first call waits
+        entered.set()
+        assert release.wait(10)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(target, name, waiting)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(request)
+        try:
+            assert entered.wait(10), "the request never reached the held call"
+            yield future
+        finally:
+            release.set()
+
+
+def test_redo_removes_last_exchange_and_only_its_files(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.transcriber.replies += [HEARD, HEARD]
+    rig.model.queue(ANSWER, "Zweite Antwort.")
+    _speak(rig, session_id)
+    _help(rig, session_id, "slower")
+    _help(rig, session_id, "simpler")
+    kept_rows, kept_files = _rows(rig, session_id), _files(rig)
+    _speak(rig, session_id)
+    _help(rig, session_id, "slower")
+    _help(rig, session_id, "simpler")
+    learner, reply = rig.store.list_turns(session_id)[-2:]
+    removed_files = _files(rig) - kept_files
+    assert removed_files == {
+        learner.audio_path,
+        f"reply-{reply.id}.wav",
+        f"reply-{reply.id}-slow.wav",
+        f"reply-{reply.id}-simpler.wav",
+    }
+
+    response = _redo(rig, session_id, turn=learner.stamp)
+
+    assert response.status_code == 200
+    assert _rows(rig, session_id) == kept_rows
+    assert _files(rig) == kept_files
+    assert response.text.lstrip().startswith('<div id="conversation">')
+    assert "data-autoplay" not in response.text  # no earlier reply plays again, and the help card is gone
+    assert "help-card" not in response.text
+    assert 'name="text" value=""' in response.text  # a spoken turn leaves no draft
+
+
+def test_redo_typed_turn_text_returns_as_draft(rig: Rig) -> None:
+    session_id = _start(rig)
+    _say(rig, session_id, "Ich habe gehen")
+    learner = rig.store.list_turns(session_id)[1]
+    edited = {"text": 'Ich "bin" <da>', "created": learner.stamp}
+    rig.client.patch(f"/turns/{learner.id}", data=edited, headers=HTMX)
+
+    response = _redo(rig, session_id)
+
+    assert 'name="text" value="Ich &#34;bin&#34; &lt;da&gt;"' in response.text
+    assert [t.text_final for t in rig.store.list_turns(session_id)] == [OPENING]
+
+
+def test_redo_unanswered_turn_removes_only_it(rig: Rig) -> None:
+    session_id = _start(rig)
+    opening = _rows(rig, session_id)
+    rig.model.queue(ModelError("down"))
+    failed = rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Hallo"}, headers=HTMX)
+    assert 'class="retry"' in failed.text
+    assert "Remove your last turn? " in failed.text
+
+    response = _redo(rig, session_id)
+
+    assert _rows(rig, session_id) == opening
+    assert 'class="retry"' not in response.text
+
+
+@pytest.mark.parametrize("opened", [True, False])
+def test_redo_without_learner_turn_is_409(rig: Rig, opened: bool) -> None:
+    # a session whose opening line never came has no turn at all
+    session_id = _start(rig) if opened else rig.store.start_session(level="A2", scenario_key=None, live_model="m").id
+    rows, files = _rows(rig, session_id), _files(rig)
+
+    response = _redo(rig, session_id)
+
+    assert response.status_code == 409
+    assert response.headers["HX-Retarget"] == "#flash"
+    assert (_rows(rig, session_id), _files(rig)) == (rows, files)
+    assert "redo-button" not in rig.client.get(f"/sessions/{session_id}").text
+
+
+def test_redo_ended_session_is_409(rig: Rig) -> None:
+    session_id = _start(rig)
+    _say(rig, session_id, "Hallo")
+    rig.store.end_session(session_id)
+    rows, files = _rows(rig, session_id), _files(rig)
+
+    assert _redo(rig, session_id).status_code == 409
+    assert (_rows(rig, session_id), _files(rig)) == (rows, files)
+    assert "redo-button" not in rig.client.get(f"/sessions/{session_id}").text
+
+
+def test_redo_from_stale_page_removes_nothing(rig: Rig) -> None:
+    session_id = _start(rig)
+    _say(rig, session_id, "Eins")
+    stale = rig.store.list_turns(session_id)[1].stamp
+    _say(rig, session_id, "Zwei")
+    rows = _rows(rig, session_id)
+
+    assert _redo(rig, session_id, turn=stale).status_code == 409
+    assert _rows(rig, session_id) == rows
+
+
+def test_redo_button_carries_script_hooks(rig: Rig) -> None:
+    session_id = _start(rig)
+    _say(rig, session_id, "Hallo")
+    learner = rig.store.list_turns(session_id)[1]
+
+    page = rig.client.get(f"/sessions/{session_id}").text
+
+    conversation = page.split('<div id="conversation">')[1].split("<aside")[0]
+    form = conversation.split('class="redo-form"')[1].split("</form>")[0]
+    for hook in (
+        f'hx-post="{LOCAL}/sessions/{session_id}/redo"',
+        'hx-target="#conversation"',
+        'hx-swap="outerHTML"',
+        'hx-confirm="Remove your last turn and the reply to it? This cannot be undone."',
+        'hx-disabled-elt="find button"',
+        f'name="turn" value="{learner.stamp}"',
+        'class="chip chip-filter redo-button" hidden>',
+    ):
+        assert hook in form, hook
+    script = rig.client.get("/static/ptt.js").text
+    composer = script.split("function showComposerState")[1].split("function setBusy")[0]
+    assert 'querySelector(".redo-button")' in composer
+    assert "redo.hidden = false" in composer
+    assert "redo.disabled = recording || uploading" in composer
+    lines = [line.strip() for line in script.splitlines()]  # whole lines, so a commented-out one does not count
+    for line in (
+        'document.addEventListener("htmx:beforeRequest", function (event) {',
+        'document.addEventListener("htmx:afterSwap", showComposerState);',
+        'document.addEventListener("DOMContentLoaded", showComposerState);',
+        'if (document.readyState !== "loading") { showComposerState(); }',
+    ):
+        assert lines.count(line) == 1, line
+    stopping = script.split('form.classList.contains("redo-form"))')[1].split("}")[0]
+    assert "clearMessage();" in stopping
+    assert "pauseOthers(null);" in stopping
+    assert '".redo-button, .theme-button, .fix summary"' in script
+
+
+def test_redo_reused_turn_ids_get_new_audio_urls(rig: Rig) -> None:
+    session_id = _start(rig)
+    for index in range(2):
+        rig.transcriber.replies.append(HEARD)
+        rig.model.queue(ANSWER)
+        _speak(rig, session_id)
+        _help(rig, session_id, "slower")
+        simpler = _help(rig, session_id, "simpler").text
+        slower = _help(rig, session_id, "slower").text
+        page = rig.client.get(f"/sessions/{session_id}").text
+        ids = [t.id for t in rig.store.list_turns(session_id)]
+        opening = _audio_urls(page)[:2]  # its turn is never removed, so its URLs stay
+        urls = _audio_urls(page)[2:] + _audio_urls(simpler)[-1:] + _audio_urls(slower)[-1:]
+        assert len(opening) == 2
+        if index == 0:
+            first_ids, first_urls = ids, urls
+            _redo(rig, session_id)
+
+    assert ids == first_ids  # SQLite gave the same ids again
+    assert len(urls) == len(first_urls) == 6  # recording and reply, each with its noscript player, two help variants
+    assert not set(urls) & set(first_urls)
+    stamps = {t.stamp for t in rig.store.list_turns(session_id)}
+    assert all(re.search(r"[?&;]v=(\d+)", url).group(1) in stamps for url in urls)  # type: ignore[union-attr]
+
+
+def test_redo_locked_file_is_left_and_never_reused(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    session_id = _start(rig)
+    _say(rig, session_id, "Hallo")
+    _help(rig, session_id, "slower")
+    reply = rig.store.list_turns(session_id)[-1]
+    locked = f"reply-{reply.id}-slow.wav"
+    real = Path.unlink
+
+    def unlink(path: Path, missing_ok: bool = False) -> None:
+        if path.name == locked:
+            msg = "in use"
+            raise PermissionError(msg)
+        real(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+
+    response = _redo(rig, session_id)
+
+    assert response.status_code == 200
+    assert [t.role for t in rig.store.list_turns(session_id)] == ["partner"]
+    assert locked in _files(rig)
+    assert f"reply-{reply.id}.wav" not in _files(rig)  # the others still went
+    assert f"Could not delete {locked}" in caplog.text
+
+    os.utime(rig.audio_dir / f"session-{session_id}" / locked, (0, 0))  # written well before the new turn
+    _say(rig, session_id, "Nochmal", "Neue Antwort.")
+    assert rig.store.list_turns(session_id)[-1].id == reply.id
+    _help(rig, session_id, "slower")
+    assert rig.synthesizer.calls[-1] == ("Neue Antwort.", 1.5)
+
+
+def test_redo_updates_timing_to_remaining_turns(rig: Rig) -> None:
+    session_id = _start(rig)
+    for _ in range(2):
+        rig.transcriber.replies.append(HEARD)
+        rig.model.queue(ANSWER)
+        _speak(rig, session_id)
+
+    assert "2 spoken turns." in rig.client.get(f"/sessions/{session_id}").text
+    assert "1 spoken turn." in _redo(rig, session_id).text
+    assert 'class="timing"' not in _redo(rig, session_id).text
+
+
+@pytest.mark.parametrize(
+    ("work", "held"),
+    [
+        ("typed", ("model", "chat")),
+        ("voice", ("transcriber", "transcribe")),
+        ("voice", ("synthesizer", "synthesize")),
+        ("retry", ("model", "chat")),
+        ("explain", ("model", "chat")),
+        ("simpler", ("model", "chat")),
+        ("slower", ("synthesizer", "synthesize")),
+    ],
+)
+def test_redo_while_request_in_flight_is_409(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, work: str, held: tuple[str, str]
+) -> None:
+    session_id = _start(rig)
+    _say(rig, session_id, "Hallo")
+    if work == "retry":
+        rig.store.add_turn(session_id, role="learner", text="Noch eins")
+    requests: dict[str, Callable[[], Response]] = {
+        "typed": lambda: rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Und"}, headers=HTMX),
+        "voice": lambda: _speak(rig, session_id),
+        "retry": lambda: rig.client.post(f"/sessions/{session_id}/reply", headers=HTMX),
+    }
+    rig.transcriber.replies.append(HEARD)
+    rig.model.queue(ANSWER)
+    request = requests.get(work, lambda: rig.client.post(f"/sessions/{session_id}/help/{work}", headers=HTMX))
+
+    with _held(monkeypatch, getattr(rig, held[0]), held[1], request) as future:
+        rows, files = _rows(rig, session_id), _files(rig)
+        refused = _redo(rig, session_id)
+        assert refused.status_code == 409
+        assert "still working" in refused.text
+        assert (_rows(rig, session_id), _files(rig)) == (rows, files)
+
+    assert future.result().status_code == 200
+    assert _redo(rig, session_id).status_code == 200
+
+
+def test_redo_waits_for_every_overlapping_request(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    session_id = _start(rig)
+    _say(rig, session_id, "Hallo")
+
+    def slower() -> Response:
+        return rig.client.post(f"/sessions/{session_id}/help/slower", headers=HTMX)
+
+    with _held(monkeypatch, rig.synthesizer, "synthesize", slower) as future:
+        rig.model.queue("Weil.")
+        assert rig.client.post(f"/sessions/{session_id}/help/explain", headers=HTMX).status_code == 200
+        assert _redo(rig, session_id).status_code == 409  # one of the two has finished, the other has not
+
+    assert future.result().status_code == 200
+    assert _redo(rig, session_id).status_code == 200
+
+
+@pytest.mark.parametrize("error", [ModelError("down"), RuntimeError("boom")])
+def test_redo_after_failed_request_is_allowed(rig: Rig, error: Exception) -> None:
+    session_id = _start(rig)
+    _say(rig, session_id, "Hallo")
+    rig.model.queue(error)
+    failed = rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Und"}, headers=HTMX)
+    assert failed.status_code >= 500
+
+    assert _redo(rig, session_id).status_code == 200
+
+
+def test_redo_holds_off_turns_retry_help_and_second_redo(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    session_id = _start(rig)
+    _say(rig, session_id, "Hallo")
+    calls = len(rig.model.calls)
+
+    with _held(monkeypatch, audio, "delete_turn_audio", lambda: _redo(rig, session_id)) as future:
+        rows = _rows(rig, session_id)
+        rig.transcriber.replies.append(HEARD)
+        refused = [
+            rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Und"}, headers=HTMX),
+            _speak(rig, session_id),
+            rig.client.post(f"/sessions/{session_id}/reply", headers=HTMX),
+            rig.client.post(f"/sessions/{session_id}/help/explain", headers=HTMX),
+            rig.client.post(f"/sessions/{session_id}/help/slower", headers=HTMX),
+            _redo(rig, session_id),
+        ]
+        assert [r.status_code for r in refused] == [409] * 6
+        assert _rows(rig, session_id) == rows
+        assert (len(rig.model.calls), rig.transcriber.paths, _recordings(rig)) == (calls, [], [])
+
+    assert future.result().status_code == 200
+    _say(rig, session_id, "Wieder da")  # released
+
+
+@pytest.mark.parametrize("failure", ["refused", "crashed"])
+def test_redo_failure_releases_session(rig: Rig, monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
+    session_id = _start(rig)
+    if failure == "crashed":
+        _say(rig, session_id, "Hallo")
+
+        def crash(*args: object) -> None:
+            msg = "boom"
+            raise RuntimeError(msg)
+
+        monkeypatch.setattr(audio, "delete_turn_audio", crash)
+
+    assert _redo(rig, session_id).status_code == (409 if failure == "refused" else 500)
+
+    _say(rig, session_id, "Weiter")
+    # the turns were committed before the files were touched, so no turn is left without its audio
+    assert [t.text_final for t in rig.store.list_turns(session_id)] == [OPENING, "Weiter", ANSWER]
+
+
+@pytest.mark.parametrize("form", [{}, {"turn": ""}], ids=["missing", "empty"])
+def test_redo_without_stamp_is_422(rig: Rig, form: dict[str, str]) -> None:
+    session_id = _start(rig)
+    _say(rig, session_id, "Eins")
+    _say(rig, session_id, "Zwei")
+    rows, files = _rows(rig, session_id), _files(rig)
+
+    for _ in range(2):
+        response = rig.client.post(f"/sessions/{session_id}/redo", data=form, headers=HTMX)
+        assert response.status_code == 422
+
+    assert (_rows(rig, session_id), _files(rig)) == (rows, files)
+
+
+def test_redo_sent_twice_removes_one_exchange(rig: Rig) -> None:
+    session_id = _start(rig)
+    _say(rig, session_id, "Eins")
+    _say(rig, session_id, "Zwei")
+    stamp = rig.store.list_turns(session_id)[-2].stamp
+
+    assert _redo(rig, session_id, turn=stamp).status_code == 200
+    assert _redo(rig, session_id, turn=stamp).status_code == 409
+    assert [t.text_final for t in rig.store.list_turns(session_id)] == [OPENING, "Eins", ANSWER]
+
+
+@pytest.mark.parametrize("raw", ["{}.0", "%20{}", "+{}"])
+@pytest.mark.parametrize("path", ["turns", "reply", "help/explain"])
+def test_in_flight_route_session_id_not_digits_is_404(rig: Rig, raw: str, path: str) -> None:
+    # FastAPI reads each of these as the session's number, so none may reach the route uncounted
+    session_id = _start(rig)
+    rig.store.add_turn(session_id, role="learner", text="Hallo")
+    rows, calls = _rows(rig, session_id), len(rig.model.calls)
+    rig.model.queue(ANSWER)
+
+    response = rig.client.post(f"/sessions/{raw.format(session_id)}/{path}", data={"text": "Und"}, headers=HTMX)
+
+    assert response.status_code == 404
+    assert (_rows(rig, session_id), len(rig.model.calls)) == (rows, calls)
+
+
+def test_redo_while_upload_is_being_read_is_409(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    session_id = _start(rig)
+    _say(rig, session_id, "Hallo")
+    rows = _rows(rig, session_id)
+    entered, release = threading.Event(), threading.Event()
+    real = StarletteRequest._get_form
+
+    async def waiting(request: StarletteRequest, *args: Any, **kwargs: Any) -> Any:
+        monkeypatch.setattr(StarletteRequest, "_get_form", real)  # only the first form, the upload's, waits
+        entered.set()
+        assert await anyio.to_thread.run_sync(release.wait, 10)
+        return await real(request, *args, **kwargs)
+
+    monkeypatch.setattr(StarletteRequest, "_get_form", waiting)
+    rig.transcriber.replies.append(HEARD)
+    rig.model.queue(ANSWER)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(_speak, rig, session_id)
+        try:
+            assert entered.wait(10), "the upload was never read"
+            refused = _redo(rig, session_id)
+            assert refused.status_code == 409
+            assert (_rows(rig, session_id), rig.transcriber.paths) == (rows, [])
+        finally:
+            release.set()
+
+    assert future.result().status_code == 200
+    assert _redo(rig, session_id).status_code == 200
+
+
+@pytest.mark.parametrize("data", [{"text": "Falsch"}, {"text": "Falsch", "created": ""}], ids=["missing", "empty"])
+def test_edit_turn_without_stamp_is_422(rig: Rig, data: dict[str, str]) -> None:
+    session_id = _start(rig)
+    _say(rig, session_id, "Richtig")
+    turn = rig.store.list_turns(session_id)[1]
+
+    response = rig.client.patch(f"/turns/{turn.id}", data=data, headers=HTMX)
+
+    assert response.status_code == 422
+    assert rig.store.get_turn(turn.id).text_final == "Richtig"
+
+
+def test_edit_turn_redone_between_check_and_update_is_409(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    session_id = _start(rig)
+    _say(rig, session_id, "Alt")
+    old = rig.store.list_turns(session_id)[1]
+    real = rig.store.edit_turn_text
+
+    def redone_first(turn_id: int, text: str, *, stamp: str | None = None) -> Turn:
+        rig.store.delete_last_exchange(session_id)
+        rig.store.add_turn(session_id, role="learner", text="Neu")
+        return real(turn_id, text, stamp=stamp)
+
+    monkeypatch.setattr(rig.store, "edit_turn_text", redone_first)
+
+    response = rig.client.patch(f"/turns/{old.id}", data={"text": "Falsch", "created": old.stamp}, headers=HTMX)
+
+    assert response.status_code == 409
+    new = rig.store.list_turns(session_id)[1]
+    assert (new.id, new.text_final) == (old.id, "Neu")
+
+
+def test_edit_turn_from_page_before_redo_is_409(rig: Rig) -> None:
+    session_id = _start(rig)
+    _say(rig, session_id, "Alt")
+    old = rig.store.list_turns(session_id)[1]
+    assert f'name="created" value="{old.stamp}"' in rig.client.get(f"/sessions/{session_id}").text
+    _redo(rig, session_id)
+    _say(rig, session_id, "Neu")
+    assert rig.store.list_turns(session_id)[1].id == old.id
+
+    response = rig.client.patch(f"/turns/{old.id}", data={"text": "Falsch", "created": old.stamp}, headers=HTMX)
+
+    assert response.status_code == 409
+    assert response.headers["HX-Retarget"] == "#flash"
+    new = rig.store.list_turns(session_id)[1]
+    assert new.text_final == "Neu"
+    saved = rig.client.patch(f"/turns/{new.id}", data={"text": "Besser", "created": new.stamp}, headers=HTMX)
+    assert saved.status_code == 200
+    assert rig.store.get_turn(new.id).text_final == "Besser"
 
 
 # endregion

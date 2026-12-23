@@ -196,7 +196,8 @@ def _run_review(
 def _finish_audio(request: Request, session_id: int) -> None:
     keep = store_of(request).get_profile().keep_audio
     try:
-        audio.finish_session(request.app.state.audio_dirs, session_id, keep)
+        held = [t.audio_path for t in store_of(request).list_turns(session_id)]
+        audio.finish_session(request.app.state.audio_dirs, session_id, keep, held)
     except OSError:
         _logger.exception("Could not finish the audio of session %s", session_id)
     store_of(request).clear_audio_paths(session_id, keep_learner=keep)

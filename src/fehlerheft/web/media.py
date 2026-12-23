@@ -123,7 +123,7 @@ def timing_summary(turns: Sequence[Turn], session: Session) -> TimingSummary:
 
 
 @router.api_route("/turns/{turn_id}/audio", methods=["GET", "HEAD"], name="turn_audio")
-def turn_audio(request: Request, turn_id: int, variant: str | None = None) -> Response:
+def turn_audio(request: Request, turn_id: int, variant: str | None = None, v: str | None = None) -> Response:
     """Serve the turn's own audio file with an explicit media type, ``nosniff`` and a same-origin resource policy.
 
     The file is served with ``Accept-Ranges`` and answers a ``Range`` request with ``206`` (``FileResponse`` does both),
@@ -131,14 +131,17 @@ def turn_audio(request: Request, turn_id: int, variant: str | None = None) -> Re
     turn ids restart when the database is new, so a cached ``reply-1.wav`` could be another session's line.
 
     ``variant`` is ``slow`` or ``simpler`` for a partner turn's help audio; the file name is built from the turn id,
-    never taken from the client.
+    never taken from the client. ``v``, when given, is the stamp of the turn the page was drawn with: after a Redo the
+    id can belong to another turn, whose audio must not play under the old one.
 
     Raises:
-        Refusal: The variant is unknown, the turn has no audio, its name is not a valid audio name, or the file is
-            gone (404).
+        Refusal: ``v`` is not this turn's stamp, the variant is unknown, the turn has no audio, its name is not a valid
+            audio name, or the file is gone (404).
     """
     store = store_of(request)
     turn = store.get_turn(turn_id)
+    if v is not None and v != turn.stamp:
+        raise Refusal(404, _NOT_FOUND)
     if variant is None:
         name = turn.audio_path
     elif variant in _VARIANTS and turn.role == "partner":

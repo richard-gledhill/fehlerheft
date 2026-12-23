@@ -21,8 +21,8 @@ Task list for [`plan.md`](plan.md). Tick a task when its check passes and its pu
 
 ## Checkpoint 4: Redo last turn (`feat/redo-last-turn`, #22)
 
-- [ ] Task 1: Store delete and audio file delete (FR2). Check: a reused id has no old audio, in the browser too; only while active.
-- [ ] Task 2: Route, in-flight guard and button (FR2, NFR3). Check: 409 during a reply, its speech and help; typed draft returns.
+- [x] Task 1: Store delete and audio file delete (FR2). Check: a reused id has no old audio, in the browser too; only while active.
+- [x] Task 2: Route, in-flight guard and button (FR2, NFR3). Check: 409 during a reply, its speech and help; typed draft returns.
 
 ## Checkpoint 5: Review (`feat/ui-review`, #24)
 

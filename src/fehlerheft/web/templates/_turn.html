@@ -5,8 +5,11 @@
 {% from "_player.html" import player, progress, fallback %}
 {% set scriptless = request.headers.get('hx-request') != 'true' %}
 {% set learner = turn.role == 'learner' %}
+{# SQLite reuses the id of a turn removed with Redo, and a browser replays what it has for an unchanged URL. #}
+{% set audio_src = url_for('turn_audio', turn_id=turn.id) | string + '?v=' + turn.stamp %}
 {% macro edit_form() %}
 <form class="edit-form" hx-patch="{{ url_for('edit_turn', turn_id=turn.id) }}" hx-target="#turn-{{ turn.id }}" hx-swap="outerHTML">
+  <input type="hidden" name="created" value="{{ turn.stamp }}">
   <label for="edit-{{ turn.id }}" class="{{ '' if active else 'visually-hidden' }}">The text the review will read</label>
   <textarea id="edit-{{ turn.id }}" name="text" rows="2" lang="de">{{ turn.text_final }}</textarea>
   <div class="edit-actions">
@@ -36,15 +39,15 @@
     {% endif %}
     <div class="bubble-actions">
       {% if learner and turn.input_mode == 'voice' and turn.audio_path %}
-      <audio id="audio-turn-{{ turn.id }}" preload="none" src="{{ url_for('turn_audio', turn_id=turn.id) }}"></audio>
+      <audio id="audio-turn-{{ turn.id }}" preload="none" src="{{ audio_src }}"></audio>
       {{ player('audio-turn-%d' % turn.id, 'My recording') }}
-      {% if scriptless %}{{ fallback(url_for('turn_audio', turn_id=turn.id)) }}{% endif %}
+      {% if scriptless %}{{ fallback(audio_src) }}{% endif %}
       {% endif %}
       {% if not learner %}
       {% if turn.audio_path %}
-      <audio id="audio-turn-{{ turn.id }}" class="reply" preload="auto" src="{{ url_for('turn_audio', turn_id=turn.id) }}"{% if autoplay_turn == turn.id %} data-autoplay="true" data-timing-url="{{ url_for('turn_timing', turn_id=turn.id) }}"{% if turn.idx == 0 %} data-autoplay-delay="700"{% endif %}{% endif %}></audio>
+      <audio id="audio-turn-{{ turn.id }}" class="reply" preload="auto" src="{{ audio_src }}"{% if autoplay_turn == turn.id %} data-autoplay="true" data-timing-url="{{ url_for('turn_timing', turn_id=turn.id) }}"{% if turn.idx == 0 %} data-autoplay-delay="700"{% endif %}{% endif %}></audio>
       {{ player('audio-turn-%d' % turn.id, 'Replay') }}
-      {% if scriptless %}{{ fallback(url_for('turn_audio', turn_id=turn.id)) }}{% endif %}
+      {% if scriptless %}{{ fallback(audio_src) }}{% endif %}
       {% endif %}
       <button type="button" class="show-text">Show text</button>
       {% endif %}

@@ -40,6 +40,7 @@ from fehlerheft.models import (
 from fehlerheft.store import ConflictError, NotFoundError, Store
 from fehlerheft.web import home, media, patterns, reviews, sessions
 from fehlerheft.web.common import Refusal
+from fehlerheft.web.in_flight import InFlight
 
 __all__ = ["create_app", "serve"]
 
@@ -98,7 +99,7 @@ def create_app(
         notice: A banner shown on every page (for example that voice is off); none by default.
 
     Returns:
-        The FastAPI app, with ``settings``, ``store``, ``chat_model``, ``review_runner``, ``transcriber``, ``synthesizer``, ``notice``, ``handover``, ``audio_dirs``, ``clock``, ``timezone`` and ``templates`` on ``app.state``.
+        The FastAPI app, with ``settings``, ``store``, ``chat_model``, ``review_runner``, ``transcriber``, ``synthesizer``, ``notice``, ``handover``, ``in_flight``, ``audio_dirs``, ``clock``, ``timezone`` and ``templates`` on ``app.state``.
     """
     store.fail_interrupted_reviews()
     dirs = audio_dirs or audio.AudioDirs(settings.audio_work_dir, settings.audio_keep_dir)
@@ -116,6 +117,7 @@ def create_app(
     app.state.handover = services.Handover(transcriber, chat_model, settings)
     app.state.audio_dirs = dirs
     app.state.review_lock = threading.Lock()
+    app.state.in_flight = InFlight()
     environment = jinja2.Environment(
         loader=jinja2.FileSystemLoader(_WEB_DIR / "templates"), autoescape=jinja2.select_autoescape(["html"])
     )

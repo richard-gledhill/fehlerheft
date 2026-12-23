@@ -67,11 +67,11 @@
   <div class="card help-card">
     {% if help_text %}<p role="status" class="help">{{ help_text }}</p>{% else %}<p role="status" class="help">The last reply, said more slowly.</p>{% endif %}
     {% if help_audio %}
-    <audio id="audio-help" class="reply" preload="auto" data-autoplay="true"
-           src="{{ url_for('turn_audio', turn_id=help_audio[0]) }}?variant={{ help_audio[1] }}"></audio>
+    {% set help_src = '%s?variant=%s&v=%s' | format(url_for('turn_audio', turn_id=help_audio[0].id), help_audio[1], help_audio[0].stamp) %}
+    <audio id="audio-help" class="reply" preload="auto" data-autoplay="true" src="{{ help_src }}"></audio>
     {{ progress('audio-help') }}
     {{ player('audio-help', 'Replay') }}
-    {% if request.headers.get('hx-request') != 'true' %}{{ fallback(url_for('turn_audio', turn_id=help_audio[0]) ~ '?variant=' ~ help_audio[1]) }}{% endif %}
+    {% if request.headers.get('hx-request') != 'true' %}{{ fallback(help_src) }}{% endif %}
     {% endif %}
   </div>
   {% endif %}
@@ -99,6 +99,16 @@
           </form>
           {% endfor %}
         </div>
+        {% endif %}
+        {% if redo_turn %}
+        {# ptt.js shows the button (without it there is no confirmation) and disables it while recording or sending. #}
+        <form class="redo-form" method="post" action="{{ url_for('redo_turn', session_id=session.id) }}"
+              hx-post="{{ url_for('redo_turn', session_id=session.id) }}" hx-target="#conversation" hx-swap="outerHTML"
+              hx-confirm="{{ 'Remove your last turn? This cannot be undone.' if pending else 'Remove your last turn and the reply to it? This cannot be undone.' }}"
+              hx-sync="this:drop" hx-disabled-elt="find button">
+          <input type="hidden" name="turn" value="{{ redo_turn.stamp }}">
+          <button type="submit" class="chip chip-filter redo-button" hidden>{{ icon('undo') }}Redo last turn</button>
+        </form>
         {% endif %}
       </div>
       <div class="composer-row">
