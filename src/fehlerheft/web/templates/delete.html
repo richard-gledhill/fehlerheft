@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Delete session {{ session.id }} - Fehlerheft{% endblock %}
+{% block content %}
+<div class="card home-delete">
+  <h1>Delete session {{ session.id }}?</h1>
+  <p class="muted">{{ started }} &middot; {{ scenario }} &middot; {{ turn_count }} turn{{ '' if turn_count == 1 else 's' }}</p>
+  <ul>
+    <li>Its conversation and its review are removed.</li>
+    <li>{{ accepted }} accepted mistake{{ ' leaves' if accepted == 1 else 's leave' }} your pattern counts.</li>
+    <li>Patterns are counted again without this session, so one may lose or gain mastery. A pattern found in no other session is removed.</li>
+    <li>{% if recordings %}Your recordings of this session are deleted.{% else %}It has no recordings.{% endif %}</li>
+  </ul>
+  <p><strong>This cannot be undone.</strong></p>
+  <form method="post" action="{{ url_for('delete_session', session_id=session.id) }}">
+    <input type="hidden" name="stamp" value="{{ session.started_at }}">
+    <button type="submit" class="btn btn-danger">Delete session</button>
+    <a class="btn" href="{{ url_for('start_page') }}">Cancel</a>
+  </form>
+</div>
+{% endblock %}

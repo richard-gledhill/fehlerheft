@@ -458,6 +458,28 @@ def test_sessions_table_lists_every_session_newest_first(rig: Rig) -> None:
     assert 'class="table-wrap home-sessions" tabindex="0" role="region" aria-labelledby="sessions-heading"' in page
 
 
+@pytest.mark.parametrize(
+    ("status", "deletable"),
+    [
+        ("active", False),
+        ("ended", True),
+        ("reviewing", False),
+        ("review_failed", True),
+        ("undecided", True),
+        ("reviewed", True),
+    ],
+)
+def test_sessions_table_delete_link_by_status(rig: Rig, status: str, deletable: bool) -> None:
+    session_id = _session(rig.store, status)
+
+    page = rig.page()
+
+    link = f'href="{LOCAL}/sessions/{session_id}/delete">Delete<span class="visually-hidden"> session {session_id}<'
+    assert (link in _row(page, session_id)) is deletable
+    assert ("/delete" in page) is deletable
+    assert '<span class="visually-hidden">Actions</span>' in page
+
+
 def test_sessions_table_keeps_removed_scenario(rig: Rig) -> None:
     session_id = _session(rig.store, "ended", scenario="old_market")
 

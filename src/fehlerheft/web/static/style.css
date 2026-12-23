@@ -182,6 +182,7 @@
 .btn-strong { background: var(--text); border-color: var(--text); color: var(--surface); }
 .btn-soft { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-text); }
 .btn-quiet { background: transparent; border-color: transparent; color: var(--text-3); }
+.btn-danger { background: var(--warn-soft); border-color: var(--warn-text); color: var(--warn-text); }
 .btn-pill { border-radius: 999px; }
 .btn-icon { width: var(--control); padding: 0; }
 .btn-lg { min-height: 3.5rem; padding-inline: 1.75rem; border-radius: var(--radius); font-size: 1.05rem; }
@@ -352,16 +353,19 @@
 
 /* Positioned, so the hidden text in its cells scrolls with it instead of widening the page. */
 .home-sessions { position: relative; max-height: 26rem; }
-.home-sessions th, .home-sessions td:not(:last-child) { white-space: nowrap; }
+/* All but Status (the one before the actions), whose failure text wraps. */
+.home-sessions th, .home-sessions td:not(:nth-last-child(2)) { white-space: nowrap; }
 .home-sessions tbody th a { color: var(--text); }
 .home-reviewed { display: inline-flex; align-items: center; gap: 0.35rem; font-weight: 600; font-size: 0.875rem; }
 .home-failure { display: block; color: var(--warn-text); font-size: 0.8rem; }
+.home-delete { max-width: 40rem; }
+.home-delete form { display: flex; flex-wrap: wrap; gap: 0.75rem; }
 
 @media (max-width: 600px) {
   .split > .card { padding: 1.25rem; }
   .segmented span { min-width: 4.5rem; }
   .home-sessions th, .home-sessions td { padding: 0.75rem; }
-  .home-sessions td:last-child { min-width: 10rem; }
+  .home-sessions td:nth-last-child(2) { min-width: 10rem; }
 }
 
 /* ==== conversation ========================================================================================== */

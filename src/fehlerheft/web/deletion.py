@@ -1,0 +1,74 @@
+"""Deleting a session: the confirmation page and the deletion itself (FR4, NFR1, NFR8; RFC-002).
+
+``GET /sessions/{id}/delete`` says what will go and ``POST`` deletes it. Both work without JavaScript. An active
+session and one being reviewed are refused.
+
+The audio is deleted before the rows: SQLite can give a deleted id to the next session, so no file may outlive its row.
+A file that cannot be deleted keeps the session listed, to be tried again.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Annotated
+
+from fastapi import APIRouter, Form, Request, Response
+from fastapi.responses import HTMLResponse, RedirectResponse
+
+from fehlerheft import audio
+from fehlerheft.web.common import Refusal, format_local, render, scenario_title, settings_of, store_of
+from fehlerheft.web.sessions import scenarios_of
+
+__all__ = ["router"]
+
+_logger = logging.getLogger(__name__)
+
+router = APIRouter()
+
+
+@router.get("/sessions/{session_id}/delete", response_class=HTMLResponse, name="confirm_delete")
+def confirm_delete(request: Request, session_id: int) -> Response:
+    """Show what deleting the session removes, with the buttons to do it or not."""
+    store = store_of(request)
+    session = store.deletable_session(session_id)
+    turns = store.list_turns(session_id)
+    titles = {s.key: s.title for s in scenarios_of(request)}
+    recorded = any(t.role == "learner" and t.audio_path for t in turns)
+    context = {
+        "session": session,
+        "started": format_local(request, session.started_at, with_time=True),
+        "scenario": scenario_title(titles, session.scenario_key),
+        "turn_count": len(turns),
+        "accepted": len(store.list_mistakes(session_id, status="accepted")),
+        "recordings": recorded or audio.has_recordings(request.app.state.audio_dirs, session_id),
+    }
+    return render(request, "delete.html", context)
+
+
+@router.post("/sessions/{session_id}/delete", name="delete_session")
+def delete_session(request: Request, session_id: int, stamp: Annotated[str, Form()] = "") -> Response:
+    """Delete the session's audio and then the session, and go to Home.
+
+    ``stamp`` is the start time of the session the confirmation page showed. It is required, and if the id belongs to
+    another session now, nothing is deleted.
+
+    Raises:
+        Refusal: No ``stamp`` (422), the session is busy, or a file of its audio cannot be deleted (409).
+    """
+    store = store_of(request)
+    if not stamp:
+        msg = "That request did not say which session to delete, so nothing was deleted. Reload the page."
+        raise Refusal(422, msg)
+    store.deletable_session(session_id, stamp=stamp)  # an unknown session is a 404, not a busy one
+    with request.app.state.in_flight.deleting(session_id), request.app.state.review_lock:
+        # Checked again where no review can start, so a refused request deletes no audio.
+        store.deletable_session(session_id, stamp=stamp)
+        try:
+            audio.delete_session_audio(request.app.state.audio_dirs, session_id)
+        except OSError as error:
+            _logger.warning("Could not delete the audio of session %d: %s", session_id, error)
+            msg = "A recording of this session is in use, so the session was not deleted. Try again."
+            raise Refusal(409, msg) from error
+        store.delete_session(session_id, stamp=stamp, mastery_threshold=settings_of(request).mastery_threshold)
+    _logger.info("Deleted session %d", session_id)
+    return RedirectResponse("/", status_code=303)

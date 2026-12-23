@@ -22,6 +22,7 @@ __all__ = [
     "format_local",
     "is_htmx",
     "render",
+    "scenario_title",
     "settings_of",
     "store_of",
 ]
@@ -59,6 +60,11 @@ def category_names(request: Request) -> dict[str, str]:
     except LanguageDataError:
         _logger.exception("Cannot load the categories; showing their keys")
         return {}
+
+
+def scenario_title(titles: dict[str | None, str], key: str | None) -> str:
+    """The scenario's title from ``titles``; its key when the scenario file no longer has it."""
+    return titles.get(key, key or "Free chat")
 
 
 def format_local(request: Request, moment: datetime | str, *, with_time: bool = False) -> str:

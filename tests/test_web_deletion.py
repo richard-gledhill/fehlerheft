@@ -1,0 +1,262 @@
+"""Tests for deleting a session: the confirmation page and the deletion.
+
+Covers: FR4, FR4.1, NFR1, NFR8
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fakes import FakeChatModel
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from httpx import Response
+
+from fehlerheft import config, web
+from fehlerheft.audio import AudioDirs
+from fehlerheft.store import NewPattern, ProposedMistake, ReviewResult, Store
+
+# region Test helpers
+
+PORT = 8765
+LOCAL = f"http://127.0.0.1:{PORT}"
+ORIGIN = {"Origin": LOCAL}
+REC = "rec-0123456789abcdef.webm"
+
+
+@dataclass
+class Rig:
+    app: FastAPI
+    client: TestClient
+    store: Store
+    model: FakeChatModel
+    dirs: AudioDirs
+
+    def session(self, status: str = "ended", *, spoken: bool = False) -> int:
+        """A session in ``status`` with one learner turn; a reviewed one has an accepted mistake."""
+        session = self.store.start_session(level="A2", scenario_key="cafe", live_model="m")
+        turn = self.store.add_turn(
+            session.id, role="learner", text="Ich habe gegangen.", audio_path=REC if spoken else None
+        )
+        if status == "active":
+            return session.id
+        self.store.end_session(session.id)
+        if status == "ended":
+            return session.id
+        self.store.set_session_status(session.id, "reviewing", expected="ended")
+        if status == "reviewed":
+            mistake = ProposedMistake(turn.id, "habe", "bin", "Ich bin gegangen.", "perfekt_auxiliary", "p", "why", 0.9)
+            pattern = NewPattern("p", "perfekt_auxiliary", "Perfekt with sein", "Ich bin gegangen.")
+            (stored,) = self.store.record_review(session.id, ReviewResult(mistakes=[mistake], new_patterns=[pattern]))
+            self.store.set_mistake_status(stored.id, "accepted")
+        return session.id
+
+    def audio(self, session_id: int) -> list[Path]:
+        """Put a recording in the session's working and kept folders."""
+        files = [root / f"session-{session_id}" / REC for root in (self.dirs.work, self.dirs.kept)]
+        for file in files:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(b"x")
+        return files
+
+    def delete(self, session_id: int, stamp: str | None = None) -> Response:
+        """Post the deletion as the confirmation page would, unless ``stamp`` is given."""
+        if stamp is None:
+            stamp = self.store.get_session(session_id).started_at
+        return self.client.post(
+            f"/sessions/{session_id}/delete", data={"stamp": stamp}, headers=ORIGIN, follow_redirects=False
+        )
+
+
+@pytest.fixture
+def rig(tmp_path: Path) -> Rig:
+    settings = config.Settings(port=PORT, config_dir=tmp_path / "config", data_dir=tmp_path / "data")
+    store = Store(tmp_path / "data" / "test.db")
+    model = FakeChatModel()
+    dirs = AudioDirs(tmp_path / "work", tmp_path / "kept")
+    app = web.create_app(settings, store, model, audio_dirs=dirs)
+    return Rig(app, TestClient(app, base_url=LOCAL, raise_server_exceptions=False), store, model, dirs)
+
+
+def _lock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make every recording impossible to delete, as Windows does while one is played."""
+    real = os.unlink
+
+    def unlink(path: str, *args: Any, **kwargs: Any) -> None:
+        if os.path.basename(path) == REC:
+            msg = "in use"
+            raise PermissionError(msg)
+        real(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", unlink)
+
+
+# endregion
+
+# region Public API
+
+# region confirm_delete
+
+
+def test_confirm_delete_shows_what_goes(rig: Rig) -> None:
+    session_id = rig.session("reviewed", spoken=True)
+
+    response = rig.client.get(f"/sessions/{session_id}/delete")
+
+    assert response.status_code == 200
+    page = response.text
+    assert f"Delete session {session_id}?" in page
+    assert "Ordering at a café &middot; 1 turn<" in page
+    assert "1 accepted mistake leaves your pattern counts." in page
+    assert "lose or gain mastery" in page
+    assert "Your recordings of this session are deleted." in page
+    assert "This cannot be undone." in page
+    assert f'action="{LOCAL}/sessions/{session_id}/delete"' in page
+    assert f'name="stamp" value="{rig.store.get_session(session_id).started_at}"' in page
+    assert f'<a class="btn" href="{LOCAL}/">Cancel</a>' in page
+    assert rig.store.get_session(session_id).status == "reviewed"  # looking deletes nothing
+
+
+def test_confirm_delete_typed_session_has_no_recordings(rig: Rig) -> None:
+    session_id = rig.session()
+
+    page = rig.client.get(f"/sessions/{session_id}/delete").text
+
+    assert "0 accepted mistakes leave your pattern counts." in page
+    assert "It has no recordings." in page
+
+
+def test_confirm_delete_counts_recording_left_without_turn_path(rig: Rig) -> None:
+    session_id = rig.session()
+    rig.audio(session_id)
+
+    page = rig.client.get(f"/sessions/{session_id}/delete").text
+
+    assert "Your recordings of this session are deleted." in page
+
+
+@pytest.mark.parametrize("status", ["active", "reviewing"])
+def test_confirm_delete_busy_session_is_409(rig: Rig, status: str) -> None:
+    session_id = rig.session(status)
+
+    response = rig.client.get(f"/sessions/{session_id}/delete")
+
+    assert response.status_code == 409
+    assert "cannot be deleted" in response.text
+
+
+def test_confirm_delete_unknown_session_is_404(rig: Rig) -> None:
+    assert rig.client.get("/sessions/9/delete").status_code == 404
+
+
+# endregion
+
+# region delete_session
+
+
+@pytest.mark.parametrize("status", ["ended", "reviewed"])
+def test_delete_session_removes_rows_and_audio(rig: Rig, status: str, caplog: pytest.LogCaptureFixture) -> None:
+    other = rig.session()
+    session_id = rig.session(status)
+    files, others = rig.audio(session_id), rig.audio(other)
+
+    with caplog.at_level(logging.INFO, logger="fehlerheft"):
+        response = rig.delete(session_id)
+
+    assert (response.status_code, response.headers["location"]) == (303, "/")
+    assert [s.id for s in rig.store.list_sessions()] == [other]
+    assert rig.store.list_patterns() == []
+    assert [f.parent.exists() for f in files] == [False, False]
+    assert all(f.exists() for f in others)
+    assert f"Deleted session {session_id}" in caplog.text
+    assert "gegangen" not in caplog.text
+
+
+def test_delete_session_locked_file_keeps_session_for_retry(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    session_id = rig.session("reviewed")
+    rig.audio(session_id)
+    turns, mistakes = rig.store.list_turns(session_id), rig.store.list_mistakes(session_id)
+
+    with monkeypatch.context() as patch:
+        _lock(patch)
+        refused = rig.delete(session_id)
+
+    assert refused.status_code == 409
+    assert "recording of this session is in use" in refused.text
+    assert (rig.store.list_turns(session_id), rig.store.list_mistakes(session_id)) == (turns, mistakes)
+
+    assert rig.delete(session_id).status_code == 303
+    assert rig.store.list_sessions() == []
+
+
+@pytest.mark.parametrize(
+    ("status", "stamp", "code"),
+    [("active", None, 409), ("reviewing", None, 409), ("ended", "2000-01-01T00:00:00+00:00", 409), ("ended", "", 422)],
+    ids=["active", "reviewing", "stale stamp", "no stamp"],
+)
+def test_delete_session_refused_keeps_audio(rig: Rig, status: str, stamp: str | None, code: int) -> None:
+    session_id = rig.session(status)
+    files = rig.audio(session_id)
+
+    response = rig.delete(session_id, stamp)
+
+    assert response.status_code == code
+    assert all(f.exists() for f in files)
+    assert len(rig.store.list_turns(session_id)) == 1
+
+
+def test_delete_session_unknown_session_is_404(rig: Rig) -> None:
+    assert rig.delete(9, "2000-01-01T00:00:00+00:00").status_code == 404
+
+
+def test_delete_session_with_request_in_flight_is_409(rig: Rig) -> None:
+    session_id = rig.session()
+    files = rig.audio(session_id)
+
+    with rig.app.state.in_flight.working(session_id):
+        response = rig.delete(session_id)
+
+    assert response.status_code == 409
+    assert "was not deleted" in response.text
+    assert all(f.exists() for f in files)
+    assert rig.delete(session_id).status_code == 303
+
+
+def test_delete_session_holds_off_reviews(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    session_id = rig.session()
+    held: list[bool] = []
+    real = rig.store.delete_session
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        held.append(rig.app.state.review_lock.locked())
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(rig.store, "delete_session", spy)
+
+    assert rig.delete(session_id).status_code == 303
+    assert held == [True]
+
+
+def test_delete_session_reused_id_starts_empty(rig: Rig) -> None:
+    session_id = rig.session("reviewed", spoken=True)
+    rig.audio(session_id)
+    assert rig.delete(session_id).status_code == 303
+    rig.model.queue("Hallo!")
+
+    response = rig.client.post("/sessions", data={"level": "A2"}, headers=ORIGIN, follow_redirects=False)
+
+    assert response.headers["location"].endswith(f"/sessions/{session_id}")
+    assert [t.text_final for t in rig.store.list_turns(session_id)] == ["Hallo!"]
+    assert rig.store.list_mistakes(session_id) == []
+    assert not list(rig.dirs.work.rglob("rec-*"))
+    assert not list(rig.dirs.kept.rglob("rec-*"))
+
+
+# endregion
+
+# endregion
