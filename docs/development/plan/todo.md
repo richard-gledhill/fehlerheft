@@ -36,8 +36,8 @@ Task list for [`plan.md`](plan.md). Tick a task when its check passes and its pu
 
 ## Checkpoint 7: Partner voice (`feat/partner-voice`, #23)
 
-- [ ] Task 1: `voices.toml` from the licence check done before Checkpoint 1 (FR7, FR7.3). Check: loader tests; licence source recorded.
-- [ ] Task 2: Migration, `Synthesizer` voice, Home choice and `doctor` (FR7). Check: old database migrates; missing voice falls back; `tts` test for a second voice.
+- [x] Task 1: `voices.toml` from the licence check done before Checkpoint 1 (FR7, FR7.3). Check: loader tests; licence source recorded.
+- [x] Task 2: Migration, `Synthesizer` voice, Home choice and `doctor` (FR7). Check: old database migrates; missing voice falls back; `tts` test for a second voice.
 
 ## Checkpoint 8: Wrap-up (`docs/ui-redesign-wrap-up`)
 

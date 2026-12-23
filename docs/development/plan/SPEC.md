@@ -148,9 +148,10 @@ All in `store`, each one query, not one per row:
 
 - **Offered voices are data:** `languages/de/voices.toml` with voice name, label and `male` or `female`, loaded like
   the other language files with the same override folder. At least one of each. Only voices whose licence suits an
-  MIT project (ADR-003, PRD Constraints); the licence and its source are recorded in the file. Checked on
-  2026-12-23 against the model cards: `de_DE-thorsten-high` (male) and `de_DE-kerstin-medium` (female) are CC0 and are
-  the two offered; `pavoque` is non-commercial, and the M-AILABS voices state no licence on their cards. `kerstin-medium` needs
+  MIT project (ADR-003, PRD Constraints); the licence and its source are recorded in the file. Checked on 2026-12-23: the two offered are `de_DE-thorsten-high` (male) and `de_DE-kerstin-medium` (female).
+  Each model card gives CC0 for its German dataset, and each voice was finetuned from an English base voice whose
+  terms are recorded in the file (Fehlerheft ships neither voice). `pavoque` is non-commercial, and the M-AILABS
+  voices state no licence on their cards. `kerstin-medium` needs
   Piper 1.5 or newer, so `doctor` and the Home hint say so when the installed Piper is older.
 - **Installed** means `<voice>.onnx` and `<voice>.onnx.json` exist in `voice_dir`. Home shows the installed voices
   plus `tts_voice`, and says how to add another. With one voice there is no choice to show.
