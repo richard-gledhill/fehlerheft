@@ -1,5 +1,5 @@
 <!--
-Review prompt, version 2.
+Review prompt, version 3.
 Serves FR3 (mistake review), FR3.1 (fixed category list), FR4 (recurring patterns), FR4.2 (correct uses of focus
 patterns) and NFR6 (correction accuracy: when unsure, omit).
 Implements the review behaviour of SPEC.md §6: JSON only, matching the Mistake schema; one entry per distinct
@@ -9,6 +9,8 @@ Version 2 adds patterns, focus patterns and the partner's previous line, and rul
 a corrected span that repeats words outside the original span (pa-05), a correction that changes what the learner
 meant (vo-01) and a word-order fix that also changed the tense (tw-07). The examples deliberately use other
 sentences than the evaluation set, so the evaluation still measures the rules and not memorised answers.
+Version 3 stops unrelated mistakes from sharing a pattern: a known pattern fits only if its rule explains this very
+error, a category's name is never a pattern key, and a vocabulary pattern is about one word or phrase.
 Filled in by fehlerheft.review: $level is the learner's CEFR level, $context the partner's previous line (or a note
 that there is none), $categories the category list, $patterns the known patterns by category, $focus the session's
 focus patterns.
@@ -39,11 +41,16 @@ Rules:
    the error is word order, move the words and keep their forms: "Am Sonntag wir sind zum See gelaufen" becomes
    "Am Sonntag sind wir zum See gelaufen", not "Am Sonntag liefen wir zum See".
 6. "category_key" is exactly one key from the list below. Use "other" only when no other key fits.
-7. "pattern_key" names the specific rule behind the error, narrower than its category. If one of the known patterns
-   below fits, copy its key exactly and leave "pattern_description" and "example_correct" empty. Only if none fits,
-   propose a new key: two to five lowercase English words joined by hyphens that name the rule (for example
-   "perfekt-sein-movement"), with "pattern_description" one line in English stating the rule and "example_correct"
-   a short, correct German sentence that follows it. Never propose a new key for a rule a known pattern covers.
+7. "pattern_key" names the specific rule behind the error, narrower than its category. A known pattern below fits only
+   if its rule explains this very error: being in the same category is not enough. If one fits, copy its key exactly
+   and leave "pattern_description" and "example_correct" empty. If none fits, propose a new key: two to five
+   lowercase words joined by hyphens that name the rule (for example "perfekt-sein-movement"), with
+   "pattern_description" one line in English stating the rule and "example_correct" a short, correct German sentence
+   that follows it. Never propose a new key for a rule a known pattern covers.
+   - Never use a category's name, such as "other" or "vocabulary", as the key.
+   - State the rule so that it is true of any sentence. Do not mention the learner or what they said.
+   - For a vocabulary mistake the pattern is the one word or phrase to learn: "vocabulary-geschenk", described as
+     "The German word for 'gift' is 'Geschenk'." Another wrong word is another pattern.
 8. "explanation_en" is one or two short sentences in plain English, simple enough for a learner at level $level. Say
    what the rule is, not just that it was wrong.
 9. "confidence" is a number from 0 to 1: how sure you are that a German teacher would mark this as an error.

@@ -13,6 +13,8 @@ The requirements are in
 [docs/development/requirements/speaking-tutor-prd.md](docs/development/requirements/speaking-tutor-prd.md) and the
 build plan for the first release (the MVP, shipped 2026-12-21) is archived at [docs/development/plan/archive/2026-12-mvp/SPEC.md](docs/development/plan/archive/2026-12-mvp/SPEC.md).
 New work starts with a fresh `docs/development/plan/SPEC.md`.
+The current one covers the desktop UI redesign (Home, Conversation, Review, Patterns, dark mode), **Redo last turn**
+and a choice of partner voice, which are built on top of the MVP.
 Full design rationale: [docs/development/architecture/](docs/development/architecture/README.md).
 Domain language (turn, session, mistake, pattern, focus pattern, recast, review) is defined in [CONTEXT.md](CONTEXT.md) — use those terms.
 
@@ -150,7 +152,8 @@ Tooling follows the layout: coverage measures `src` (branch coverage, at least 9
    `tutor` asks the live `ChatModel` for the partner's reply (a recast when enabled); the `Synthesizer` speaks it.
    Each stage's milliseconds are stored on the turn. The partner replies to the heard text, never waiting for edits.
 2. **Edit.** The learner may correct any learner turn's text; that only updates the final text the review reads and
-   never triggers a new reply.
+   never triggers a new reply. While the session is active, **Redo** instead deletes the last learner turn, every turn
+   after it and their audio; it answers 409 while a turn, retry or help request is in flight.
 3. **Review.** After the session ends and the learner has made last edits, they start the review: the review model
    (by default the same model as the live one; it is unloaded first only when they differ) analyses every learner
    turn's final text in a background thread and stores proposed mistakes, new patterns and correct uses in one
@@ -162,7 +165,7 @@ Tooling follows the layout: coverage measures `src` (branch coverage, at least 9
 
 ### Modules (SPEC.md §5.1)
 
-Exist now (Phases 0 to 2):
+Exist now (the MVP's Phases 0 to 2, and the work since):
 
 - **`cli`**: entry point, `argparse` subcommands. Add a command by writing an `_add_<name>` function and listing it
   in `_COMMANDS`.
@@ -170,43 +173,54 @@ Exist now (Phases 0 to 2):
   space) that take their probes as parameters, so tests use `httpx.MockTransport` and need no network.
 - **`config`**: the `Settings` model (`pydantic-settings`), `load_settings()` and `init_config()` behind
   `fehlerheft config`.
-- **`store`**: the SQLite schema, migrations and all SQL; nothing else writes SQL.
-- **`languages/de`**: data-driven `categories.toml` and `scenarios.toml` (scenarios include a `[free_chat]` table),
-  with loaders that take an override folder in the config folder. `languages.LEVELS` is the one list of learner
-  levels.
+- **`store`**: the SQLite schema, migrations and all SQL (`review_state` is the one rule for "to review"); nothing
+  else writes SQL.
+- **`languages/de`**: data-driven `categories.toml`, `scenarios.toml` (with a `[free_chat]` table) and `voices.toml`
+  (the offered partner voices and their licences), with loaders that take an override folder in the config folder.
+  `languages.LEVELS` is the one list of learner levels.
 - **`models`**: the `ChatModel` and `Transcriber` seam `Protocol`s with `OllamaChatModel` and
-  `FasterWhisperTranscriber`, and the `Synthesizer` seam with `HttpSynthesizer` for the Piper server. The `Transcriber` has `load()` and `unload()`
-  (warm-up and the VRAM handover) and `FasterWhisperTranscriber.from_settings` builds it from the `whisper_*`
-  settings; the `eval-stt` and `eval-live` commands use it too. See below.
+  `FasterWhisperTranscriber`, and the `Synthesizer` seam with `HttpSynthesizer` for the Piper server (`synthesize`
+  takes an optional `voice`). The `Transcriber` has `load()` and `unload()` (warm-up and the VRAM handover) and
+  `FasterWhisperTranscriber.from_settings` builds it from the `whisper_*` settings; the `eval-stt` and `eval-live`
+  commands use it too. See below.
 - **`audio`**: session-scoped audio files: `save_upload` (size limit, container sniffing, atomic write),
-  `path_for` (name and containment checks), `finish_session` (deletes the working folder under `cache_dir`, first
-  moving the learner's recordings to the data folder if the learner keeps them) and `clean_orphans` (at app start).
+  `path_for` (name and containment checks), `delete_session_audio` (both folders of a deleted
+  session), `finish_session` (deletes the working folder under `cache_dir`, first moving the learner's
+  recordings to the data folder if the learner keeps them) and `clean_orphans` (at app start).
 - **`review`**: `review_turn` analyses one learner turn (with the partner's turn before it as context) into structured
-  `Mistake` records with pattern keys, and may answer "no mistakes"; `review_session` runs every learner turn and
-  returns the mistakes, new patterns and correct uses that `store.record_review` stores.
+  `Mistake` records with pattern keys, and may answer "no mistakes"; a category's name as the key, or a known word's
+  pattern on another word's correction, is replaced by a pattern for the correct wording. `review_session` runs every
+  learner turn and returns the mistakes, new patterns and correct uses that `store.record_review` stores.
 - **`memory`**: `top_focus_patterns`, the focus selection by count and recency; read-only logic over `store` (which
   keeps counts and mastery).
 - **`prompts/`**: versioned prompt text files, not inline strings.
 - **`tutor`**: builds the live prompt from level, scenario and recast setting and the focus patterns `memory` picks,
   runs the partner's opening line and replies, and answers the help commands.
-- **`web`**: the FastAPI app (`127.0.0.1` only, Host and Origin checks), Jinja2 templates and vendored HTMX behind
-  `fehlerheft serve`; sessions, typed and voice turns (`POST /sessions/{id}/turns` takes `text` or an `audio`
-  upload; the guard checks the size of every multipart request first), turn edits, help and the transcript page,
-  `web.media` (`GET /turns/{id}/audio` replays a turn's own recording), push-to-talk in `static/ptt.js`, plus the
-  review routes (`web.reviews`: start and retry a review in a background thread, delete or keep recordings, decide on
-  mistakes, the patterns page).
+- **`web`**: the FastAPI app (`127.0.0.1` only, Host and Origin checks), Jinja2 templates, one stylesheet with light
+  and dark themes, vendored fonts and HTMX behind `fehlerheft serve`. `web.home` (Home and the scenario list by level),
+  `web.sessions` (start, typed and voice turns (`POST /sessions/{id}/turns` takes `text` or an `audio` upload; the
+  guard checks the size of every multipart request first), turn edits, help, Redo, the Recasts switch, the
+  conversation and transcript page), `web.media` (`GET /turns/{id}/audio` replays a turn's audio), `web.reviews`
+  (start and retry a review in a background thread, delete or keep recordings, the review by turn, decide on mistakes),
+  `web.deletion` (the confirmation page, which asks whether to keep the pattern counts, and deleting a session: audio
+  first, then `Store.delete_session`),
+  `web.patterns` (the list and one pattern's detail), `web.marking` (where a mistake is in a sentence) and
+  `web.in_flight` (keeps Redo and deletion apart from unfinished requests). Scripts in `static/`:
+  `ptt.js` (push-to-talk and playback), `patterns.js` (filter and search) and `theme.js`.
 - **`eval_stt`, `eval_corrections`, `eval_live`**: the Phase 0 spike commands.
 
 - **`services`**: starts, checks and stops the Piper server process tree (`tts_command`, `start_tts`, `TtsServer`: a
   Windows job object and a pid file for stale servers), and `Handover` unloads and loads Ollama models and Whisper so
   the live and review models never share VRAM (NFR4): a warm-up at session start, `before_review` and `after_review`
   around the review job, and `loaded_models` (`/api/ps`). `serve` calls them.
-- **`web`** extensions: reply audio, replay, playback speed, spoken help, hiding partner text, push-to-talk, and the
-  Timing section (`web.media.timing_summary`; `turn.reply_ms` is posted by `ptt.js`). `serve` builds the
+- **Voice in `web`**: reply audio, replay, playback speed, spoken help, hiding partner text, push-to-talk, the
+  partner voice chosen on Home (saved in `learner_profile.voice`; unset or no longer installed means `tts_voice`) and
+  the Timing section (`web.media.timing_summary`; `turn.reply_ms` is posted by `ptt.js`). `serve` builds the
   `FasterWhisperTranscriber` and `HttpSynthesizer`, starts Piper unless `--no-tts` (text-only replies with a banner if
   it fails) and stops it and unloads the live model on exit.
 
-The MVP (Phases 0 to 2) is done; later work is in `docs/development/backlog.md` and the archived SPEC.md's Phase 3 list.
+The MVP (Phases 0 to 2) is done; deferred work is in `docs/development/backlog.md` and the archived SPEC.md's Phase 3
+list.
 
 ### Config resolution
 
@@ -215,9 +229,9 @@ The MVP (Phases 0 to 2) is done; later work is in `docs/development/backlog.md` 
 defaults. A bad value raises `ConfigError`, which `cli.main` reports. Commands take their service URLs, model names,
 thinking mode and review threshold from `Settings` when the option is left out. `host` is fixed to `127.0.0.1`
 (NFR1). `fehlerheft config` shows the effective settings; `--init [--languages]` writes a commented `config.toml`
-and, with `--languages`, copies `categories.toml` and `scenarios.toml` to `languages/<language>/` in the config
-folder, where a file replaces the packaged one of the same name. Models default to `gemma4:12b` for both roles
-(ADR-005). Learner data lives in one SQLite file in the user data folder (`database_path`).
+and, with `--languages`, copies `categories.toml`, `scenarios.toml` and `voices.toml` to `languages/<language>/` in
+the config folder, where a file replaces the packaged one of the same name. Models default to `gemma4:12b` for both
+roles (ADR-005). Learner data lives in one SQLite file in the user data folder (`database_path`).
 
 ### Model seams (ADR-002)
 

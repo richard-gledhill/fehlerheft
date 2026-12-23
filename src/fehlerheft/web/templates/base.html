@@ -4,23 +4,48 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Fehlerheft{% endblock %}</title>
+  <script>
+    // Apply a stored theme before anything is painted; without one the stylesheet follows the system. See theme.js.
+    try {
+      var theme = window.localStorage.getItem("fehlerheft.theme");
+      if (theme === "light" || theme === "dark") { document.documentElement.dataset.theme = theme; }
+    } catch (e) { /* storage blocked: follow the system */ }
+  </script>
   <link rel="stylesheet" href="{{ url_for('static', path='style.css') }}">
   <script src="{{ url_for('static', path='htmx.min.js') }}" defer></script>
   <script src="{{ url_for('static', path='ptt.js') }}" defer></script>
+  <script src="{{ url_for('static', path='theme.js') }}" defer></script>
   {% block head %}{% endblock %}
 </head>
 <body>
-  <header><a href="{{ url_for('start_page') }}">Fehlerheft</a>
-    <a href="{{ url_for('show_patterns') }}" class="nav">Patterns</a></header>
-  <main>
-    {% if request.app.state.notice %}<p class="notice" role="status">{{ request.app.state.notice }}</p>{% endif %}
-    <div id="flash" aria-live="polite"></div>
-    {% block content %}{% endblock %}
-  </main>
+  {# Everything that differs between pages is inside #shell: the start form swaps it for the conversation page. #}
+  <div id="shell" class="shell">
+    {% block sidebar %}{% include "_sidebar.html" %}{% endblock %}
+    {# A page adds a class here to choose its own width. #}
+    <div class="content {% block content_class %}{% endblock %}">
+      {% if request.app.state.notice %}<p class="notice" role="status">{{ request.app.state.notice }}</p>{% endif %}
+      <div id="flash" aria-live="polite"></div>
+      <main>
+        {% block content %}{% endblock %}
+      </main>
+    </div>
+  </div>
   <script>
     // Swap in the fragments the server marks with X-Fragment even when their status is an error (a message to show).
     document.body.addEventListener("htmx:beforeSwap", function (event) {
       if (event.detail.xhr.getResponseHeader("X-Fragment")) { event.detail.shouldSwap = true; }
+    });
+    // No answer at all (Fehlerheft was stopped): say so, or the click would seem to have worked. Only the review's
+    // polling, which tries again by itself, stays quiet.
+    document.body.addEventListener("htmx:sendError", function (event) {
+      var flash = document.getElementById("flash");
+      var asked = event.detail.requestConfig;
+      if (!flash || (asked.verb === "get" && asked.elt.id === "review")) { return; }
+      var message = document.createElement("p");
+      message.setAttribute("role", "alert");
+      message.className = "error";
+      message.textContent = "Fehlerheft did not answer. Is it still running?";
+      flash.replaceChildren(message);
     });
   </script>
 </body>

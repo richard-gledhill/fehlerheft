@@ -21,10 +21,19 @@ import httpx
 import platformdirs
 
 from fehlerheft.config import DEFAULT_TTS_URL, Settings
+from fehlerheft.languages import LanguageDataError, load_voices
 from fehlerheft.models import DEFAULT_OLLAMA_URL
 from fehlerheft.models.chat import ModelError
 from fehlerheft.models.stt import DEFAULT_WHISPER_MODEL, register_cublas_dll_dir
-from fehlerheft.services import ServiceError, tts_command, uv_tool_dir
+from fehlerheft.services import (
+    ServiceError,
+    installed_piper_version,
+    piper_too_old,
+    tts_command,
+    uv_tool_dir,
+    voice_download_command,
+    voice_installed,
+)
 
 _logger = logging.getLogger(__name__)
 
@@ -46,6 +55,7 @@ class Status(enum.Enum):
     """Outcome of one check."""
 
     OK = "ok"
+    INFO = "info"  # something optional that is missing
     WARN = "warn"
     FAIL = "fail"
 
@@ -281,22 +291,64 @@ def check_whisper_model(cache_dir: Path | None = None) -> CheckResult:
 
 
 def check_voice_file(path: Path) -> CheckResult:
-    """Check that the Piper voice file exists (FR1).
+    """Check that the Piper voice file and its ``.json`` config exist (FR1, FR7).
 
     Args:
         path: The voice file, ``voice_dir/<tts_voice>.onnx`` unless ``--voice-file`` says otherwise.
 
     Returns:
-        OK when the file exists, FAIL with the download command otherwise.
+        OK when both files exist, FAIL naming the missing one, with the download command, otherwise.
     """
     name = "Piper voice file"
-    if path.is_file():
+    missing = [file for file in (path, path.with_name(f"{path.name}.json")) if not file.is_file()]
+    if not missing:
         return CheckResult(name, Status.OK, str(path))
-    download = (
-        f'uv tool run --from "piper-tts[http]" python -m piper_tts.download_voices {path.stem} '
-        f'--download-dir "{path.parent}"'
-    )
-    return CheckResult(name, Status.FAIL, f"not found: {path}", f"Download it with: {download}")
+    download = voice_download_command(path.stem, path.parent)
+    return CheckResult(name, Status.FAIL, f"not found: {missing[0]}", f"Download it with: {download}")
+
+
+def check_offered_voices(
+    settings: Settings, piper_version: Callable[[], str | None] | None = None
+) -> list[CheckResult]:
+    """Report the voices offered on Home: which are installed and whether Piper is new enough for them (FR7).
+
+    Never a failure. Whether ``tts_voice`` is installed is left to :func:`check_voice_file`; it is listed here only
+    when the installed Piper is too old for it, as a WARN.
+
+    Args:
+        settings: The settings, for the voice folder, the language and ``tts_voice``.
+        piper_version: Returns the installed Piper version; defaults to :func:`installed_piper_version`.
+
+    Returns:
+        One result per other voice: OK when installed, INFO with the download command when not, or INFO naming the
+        Piper version it needs; one WARN for a ``tts_voice`` that needs a newer Piper, or when the voices file cannot
+        be read.
+    """
+    try:
+        offered = load_voices(settings.language, settings.language_override_dir)
+    except LanguageDataError as exc:
+        return [CheckResult("Offered voices", Status.WARN, str(exc), "Fix or delete that voices.toml.")]
+    voice_dir = default_voice_file(settings).parent
+    version = (piper_version or (lambda: installed_piper_version(settings)))()
+    results = []
+    upgrade = "Stop Fehlerheft, run `uv tool upgrade piper-tts`, then start it again."
+    for voice in offered:
+        name = f"Voice {voice.name}"
+        too_old = piper_too_old(version, voice.min_piper)
+        needs = f"needs Piper {voice.min_piper} or newer, {version} is installed"
+        if voice.name == settings.tts_voice:
+            if too_old:
+                results.append(CheckResult(name, Status.WARN, f"tts_voice {needs}", upgrade))
+            continue
+        installed = voice_installed(voice_dir, voice.name)
+        status, detail = (Status.OK, "installed") if installed else (Status.INFO, "optional, not installed")
+        fixes = [] if installed else [f"Download it with: {voice_download_command(voice.name, voice_dir)}"]
+        if too_old:
+            status = Status.INFO
+            detail += f"; {needs}"
+            fixes.insert(0, upgrade)
+        results.append(CheckResult(name, status, detail, " ".join(fixes)))
+    return results
 
 
 def run_checks(
@@ -306,6 +358,7 @@ def run_checks(
     models: list[str] | None = None,
     voice_file: Path | None = None,
     piper_command: Callable[[], list[str]] | None = None,
+    offered_voices_of: Settings | None = None,
 ) -> list[CheckResult]:
     """Run every check in report order.
 
@@ -316,6 +369,7 @@ def run_checks(
         models: Ollama models that must be pulled.
         voice_file: Piper voice file to look for; defaults to ``voice_dir/<tts_voice>.onnx`` from the settings.
         piper_command: Returns the TTS server command; defaults to the one ``serve`` runs for the default settings.
+        offered_voices_of: Settings whose other offered voices are reported; ``None`` reports none.
 
     Returns:
         All results; append new checks here.
@@ -329,6 +383,8 @@ def run_checks(
     results.append(check_cuda_dlls())
     results.append(check_whisper_model())
     results.append(check_voice_file(voice_file or default_voice_file(Settings())))
+    if offered_voices_of is not None:
+        results.extend(check_offered_voices(offered_voices_of))
     for r in results:
         _logger.debug("check %s: %s (%s)", r.name, r.status.value, r.detail)
     return results

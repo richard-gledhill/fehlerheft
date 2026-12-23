@@ -1,40 +1,84 @@
 {% extends "base.html" %}
-{% block title %}Patterns - Fehlerheft{% endblock %}
+{% from "_icons.html" import icon %}
+{% from "_pattern_example.html" import pattern_example %}
+{% block title %}{% if selected %}{{ selected.pattern.description_en }} - {% endif %}Patterns - Fehlerheft{% endblock %}
+{% block head %}<script src="{{ url_for('static', path='patterns.js') }}" defer></script>{% endblock %}
 {% block content %}
-<h1>Your patterns</h1>
-<p>Only the mistakes you accepted are counted.</p>
+<div class="page-head">
+  <div>
+    <h1>Patterns</h1>
+    <p class="muted">Your recurring mistakes, counted from the ones you accepted. Patterns marked Focus are worked into your next conversations.</p>
+  </div>
+</div>
 
-<h2>Mistakes by category</h2>
-{% if totals %}
-<table>
-  <thead><tr><th scope="col">Category</th><th scope="col">Accepted mistakes</th></tr></thead>
-  <tbody>
-    {% for name, count in totals %}<tr><td>{{ name }}</td><td>{{ count }}</td></tr>{% endfor %}
-  </tbody>
-</table>
-{% else %}
-<p>Nothing yet. Accept mistakes on a review page and they appear here.</p>
-{% endif %}
-
-{% if patterns %}
-<h2>Patterns</h2>
-<table>
-  <thead>
-    <tr><th scope="col">Pattern</th><th scope="col">Category</th><th scope="col">Example</th>
-      <th scope="col">Times wrong</th><th scope="col">Times right</th><th scope="col">Mastered</th></tr>
-  </thead>
-  <tbody>
-    {% for row in patterns %}
-    <tr>
-      <td>{{ row.pattern.description_en }}</td>
-      <td>{{ row.category_name }}</td>
-      <td>{{ row.pattern.example_correct }}</td>
-      <td>{{ row.pattern.times_wrong }}</td>
-      <td>{{ row.pattern.times_right }}</td>
-      <td>{{ 'Yes' if row.pattern.mastered_at else 'Not yet' }}</td>
-    </tr>
+{% if rows %}
+{# Filtering and searching need JavaScript, which shows these controls. #}
+<div class="pattern-tools" data-pattern-tools hidden>
+  <div class="pattern-filters" role="group" aria-label="Filter by category">
+    <button type="button" class="chip chip-filter" data-filter="" aria-pressed="true">All &middot; {{ total }}<span class="visually-hidden"> accepted mistakes</span></button>
+    {% for key, name, count in categories %}
+    <button type="button" class="chip chip-filter" data-filter="{{ key }}" aria-pressed="false">{{ name }} &middot; {{ count }}<span class="visually-hidden"> accepted mistakes</span></button>
     {% endfor %}
-  </tbody>
-</table>
+  </div>
+  <label class="pattern-search">{{ icon('search') }}<span class="visually-hidden">Search patterns or words</span>
+    <input type="search" data-pattern-search placeholder="Search patterns or words" autocomplete="off">
+  </label>
+</div>
+<noscript>
+  <p class="muted">Accepted mistakes by category: {% for key, name, count in categories %}{{ name }} {{ count }}{% if not loop.last %}, {% endif %}{% endfor %}.</p>
+</noscript>
+<p class="pattern-status" role="status" data-pattern-status></p>
+
+<div class="patterns-split">
+  <div class="table-wrap pattern-table">
+    <table class="table">
+      <thead>
+        <tr>
+          <th scope="col">Pattern</th>
+          <th scope="col" class="pattern-category">Category</th>
+          <th scope="col">Times wrong</th>
+          <th scope="col">Last 5 reviews</th>
+          <th scope="col">Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+        {% set current = selected and selected.pattern.pattern_key == row.pattern.pattern_key %}
+        <tr data-key="{{ row.pattern.pattern_key }}" data-category="{{ row.pattern.category_key }}"
+            data-search="{{ row.pattern.description_en }} | {{ row.category_name }} | {% if row.latest %}{{ row.latest.original_span }} | {{ row.latest.corrected_span }}{% else %}{{ row.pattern.example_correct }}{% endif %}"
+            aria-selected="{{ 'true' if current else 'false' }}">
+          <th scope="row">
+            <a class="pattern-name" data-pattern-link href="{{ row.url }}#pattern-detail" hx-get="{{ row.url }}" hx-target="#pattern-detail" hx-swap="outerHTML" hx-push-url="true" hx-sync="closest table:replace"{% if current %} aria-current="true"{% endif %}>{{ row.pattern.description_en }}</a>
+            {% if row.latest %}{{ pattern_example(row.latest.original_span, row.latest.corrected_span) }}{% endif %}
+          </th>
+          <td class="pattern-category">{{ row.category_name }}</td>
+          <td class="pattern-count">{{ row.pattern.times_wrong }}</td>
+          <td>
+            {% if row.recent %}
+            <div class="bars" aria-hidden="true">
+              {% for session_id, count in row.recent %}<span class="bar{% if not count %} bar-none{% endif %}" style="--share: {{ (count / most) if most else 0 }}" title="Session {{ session_id }}: {{ count }}"></span>{% endfor %}
+            </div>
+            <span class="visually-hidden">Mistakes per review, oldest first: {% for session_id, count in row.recent %}Session {{ session_id }}: {{ count }}{% if not loop.last %}, {% endif %}{% endfor %}.</span>
+            {% else %}
+            <span class="muted">No finished review</span>
+            {% endif %}
+          </td>
+          <td>
+            {% if row.focus %}<span class="chip chip-solid">Focus</span>
+            {% elif row.pattern.mastered_at %}<span class="chip">{{ icon('check') }}Mastered</span>
+            {% else %}<span class="muted" aria-hidden="true">&ndash;</span><span class="visually-hidden">None</span>{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include "_pattern_detail.html" %}
+</div>
+{% else %}
+<div class="card">
+  <p>Nothing yet. Accept mistakes on a review page and they appear here.</p>
+  <a class="btn btn-primary" href="{{ url_for('start_page') }}">Start a session</a>
+</div>
 {% endif %}
 {% endblock %}

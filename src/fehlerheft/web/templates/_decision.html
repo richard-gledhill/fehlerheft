@@ -1,0 +1,11 @@
+{# The answer to a decision: the card, which the page does not swap, then everything that changed, out of band. #}
+{% include "_mistake.html" %}
+{% with state_oob=True %}
+{% for choice in ('accepted', 'rejected') %}{% include "_decide_button.html" %}{% endfor %}
+{% include "_decision_state.html" %}
+{% endwith %}
+{% include "_review_finish.html" %}
+{% include "_review_tiles.html" %}
+{% include "_review_next.html" %}
+{% include "_review_badge.html" %}
+<div hx-swap-oob="innerHTML:#review-announce">{{ 'Accepted' if item.mistake.status == 'accepted' else 'Rejected' }}: {{ item.pattern_name.rstrip(".") }}. {{ proposed_count }} mistake{{ 's' if proposed_count != 1 }} left to decide.</div>

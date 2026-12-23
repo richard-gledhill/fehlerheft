@@ -20,7 +20,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -316,6 +316,81 @@ def test_tts_command_windows_and_linux_layout(tmp_path: Path) -> None:
 def test_tts_command_config_override(tmp_path: Path) -> None:
     settings = Settings(data_dir=tmp_path, tts_command=["x", "--y"])
     assert tts_command(settings, Path("T")) == ["x", "--y"]
+
+
+# endregion
+
+# region Voices
+
+
+@pytest.mark.parametrize(
+    ("files", "installed"),
+    [(("v.onnx", "v.onnx.json"), True), (("v.onnx",), False), (("v.onnx.json",), False), ((), False)],
+)
+def test_voice_installed_needs_model_and_config(tmp_path: Path, files: tuple[str, ...], installed: bool) -> None:
+    for name in files:
+        (tmp_path / name).write_bytes(b"x")
+    assert services.voice_installed(tmp_path, "v") is installed
+
+
+def test_voice_download_command_names_voice_and_folder(tmp_path: Path) -> None:
+    assert services.voice_download_command("de_DE-x", tmp_path) == (
+        f'uv tool run --from "piper-tts[http]" python -m piper_tts.download_voices de_DE-x --download-dir "{tmp_path}"'
+    )
+
+
+@pytest.mark.parametrize(
+    ("folder", "quoted"),
+    [
+        ("D:\\", '"D:\\."'),
+        ("C:\\a$b\\voices", "'C:\\a$b\\voices'"),
+        ("C:\\it's $x\\", "'C:\\it''s $x\\.'"),
+        ("C:\\a`b", "'C:\\a`b'"),
+    ],
+)
+def test_voice_download_command_quotes_folder(folder: str, quoted: str) -> None:
+    # A string, not a Path: a Windows path keeps its backslashes on Linux too.
+    command = services.voice_download_command("v", cast("Path", folder))
+
+    assert command.endswith(f" v --download-dir {quoted}")
+
+
+@pytest.mark.parametrize("site", ["Lib/site-packages", "lib/python3.12/site-packages"])
+def test_installed_piper_version_reads_tool_folder(tmp_path: Path, site: str) -> None:
+    (tmp_path / "piper-tts" / site / "piper_tts-1.4.2.dist-info").mkdir(parents=True)
+
+    assert services.installed_piper_version(Settings(), tool_dir=lambda: tmp_path) == "1.4.2"
+
+
+def test_installed_piper_version_unknown_is_none(tmp_path: Path) -> None:
+    def no_uv() -> Path:
+        msg = "no uv"
+        raise services.ServiceError(msg)
+
+    assert services.installed_piper_version(Settings(), tool_dir=lambda: tmp_path) is None  # not installed
+    assert services.installed_piper_version(Settings(), tool_dir=no_uv) is None
+    # With the learner's own command, which Piper runs is unknown.
+    (tmp_path / "piper-tts" / "Lib" / "site-packages" / "piper_tts-1.4.2.dist-info").mkdir(parents=True)
+    own = Settings(tts_command=["piper"])
+    assert services.installed_piper_version(own, tool_dir=lambda: tmp_path) is None
+
+
+@pytest.mark.parametrize(
+    ("version", "minimum", "old"),
+    [
+        ("1.4.2", "1.5", True),
+        ("1.5.0", "1.5", False),
+        ("1.9.2", "1.5", False),
+        ("1.10.0", "1.5", False),
+        ("1.5", "1.5.0", False),
+        ("1.5", "1.5.1", True),
+        ("1.5.1", "1.5", False),
+        (None, "1.5", False),
+        ("1.4.2", None, False),
+    ],
+)
+def test_piper_too_old(version: str | None, minimum: str | None, old: bool) -> None:
+    assert services.piper_too_old(version, minimum) is old
 
 
 # endregion

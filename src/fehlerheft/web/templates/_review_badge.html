@@ -1,0 +1,5 @@
+{# The number of sessions to review, beside Home. The span is always there, empty at zero, so that a later response can
+   replace it out of band: set ``oob`` before including it there. ``to_review_count`` comes from web.common.render; a
+   page without it (an error page) shows nothing and queries nothing. #}
+{% set to_review = to_review_count() if to_review_count is defined else 0 %}
+<span id="to-review-badge"{% if to_review %} class="chip chip-warn nav-badge"{% endif %}{% if oob %} hx-swap-oob="true"{% endif %}>{% if to_review %}{{ to_review }}<span class="visually-hidden"> to review</span>{% endif %}</span>

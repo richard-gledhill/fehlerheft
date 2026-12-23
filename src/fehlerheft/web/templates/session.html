@@ -1,7 +1,31 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
 {% block title %}Session {{ session.id }} - Fehlerheft{% endblock %}
+{% block content_class %}conversation-page{% endblock %}
+{# The conversation has its own focused layout: a header instead of the sidebar. #}
+{% block sidebar %}
+<header class="conv-header">
+  {% set leave = 'Leave to Home. The session stays open.' if session.status == 'active' else 'Leave to Home' %}
+  <a class="btn btn-icon" href="{{ url_for('start_page') }}" aria-label="{{ leave }}" title="{{ leave }}">{{ icon('close') }}</a>
+  <div class="conv-title">
+    <h1>{{ scenario.title }}</h1>
+    <p class="muted">Session {{ session.id }} &middot; Level {{ session.level }}{% if session.status != 'active' %} &middot; {{ started }}{% endif %}</p>
+  </div>
+  <div class="conv-actions">
+    <button type="button" class="btn btn-icon theme-button" data-theme-toggle data-theme-control hidden
+            aria-label="Dark mode" aria-pressed="false">{{ icon('moon', 'theme-icon-moon') }}{{ icon('sun', 'theme-icon-sun') }}</button>
+    <span class="chip conv-time" role="timer" aria-label="Time in this session">{{ icon('clock') }}<span data-started-ms="{{ started_ms }}"{% if ended_ms %} data-ended-ms="{{ ended_ms }}"{% endif %}>{{ elapsed }}</span></span>
+    {% if session.status == 'active' %}
+    <form method="post" action="{{ url_for('end_session', session_id=session.id) }}">
+      <button type="submit" class="btn btn-strong">End &amp; review</button>
+    </form>
+    {% endif %}
+  </div>
+</header>
+{% endblock %}
 {% block content %}
-<h1>{{ scenario.title }}</h1>
-<p>Level {{ session.level }}. {{ session.started_at[:16] | replace('T', ' ') }}.</p>
-{% include "_conversation.html" %}
+<div class="conv-layout">
+  {% include "_conversation.html" %}
+  {% include "_side_panel.html" %}
+</div>
 {% endblock %}

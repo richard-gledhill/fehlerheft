@@ -43,7 +43,7 @@ LOCAL_HOST: Literal["127.0.0.1"] = "127.0.0.1"
 DEFAULT_TTS_URL = "http://127.0.0.1:5000"
 DEFAULT_TTS_VOICE = "de_DE-thorsten-high"
 _LOOPBACK_HOSTS = ("127.0.0.1", "localhost")
-_LANGUAGE_FILES = ("categories.toml", "scenarios.toml")
+_LANGUAGE_FILES = ("categories.toml", "scenarios.toml", "voices.toml")
 _LANGUAGE_PATTERN = re.compile(r"[a-z]{2,3}")
 _BARE_INTEGER = re.compile(r"-?\d+")
 _DURATION_PATTERN = re.compile(r"\d+[smh]")
@@ -83,7 +83,8 @@ _TEMPLATE = """\
 # whisper_device = "cuda"
 # whisper_compute_type = "float16"
 
-# Text-to-speech: the Piper server (its host must be 127.0.0.1 or localhost), the voice, the folder holding the voice
+# Text-to-speech: the Piper server (its host must be 127.0.0.1 or localhost), the default voice (Home offers the other
+# installed voices of voices.toml), the folder holding the voice
 # files (default: voices in the user data folder), an optional command that starts the server, and the seconds to wait.
 # tts_url = "{tts_url}"
 # tts_voice = "{tts_voice}"
@@ -307,8 +308,8 @@ def init_config(settings: Settings, *, languages: bool = False) -> list[Path]:
 
     Args:
         settings: Settings naming the config folder and language.
-        languages: Also copy the packaged ``categories.toml`` and ``scenarios.toml`` (those that exist) to the
-            language override folder. A copy no longer follows package updates.
+        languages: Also copy the packaged ``categories.toml``, ``scenarios.toml`` and ``voices.toml`` (those that
+            exist) to the language override folder. A copy no longer follows package updates.
 
     Returns:
         The files written, in order; empty when everything already existed.

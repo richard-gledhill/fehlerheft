@@ -1,1 +1,3 @@
 src/fehlerheft/web/static/htmx.min.js -text
+# Vendored fonts and their licence texts stay byte-for-byte too (SHA-256 in static/README.md).
+src/fehlerheft/web/static/fonts/* -text

@@ -1,6 +1,6 @@
 """Tests for the SQLite store.
 
-Covers: FR2, FR2.2, FR4, FR4.2, NFR3, NFR5, NFR8
+Covers: FR2, FR2.2, FR3, FR3.2, FR4, FR4.1, FR4.2, FR7, NFR1, NFR3, NFR5, NFR8
 """
 
 from __future__ import annotations
@@ -17,10 +17,13 @@ from fehlerheft.store import (
     ConflictError,
     NewPattern,
     NotFoundError,
+    Profile,
     ProposedMistake,
     ReviewResult,
+    SessionUses,
     Store,
     StoreError,
+    review_state,
 )
 
 # region Test helpers
@@ -251,6 +254,250 @@ def test_session_focus_roundtrip_replaces_and_needs_session(tmp_path: Path) -> N
 
 # endregion
 
+# region delete_session
+
+
+def _accepted_session(
+    store: Store, day: int, *, wrong: tuple[str, ...] = (), right: tuple[str, ...] = (), new: tuple[str, ...] = ()
+) -> int:
+    """A reviewed session on ``day`` with an accepted mistake per ``wrong`` key and the ``right`` correct uses."""
+    session_id, turn_id = _reviewing_session(store, _day(day))
+    result = ReviewResult(
+        mistakes=[_mistake(turn_id, key) for key in wrong],
+        new_patterns=[_pattern(key) for key in (*wrong, *right, *new)],
+        correct_uses=right,
+    )
+    for mistake in store.record_review(session_id, result, mastery_threshold=2, now=_day(day)):
+        store.set_mistake_status(mistake.id, "accepted", mastery_threshold=2)
+    return session_id
+
+
+def _row_counts(store: Store, session_id: int) -> list[int]:
+    queries = (
+        "SELECT COUNT(*) FROM session WHERE id = ?",
+        "SELECT COUNT(*) FROM turn WHERE session_id = ?",
+        "SELECT COUNT(*) FROM session_focus WHERE session_id = ?",
+        "SELECT COUNT(*) FROM pattern_use WHERE session_id = ?",
+        "SELECT COUNT(*) FROM mistake m JOIN turn t ON t.id = m.turn_id WHERE t.session_id = ?",
+    )
+    with sqlite3.connect(store.path) as conn:
+        return [conn.execute(query, (session_id,)).fetchone()[0] for query in queries]
+
+
+def test_delete_session_removes_its_rows_only(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    kept = _accepted_session(store, 0, wrong=("shared",))
+    gone = _accepted_session(store, 1, wrong=("shared",), right=("other",))
+    for session_id in (kept, gone):
+        store.set_session_focus(session_id, ["shared"])
+    before = _row_counts(store, kept), store.list_turns(kept), store.list_mistakes(kept)
+
+    deleted = store.delete_session(gone, stamp=store.get_session(gone).started_at, keep_counts=False)
+
+    assert deleted.id == gone
+    assert _row_counts(store, gone) == [0, 0, 0, 0, 0]
+    assert (_row_counts(store, kept), store.list_turns(kept), store.list_mistakes(kept)) == before
+
+
+@pytest.mark.parametrize("status", ["ended", "review_failed"])
+def test_delete_session_not_reviewed_succeeds(tmp_path: Path, status: str) -> None:
+    store = _store(tmp_path)
+    session_id, _ = _reviewing_session(store)
+    with sqlite3.connect(store.path) as conn:
+        conn.execute("UPDATE session SET status = ?", (status,))
+
+    store.delete_session(session_id, keep_counts=False)
+
+    assert store.list_sessions() == []
+
+
+@pytest.mark.parametrize(
+    ("history", "deleted", "expected"),
+    [
+        # history: a wrong or right use per day. expected: the counts, then the days of the last mistake and mastery
+        ("wwrr", 0, (1, 2, 1, 3)),
+        ("wwrr", 1, (1, 2, 0, 3)),
+        ("wwrr", 3, (2, 1, 1, None)),
+        ("wrwr", 2, (1, 2, 0, 3)),
+    ],
+    ids=["first mistake", "last mistake", "mastery lost", "mastery gained"],
+)
+def test_delete_session_recounts_patterns(
+    tmp_path: Path, history: str, deleted: int, expected: tuple[int, int, int, int | None]
+) -> None:
+    store = _store(tmp_path)
+    key = ("perfekt-sein",)
+    sessions = [
+        _accepted_session(store, day, wrong=key if use == "w" else (), right=key if use == "r" else ())
+        for day, use in enumerate(history)
+    ]
+
+    store.delete_session(sessions[deleted], mastery_threshold=2, keep_counts=False)
+
+    wrong, right, last_wrong, mastered = expected
+    assert _pattern_state(store) == (
+        wrong,
+        right,
+        _day(last_wrong).isoformat(),
+        None if mastered is None else _day(mastered).isoformat(),
+    )
+
+
+def test_delete_session_removes_only_orphaned_patterns(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _accepted_session(store, 0, wrong=("shared",), new=("idle",))  # idle: no use anywhere, not touched below
+    gone = _accepted_session(store, 1, wrong=("shared", "mine"), right=("my-right",))
+    session_id, turn_id = _reviewing_session(store, _day(2))  # a mistake nobody decided also touches its pattern
+    store.record_review(
+        session_id, ReviewResult(mistakes=[_mistake(turn_id, "undecided")], new_patterns=[_pattern("undecided")])
+    )
+
+    store.delete_session(gone, keep_counts=False)
+    store.delete_session(session_id, keep_counts=False)
+
+    assert [p.pattern_key for p in store.list_patterns()] == ["idle", "shared"]
+
+
+def test_delete_session_keeps_pattern_used_correctly_elsewhere(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    gone = _accepted_session(store, 0, wrong=("used",))
+    _accepted_session(store, 1, right=("used",))
+
+    store.delete_session(gone, keep_counts=False)
+
+    (pattern,) = store.list_patterns()
+    assert (pattern.pattern_key, pattern.times_wrong, pattern.times_right) == ("used", 0, 1)
+
+
+def test_delete_session_keep_counts_leaves_patterns_unchanged(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    sessions = [
+        _accepted_session(store, 0, wrong=("perfekt-sein",)),
+        _accepted_session(store, 1, right=("perfekt-sein",)),
+        _accepted_session(store, 2, right=("perfekt-sein",)),
+    ]
+    before = store.list_patterns()
+    categories = store.category_counts()
+    assert store.session_uses(sessions[0]) == SessionUses(mistakes=1, correct=0)
+    assert store.session_uses(sessions[1]) == SessionUses(mistakes=0, correct=1)
+
+    for session_id in sessions:
+        # Another threshold than the reviews used: mastery is kept too, not worked out again.
+        store.delete_session(session_id, keep_counts=True, mastery_threshold=3)
+
+    assert store.list_sessions() == []
+    assert before[0].mastered_at is not None
+    assert store.list_patterns() == before
+    assert store.patterns_with_kept_mistakes() == {"perfekt-sein"}
+    assert store.category_counts() == categories
+    assert [(u.session_id, u.mistake_id, u.correct) for u in store.pattern_history("perfekt-sein")] == [
+        (None, None, False),
+        (None, None, True),
+        (None, None, True),
+    ]
+
+
+def test_delete_session_kept_counts_survive_later_changes(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    kept = _accepted_session(store, 0, wrong=("perfekt-sein",))
+    store.delete_session(kept, keep_counts=True)
+
+    # The next session gets the deleted one's id, and its counts are its own.
+    again = _accepted_session(store, 1, wrong=("perfekt-sein",))
+    assert again == kept
+    assert store.session_uses(again) == SessionUses(mistakes=1, correct=0)
+    assert store.patterns_seen_before(again) == {"perfekt-sein"}
+    store.delete_session(again, keep_counts=False)
+
+    (pattern,) = store.list_patterns()
+    assert (pattern.times_wrong, pattern.last_seen_at) == (1, _day(0).isoformat())
+
+
+def test_patterns_seen_before_ignores_kept_correct_and_later_uses(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    session_id = _accepted_session(store, 1, wrong=("own",))
+    for day, uses in ((0, {"right": ("right-before",)}), (2, {"wrong": ("wrong-after",)})):
+        store.delete_session(_accepted_session(store, day, **uses), keep_counts=True)
+
+    assert store.patterns_seen_before(session_id) == set()
+
+
+def test_delete_session_keep_counts_still_removes_unused_pattern(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    session_id, turn_id = _reviewing_session(store)
+    store.record_review(session_id, ReviewResult(mistakes=[_mistake(turn_id, "new")], new_patterns=[_pattern("new")]))
+
+    store.delete_session(session_id, keep_counts=True)  # its one mistake was never accepted
+
+    assert store.list_patterns() == []
+
+
+@pytest.mark.parametrize("version", [1, 4])
+def test_migrate_pattern_uses_kept_when_table_is_made_again(tmp_path: Path, version: int) -> None:
+    path = tmp_path / "data" / "old.db"
+    _database_at_version(path, version, 1.0)
+    rows = [(3, 1, "p", 0, 1, "2026-12-01"), (7, 1, "p", 1, None, "2026-12-02")]
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "INSERT INTO session (id, level, live_model, status, started_at) VALUES (1, 'A2', 'm', 'reviewed', 'x')"
+        )
+        conn.execute(
+            "INSERT INTO turn (id, session_id, idx, role, text_final, input_mode, created_at) "
+            "VALUES (1, 1, 0, 'learner', 'Hallo', 'typed', 'x')"
+        )
+        conn.execute("INSERT INTO pattern VALUES ('p', 'case', 'Rule', 'Satz.', 1, 1, '2026-12-01', NULL)")
+        conn.execute("INSERT INTO mistake VALUES (1, 1, 'x', 'y', 'y.', 'case', 'p', 'Why.', 0.9, 'accepted', 'x')")
+        conn.executemany(
+            "INSERT INTO pattern_use (id, session_id, pattern_key, correct, mistake_id, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            rows,
+        )
+
+    history = Store(path).pattern_history("p")
+
+    assert [(u.id, u.session_id, u.pattern_key, int(u.correct), u.mistake_id, u.created_at) for u in history] == rows
+
+
+@pytest.mark.parametrize(
+    ("status", "stamp", "reason"),
+    [("active", None, "still active"), ("reviewing", None, "review is running"), ("ended", "other", "have changed")],
+)
+def test_delete_session_refused_removes_nothing(tmp_path: Path, status: str, stamp: str | None, reason: str) -> None:
+    store = _store(tmp_path)
+    session_id, _ = _reviewing_session(store)
+    with sqlite3.connect(store.path) as conn:
+        conn.execute("UPDATE session SET status = ?", (status,))
+    before = _row_counts(store, session_id)
+
+    with pytest.raises(ConflictError, match=reason):
+        store.delete_session(session_id, stamp=stamp, keep_counts=False)
+    with pytest.raises(ConflictError, match=reason):
+        store.deletable_session(session_id, stamp=stamp)
+
+    assert _row_counts(store, session_id) == before
+
+
+def test_delete_session_during_another_review_removes_nothing(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    session_id = _accepted_session(store, 0, wrong=("mine",))
+    reviewing, _ = _reviewing_session(store, _day(1))
+    before = _row_counts(store, session_id), store.list_patterns()
+
+    with pytest.raises(ConflictError, match="review is running"):
+        store.delete_session(session_id, keep_counts=False)
+
+    assert (_row_counts(store, session_id), store.list_patterns()) == before
+    store.set_session_status(reviewing, "review_failed", expected="reviewing")
+    store.delete_session(session_id, keep_counts=False)
+
+
+def test_delete_session_unknown_session(tmp_path: Path) -> None:
+    with pytest.raises(NotFoundError):
+        _store(tmp_path).delete_session(9, keep_counts=False)
+
+
+# endregion
+
 # region Turns
 
 
@@ -328,6 +575,168 @@ def test_migrate_chosen_speed_kept(tmp_path: Path) -> None:
     _database_at_version(path, 2, 1.2)
 
     assert Store(path).get_profile().playback_speed == 1.2
+
+
+def test_migrate_catch_all_pattern_split_by_correct_wording(tmp_path: Path) -> None:
+    path = tmp_path / "data" / "old.db"
+    _database_at_version(path, 4, 1.0)
+    mistakes = [  # id, corrected span, pattern, status
+        (1, "Vollkornbrot", "other", "accepted"),
+        (2, "Hemd", "other", "accepted"),
+        (3, "Vollkornbrot", "other", "accepted"),
+        (4, "mit Karte", "other", "rejected"),
+        (5, "Klavier", "vocabulary-music", "accepted"),
+    ]
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "INSERT INTO session (id, level, live_model, status, started_at) VALUES (1, 'A2', 'm', 'reviewed', 'x')"
+        )
+        conn.execute(
+            "INSERT INTO turn (id, session_id, idx, role, text_final, input_mode, created_at) "
+            "VALUES (1, 1, 0, 'learner', 'Hallo', 'typed', 'x')"
+        )
+        for key, wrong, right in (("other", 3, 1), ("vocabulary-music", 1, 1), ("word-order", 0, 0)):
+            conn.execute(
+                "INSERT INTO pattern VALUES (?, 'vocabulary', 'Rule', 'Satz.', ?, ?, '2026-12-05', NULL)",
+                (key, wrong, right),
+            )
+            conn.execute("INSERT INTO session_focus VALUES (1, ?)", (key,))
+        for mistake_id, span, key, status in mistakes:
+            conn.execute(
+                "INSERT INTO mistake VALUES (?, 1, 'x', ?, ?, 'vocabulary', ?, 'Why.', 0.9, ?, 'x')",
+                (mistake_id, span, f"Satz mit {span}.", key, status),
+            )
+            if status == "accepted":
+                conn.execute(
+                    "INSERT INTO pattern_use (session_id, pattern_key, correct, mistake_id, created_at) "
+                    "VALUES (1, ?, 0, ?, ?)",
+                    (key, mistake_id, f"2026-12-0{mistake_id}"),
+                )
+        for key in ("other", "vocabulary-music"):
+            conn.execute(
+                "INSERT INTO pattern_use (session_id, pattern_key, correct, created_at) VALUES (1, ?, 1, 'x')", (key,)
+            )
+
+    store = Store(path)
+
+    brot = "vocabulary-vollkornbrot"
+    assert {m.id: (m.pattern_key, m.status) for m in store.list_mistakes(1)} == {
+        1: (brot, "accepted"),
+        2: ("vocabulary-hemd", "accepted"),
+        3: (brot, "accepted"),
+        4: ("vocabulary-mit-karte", "rejected"),
+        5: ("vocabulary-music", "accepted"),
+    }
+    assert {p.pattern_key: (p.times_wrong, p.times_right, p.last_seen_at) for p in store.list_patterns()} == {
+        brot: (2, 0, "2026-12-03"),
+        "vocabulary-hemd": (1, 0, "2026-12-02"),
+        "vocabulary-mit-karte": (0, 0, None),
+        "vocabulary-music": (1, 1, "2026-12-05"),
+    }
+    pattern = store.get_pattern(brot)
+    assert pattern is not None
+    assert (pattern.description_en, pattern.example_correct) == (
+        "Correct wording: \u201cVollkornbrot\u201d",
+        "Satz mit Vollkornbrot.",
+    )
+    assert store.session_focus(1) == ["vocabulary-music"]
+
+    store.set_mistake_status(3, "rejected")  # the moved use still belongs to its mistake
+    changed = store.get_pattern(brot)
+    assert changed is not None
+    assert (changed.times_wrong, changed.last_seen_at) == (1, "2026-12-01")
+
+
+@pytest.mark.parametrize(
+    ("made_on", "mastered_at"),
+    [("2026-12-09", None), ("2026-12-02", "2026-12-06")],
+)
+def test_migrate_catch_all_mistake_joins_existing_pattern(
+    tmp_path: Path, made_on: str, mastered_at: str | None
+) -> None:
+    path = tmp_path / "data" / "old.db"
+    _database_at_version(path, 4, 1.0)
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "INSERT INTO session (id, level, live_model, status, started_at) VALUES (1, 'A2', 'm', 'reviewed', 'x')"
+        )
+        conn.execute(
+            "INSERT INTO turn (id, session_id, idx, role, text_final, input_mode, created_at) "
+            "VALUES (1, 1, 0, 'learner', 'Hallo', 'typed', 'x')"
+        )
+        for key, seen, mastered in (("other", made_on, None), ("vocabulary-hemd", "2026-12-01", "2026-12-06")):
+            conn.execute(
+                "INSERT INTO pattern VALUES (?, 'vocabulary', 'Rule', 'Satz.', 1, 0, ?, ?)", (key, seen, mastered)
+            )
+        for number, (key, day) in enumerate((("vocabulary-hemd", "2026-12-01"), ("other", made_on)), start=1):
+            conn.execute(
+                "INSERT INTO mistake VALUES (?, 1, 'x', 'Hemd', 'Satz.', 'vocabulary', ?, 'Why.', 0.9, 'accepted', 'x')",
+                (number, key),
+            )
+            conn.execute(
+                "INSERT INTO pattern_use (session_id, pattern_key, correct, mistake_id, created_at) "
+                "VALUES (1, ?, 0, ?, ?)",
+                (key, number, day),
+            )
+        for day in ("2026-12-04", "2026-12-05", "2026-12-06"):
+            conn.execute(
+                "INSERT INTO pattern_use (session_id, pattern_key, correct, created_at) "
+                "VALUES (1, 'vocabulary-hemd', 1, ?)",
+                (day,),
+            )
+
+    (pattern,) = Store(path).list_patterns()
+
+    # Correct uses are not counted as mistakes, and only a mistake made after mastery undoes it.
+    assert (pattern.pattern_key, pattern.description_en) == ("vocabulary-hemd", "Rule")
+    assert (pattern.times_wrong, pattern.last_seen_at, pattern.mastered_at) == (2, made_on, mastered_at)
+
+
+@pytest.mark.parametrize(
+    ("category", "span", "key"),
+    [
+        ("vocabulary", "mit Karte", "vocabulary-mit-karte"),
+        ("perfekt_auxiliary", "müßte", "perfekt-auxiliary-muesste"),
+        ("spelling", ",", "spelling-punctuation"),
+    ],
+)
+def test_wording_pattern_key_names_category_and_wording(category: str, span: str, key: str) -> None:
+    assert store_module.wording_pattern_key(category, span) == key
+
+
+def test_set_voice_stores_name_and_null(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    assert store.get_profile().voice is None
+
+    store.set_voice("de_DE-kerstin-medium")
+    assert store.get_profile().voice == "de_DE-kerstin-medium"
+    store.update_profile(level="B1")  # other fields leave the voice alone
+    assert store.get_profile().voice == "de_DE-kerstin-medium"
+
+    store.set_voice(None)
+    with sqlite3.connect(store.path) as conn:
+        assert conn.execute("SELECT voice FROM learner_profile").fetchone()[0] is None
+
+
+def test_migrate_previous_database_adds_voice_and_keeps_data(tmp_path: Path) -> None:
+    path = tmp_path / "data" / "old.db"
+    _database_at_version(path, 3, 1.2)
+    with sqlite3.connect(path) as conn:
+        conn.execute("UPDATE learner_profile SET level = 'B1', recasts_enabled = 0, keep_audio = 1")
+        conn.execute(
+            "INSERT INTO session (level, live_model, status, started_at) VALUES ('B1', 'm', 'ended', '2026-01-01')"
+        )
+        conn.execute(
+            "INSERT INTO turn (session_id, idx, role, text_final, input_mode, created_at, reply_ms) "
+            "VALUES (1, 0, 'partner', 'Hallo', 'typed', '2026-01-01', 900)"
+        )
+
+    store = Store(path)
+
+    assert store.get_profile() == Profile("B1", False, True, 1.2, None)
+    assert [(t.text_final, t.reply_ms) for t in store.list_turns(1)] == [("Hallo", 900)]
+    store.set_voice("v")
+    assert Store(path).get_profile().voice == "v"  # a second start does not migrate again
 
 
 def _voice_exchange(store: Store) -> tuple[int, int]:
@@ -434,6 +843,72 @@ def test_add_turn_inactive_session_conflicts(tmp_path: Path, status: str) -> Non
     with pytest.raises(ConflictError, match=status):
         store.add_turn(session.id, role="learner", text="x")
     assert store.list_turns(session.id) == []
+
+
+def test_delete_last_exchange_removes_from_last_learner_turn(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    other = store.start_session(level="A2", scenario_key=None, live_model="m")
+    theirs = ["o0", "o1", "o2", "o3", "o4", "o5"]  # their idx overlap the removed ones
+    for index, text in enumerate(theirs):
+        store.add_turn(other.id, role="partner" if index % 2 == 0 else "learner", text=text)
+    store.end_session(other.id)
+    untouched = store.list_turns(other.id)
+    session = store.start_session(level="A2", scenario_key=None, live_model="m")
+    for index, (role, text) in enumerate([
+        ("partner", "p0"),
+        ("learner", "l1"),
+        ("partner", "p1"),
+        ("learner", "l2"),
+        ("partner", "p2"),
+    ]):
+        store.add_turn(session.id, role=role, text=text, now=_day(index))  # type: ignore[arg-type]
+
+    removed = store.delete_last_exchange(session.id)
+
+    assert [t.text_final for t in removed] == ["l2", "p2"]
+    assert [t.text_final for t in store.list_turns(session.id)] == ["p0", "l1", "p1"]
+    assert store.list_turns(other.id) == untouched
+    assert [t.text_final for t in untouched] == theirs
+    again = store.add_turn(session.id, role="learner", text="l2 again", now=_day(9))
+    assert (again.id, again.idx) == (removed[0].id, 3)
+    assert again.stamp != removed[0].stamp
+
+
+@pytest.mark.parametrize("problem", ["no learner turn", "ended", "other stamp"])
+def test_delete_last_exchange_refused_removes_nothing(tmp_path: Path, problem: str) -> None:
+    store = _store(tmp_path)
+    session = store.start_session(level="A2", scenario_key=None, live_model="m")
+    store.add_turn(session.id, role="partner", text="p0")
+    if problem != "no learner turn":
+        store.add_turn(session.id, role="learner", text="l1")
+    if problem == "ended":
+        store.end_session(session.id)
+    turns = store.list_turns(session.id)
+
+    with pytest.raises(ConflictError):
+        store.delete_last_exchange(session.id, stamp="1" if problem == "other stamp" else None)
+
+    assert store.list_turns(session.id) == turns
+
+
+def test_delete_last_exchange_unknown_session(tmp_path: Path) -> None:
+    with pytest.raises(NotFoundError):
+        _store(tmp_path).delete_last_exchange(9)
+
+
+def test_edit_turn_text_other_stamp_changes_nothing(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    session = store.start_session(level="A2", scenario_key=None, live_model="m")
+    old = store.add_turn(session.id, role="learner", text="alt", now=_day(0))
+    store.delete_last_exchange(session.id)
+    new = store.add_turn(session.id, role="learner", text="neu", now=_day(1))
+    assert new.id == old.id
+
+    with pytest.raises(ConflictError, match="Redo"):
+        store.edit_turn_text(new.id, "falsch", stamp=old.stamp)
+
+    assert store.get_turn(new.id) == new
+    assert store.edit_turn_text(new.id, "besser", stamp=new.stamp).text_final == "besser"
 
 
 def test_edit_turn_text_updates_final_only(tmp_path: Path) -> None:
@@ -683,6 +1158,173 @@ def test_mastery_timestamp_is_the_use_that_completed_the_run(tmp_path: Path) -> 
 
 
 # endregion
+
+
+# endregion
+
+# region Screen reads
+
+
+def _reviewed(
+    store: Store, days: int, *keys: str, accept: bool = True, edited: str | None = None
+) -> tuple[int, list[int]]:
+    """A session reviewed on day ``days`` with one mistake per key in its one turn, accepted unless ``accept`` is off."""
+    at = _day(days)
+    session = store.start_session(level="A2", scenario_key=None, live_model="live", now=at)
+    turn = store.add_turn(session.id, role="learner", text="Ich habe gegangen.", now=at)
+    store.end_session(session.id, now=at)
+    if edited is not None:
+        store.edit_turn_text(turn.id, edited)
+    store.set_session_status(session.id, "reviewing", expected="ended", now=at)
+    result = ReviewResult(
+        mistakes=[_mistake(turn.id, key) for key in keys], new_patterns=[_pattern(key) for key in keys]
+    )
+    ids = [m.id for m in store.record_review(session.id, result, now=at)]
+    if accept:
+        for mistake_id in ids:
+            store.set_mistake_status(mistake_id, "accepted")
+    return session.id, ids
+
+
+@pytest.mark.parametrize(
+    ("status", "proposed", "expected"),
+    [
+        ("active", 0, "active"),
+        ("ended", 0, "to_review"),
+        ("reviewing", 0, "reviewing"),
+        ("review_failed", 0, "to_review"),
+        ("reviewed", 0, "reviewed"),
+        ("reviewed", 1, "to_review"),
+    ],
+)
+def test_review_state_by_status_and_proposed(status: Any, proposed: int, expected: str) -> None:
+    assert review_state(status, proposed) == expected
+
+
+def test_session_counts_covers_every_session(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    reviewed, (first, second, _) = _reviewed(store, 0, "a", "b", "c", accept=False)
+    store.set_mistake_status(first, "accepted")
+    store.set_mistake_status(second, "rejected")
+    empty = store.start_session(level="A2", scenario_key=None, live_model="live").id  # no turns at all
+
+    counts = store.session_counts()
+
+    assert set(counts) == {reviewed, empty}
+    assert (counts[reviewed].status, counts[reviewed].accepted, counts[reviewed].proposed) == ("reviewed", 1, 1)
+    assert counts[reviewed].review_state == "to_review"
+    assert (counts[empty].accepted, counts[empty].proposed, counts[empty].review_state) == (0, 0, "active")
+
+
+def test_session_counts_without_sessions_is_empty(tmp_path: Path) -> None:
+    assert _store(tmp_path).session_counts() == {}
+
+
+def test_latest_accepted_mistakes_picks_newest_turn_per_key(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _, (newest,) = _reviewed(store, 2, "a")
+    _reviewed(store, 1, "a")  # stored later, said earlier
+    _, (only_b,) = _reviewed(store, 0, "b")
+    _reviewed(store, 3, "a", accept=False)
+    _, (rejected,) = _reviewed(store, 4, "c", accept=False)
+    store.set_mistake_status(rejected, "rejected")
+
+    latest = store.latest_accepted_mistakes(["a", "b", "c", "unknown"])
+
+    assert {key: m.id for key, m in latest.items()} == {"a": newest, "b": only_b}
+
+
+def test_latest_accepted_mistakes_only_asked_keys(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _reviewed(store, 0, "a", "b")
+
+    assert set(store.latest_accepted_mistakes(iter(["b"]))) == {"b"}
+    assert store.latest_accepted_mistakes([]) == {}
+
+
+def test_recent_pattern_counts_keeps_last_five_reviewed(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _reviewed(store, 0, "old")  # sixth newest, so it drops out
+    first, _ = _reviewed(store, 1, "a", "a", "b")
+    second, (rejected,) = _reviewed(store, 2, "a", accept=False)
+    store.set_mistake_status(rejected, "rejected")  # nothing accepted, still one of the five
+    others = [_reviewed(store, day, "b")[0] for day in (3, 4, 5)]
+    unreviewed = store.start_session(level="A2", scenario_key=None, live_model="live")
+    store.end_session(unreviewed.id)
+
+    recent = store.recent_pattern_counts()
+
+    assert recent.session_ids == (first, second, *others)  # oldest first
+    assert recent.for_pattern("a") == (2, 0, 0, 0, 0)
+    assert recent.for_pattern("b") == (1, 0, 1, 1, 1)
+    assert recent.for_pattern("old") == (0, 0, 0, 0, 0)
+    assert "old" not in recent.by_pattern
+
+
+def test_recent_pattern_counts_leaves_out_undecided_session(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    decided, _ = _reviewed(store, 0, "a")
+    _, (first, _) = _reviewed(store, 1, "a", "b", accept=False)
+    store.set_mistake_status(first, "accepted")  # the other is still proposed
+
+    recent = store.recent_pattern_counts()
+
+    assert recent.session_ids == (decided,)
+    assert recent.by_pattern == {"a": (1,)}
+
+
+def test_recent_pattern_counts_without_reviews_is_empty(tmp_path: Path) -> None:
+    recent = _store(tmp_path).recent_pattern_counts()
+
+    assert (recent.session_ids, recent.by_pattern, recent.for_pattern("a")) == ((), {}, ())
+
+
+def test_patterns_seen_before_needs_accepted_mistake_in_earlier_session(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    first, _ = _reviewed(store, 0, "accepted")
+    _, (rejected,) = _reviewed(store, 1, "rejected", accept=False)
+    store.set_mistake_status(rejected, "rejected")
+    _reviewed(store, 2, "proposed", accept=False)
+    current, _ = _reviewed(store, 3, "current")
+    _reviewed(store, 4, "later")
+
+    assert store.patterns_seen_before(current) == {"accepted"}
+    assert store.patterns_seen_before(first) == set()
+
+
+def test_patterns_seen_before_equal_start_time_goes_by_id(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    first, _ = _reviewed(store, 0, "first")
+    second, _ = _reviewed(store, 0, "second")
+
+    assert store.patterns_seen_before(first) == set()
+    assert store.patterns_seen_before(second) == {"first"}
+
+
+def test_patterns_seen_before_goes_by_start_time_before_id(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    later, _ = _reviewed(store, 1, "later")  # stored first, started later
+    earlier, _ = _reviewed(store, 0, "earlier")
+
+    assert store.patterns_seen_before(later) == {"earlier"}
+    assert store.patterns_seen_before(earlier) == set()
+
+
+def test_pattern_mistakes_newest_first_with_session_and_final_text(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    newer_session, (newer,) = _reviewed(store, 1, "a", edited="Zweite.")  # stored first, said later
+    older_session, (older,) = _reviewed(store, 0, "a", edited="Erste.")
+    _reviewed(store, 2, "a", accept=False)
+    _reviewed(store, 3, "b")
+
+    found = store.pattern_mistakes("a")
+
+    assert [(m.mistake.id, m.session_id, m.turn_text) for m in found] == [
+        (newer, newer_session, "Zweite."),
+        (older, older_session, "Erste."),
+    ]
+    assert found[0].mistake == store.get_mistake(newer)
+    assert store.pattern_mistakes("unknown") == []
 
 
 # endregion

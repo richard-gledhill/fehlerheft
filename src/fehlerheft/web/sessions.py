@@ -7,26 +7,37 @@ a redirect otherwise. A fragment that carries a message the learner must see is 
 base layout swaps it in even though its status is an error.
 
 Learner turns are edited with ``PATCH /turns/{id}``, which needs HTMX. The review itself is in ``web.reviews``.
+The conversation's Recasts switch posts to ``/profile/recasts``. Redo (``POST /sessions/{id}/redo``) removes the
+last exchange; ``web.in_flight`` keeps it apart from turns, retries and help that are still being answered.
 """
 
 from __future__ import annotations
 
 import contextlib
 import logging
-from datetime import UTC, datetime
+from datetime import datetime, timedelta
 from typing import Annotated, BinaryIO
 
 from fastapi import APIRouter, File, Form, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from fehlerheft import audio, memory, tutor
-from fehlerheft.languages import LEVELS, LanguageDataError, Scenario, load_scenarios
+from fehlerheft import audio, memory, services, tutor
+from fehlerheft.languages import LEVELS, LanguageDataError, Scenario, Voice, load_scenarios, load_voices
 from fehlerheft.models import ModelError
-from fehlerheft.store import ConflictError, Session, Turn
-from fehlerheft.web.common import FRAGMENT_HEADER, Refusal, is_htmx, render, settings_of, store_of
+from fehlerheft.store import ConflictError, Mistake, Pattern, Session, Store, Turn
+from fehlerheft.web.common import FRAGMENT_HEADER, Refusal, format_local, is_htmx, render, settings_of, store_of
+from fehlerheft.web.in_flight import InFlightRoute
 from fehlerheft.web.media import timing_summary
 
-__all__ = ["MAX_TURN_CHARS", "SLOW_LENGTH_SCALE", "router"]
+__all__ = [
+    "MAX_TURN_CHARS",
+    "SLOW_LENGTH_SCALE",
+    "router",
+    "scenarios_of",
+    "session_voice",
+    "voice_choices",
+    "voices_of",
+]
 
 # region Constants and types
 
@@ -41,9 +52,9 @@ _SPEAKABLE = ("active", "ended")  # the statuses whose work folder exists; a rev
 SLOW_LENGTH_SCALE = 1.5
 """Piper ``length_scale`` for "Repeat more slowly"; about 1.4 times longer speech on the owner's machine."""
 _EDITABLE = ("active", "ended", "review_failed")
-_LISTED = ("ended", "review_failed", "reviewing")
 
 router = APIRouter()
+_in_flight = APIRouter(route_class=InFlightRoute)  # the routes that make turns or audio, which Redo must wait for
 
 
 # endregion
@@ -51,21 +62,57 @@ router = APIRouter()
 # region Public API
 
 
-@router.get("/", response_class=HTMLResponse, name="start_page")
-def start_page(request: Request) -> Response:
-    """Show the start form (level, scenario, recasts), the active session and the sessions to review or already reviewed."""
-    store = store_of(request)
-    sessions = store.list_sessions()
-    context = {
-        "profile": store.get_profile(),
-        "levels": LEVELS,
-        "scenarios": _scenarios(request),
-        "active": store.active_session(),
-        "reviewing": store.active_review(),
-        "waiting": [s for s in sessions if s.status in _LISTED],
-        "reviewed": [s for s in sessions if s.status == "reviewed"],
+def scenarios_of(request: Request) -> list[Scenario]:
+    """Load the scenario list, free chat first; an unreadable file answers 500 with a message."""
+    settings = settings_of(request)
+    try:
+        return load_scenarios(settings.language, settings.language_override_dir)
+    except LanguageDataError as error:
+        _logger.exception("Cannot load the scenarios")
+        msg = f"The scenario list could not be read: {error}"
+        raise Refusal(500, msg) from error
+
+
+def voices_of(request: Request) -> list[Voice]:
+    """Load the offered partner voices; an unreadable file answers 500 with a message."""
+    settings = settings_of(request)
+    try:
+        return load_voices(settings.language, settings.language_override_dir)
+    except LanguageDataError as error:
+        _logger.exception("Cannot load the voices")
+        msg = f"The voice list could not be read: {error}"
+        raise Refusal(500, msg) from error
+
+
+def voice_choices(request: Request) -> dict[str, str]:
+    """The voices the learner can choose, name to label: the installed offered ones and ``tts_voice`` (FR7).
+
+    ``tts_voice`` is offered even if its files are not in ``voice_dir`` (a server started elsewhere may have it).
+    """
+    settings = settings_of(request)
+    voice_dir = settings.voice_dir or settings.data_dir / "voices"
+    choices = {
+        v.name: f"{v.label} ({v.gender})"
+        for v in voices_of(request)
+        if v.name == settings.tts_voice or services.voice_installed(voice_dir, v.name)
     }
-    return render(request, "index.html", context)
+    if settings.tts_voice not in choices:
+        choices = {settings.tts_voice: settings.tts_voice, **choices}
+    return choices
+
+
+def session_voice(request: Request) -> str | None:
+    """The voice the learner chose, or ``None`` for ``tts_voice``: nothing chosen, or no longer installed.
+
+    An unreadable voices file also gives ``None``: a reply that is already stored is still spoken.
+    """
+    chosen = store_of(request).get_profile().voice
+    if chosen is None:
+        return None
+    try:
+        return chosen if chosen in voice_choices(request) else None
+    except Refusal:  # voices_of has logged why
+        return None
 
 
 @router.post("/sessions", name="start_session")
@@ -75,8 +122,9 @@ def start_session(
     scenario: Annotated[str, Form()] = "",
     recasts: Annotated[bool, Form()] = False,
     keep_audio: Annotated[bool, Form()] = False,
+    voice: Annotated[str | None, Form()] = None,
 ) -> Response:
-    """Save level, recasts and keep-audio to the profile, start a session and store the partner's opening line as turn 0.
+    """Save level, recasts, keep-audio and the voice (if posted) to the profile, start a session and store the partner's opening line as turn 0.
 
     An active session is continued instead. If the model cannot answer, the session is still created and its page
     offers to try the opening line again.
@@ -86,23 +134,32 @@ def start_session(
     browser lets the opening line play by itself (a full page load loses the gesture, and Firefox then refuses).
     """
     store = store_of(request)
-    with request.app.state.review_lock:  # a review cannot start between the check and the new session
-        if (active := store.active_session()) is not None:
-            return _open_session(request, active.id, autoplay=False)
-        if store.active_review() is not None:
-            msg = "A review is still running. Start a new session when it has finished."
-            raise Refusal(409, msg)
-        if level not in LEVELS:
-            msg = f"Choose a level: {', '.join(LEVELS)}."
-            raise Refusal(422, msg)
-        chosen = _scenario(request, scenario)
-        store.update_profile(level=level, recasts_enabled=recasts, keep_audio=keep_audio)
-        session = store.start_session(level=level, scenario_key=chosen.key, live_model=settings_of(request).live_model)
-    focus = memory.top_focus_patterns(store, settings_of(request), datetime.now(UTC))
-    store.set_session_focus(session.id, [p.pattern_key for p in focus])
-    request.app.state.handover.start_warm_up(lambda: store.get_session(session.id).status == "active")
-    _answer(request, session)  # a failure shows on the session page, which offers a retry
-    return _open_session(request, session.id, autoplay=True)
+    with contextlib.ExitStack() as held:  # in flight until the opening line is stored, so nothing deletes the session
+        with request.app.state.review_lock:  # a review cannot start between the check and the new session
+            if (active := store.active_session()) is not None:
+                return _open_session(request, active.id, autoplay=False)
+            if store.active_review() is not None:
+                msg = "A review is still running. Start a new session when it has finished."
+                raise Refusal(409, msg)
+            if level not in LEVELS:
+                msg = f"Choose a level: {', '.join(LEVELS)}."
+                raise Refusal(422, msg)
+            chosen = _scenario(request, scenario)
+            if voice is not None and voice not in voice_choices(request):
+                msg = "Choose one of the listed voices."
+                raise Refusal(422, msg)
+            store.update_profile(level=level, recasts_enabled=recasts, keep_audio=keep_audio)
+            if voice is not None:  # tts_voice is stored as NULL, so a later change of the setting still takes effect
+                store.set_voice(None if voice == settings_of(request).tts_voice else voice)
+            session = store.start_session(
+                level=level, scenario_key=chosen.key, live_model=settings_of(request).live_model
+            )
+            held.enter_context(request.app.state.in_flight.working(session.id))
+        focus = memory.top_focus_patterns(store, settings_of(request), request.app.state.clock())
+        store.set_session_focus(session.id, [p.pattern_key for p in focus])
+        request.app.state.handover.start_warm_up(lambda: store.get_session(session.id).status == "active")
+        _answer(request, session)  # a failure shows on the session page, which offers a retry
+        return _open_session(request, session.id, autoplay=True)
 
 
 @router.get("/sessions/{session_id}", response_class=HTMLResponse, name="show_session")
@@ -111,7 +168,7 @@ def show_session(request: Request, session_id: int) -> Response:
     return _session_page(request, session_id)
 
 
-@router.post("/sessions/{session_id}/turns", name="add_turn")
+@_in_flight.post("/sessions/{session_id}/turns", name="add_turn")
 def add_turn(
     request: Request,
     session_id: int,
@@ -142,7 +199,7 @@ def add_turn(
     return _after_change(request, session_id, error=answer_error, notice=notice)
 
 
-@router.post("/sessions/{session_id}/reply", name="retry_reply")
+@_in_flight.post("/sessions/{session_id}/reply", name="retry_reply")
 def retry_reply(request: Request, session_id: int) -> Response:
     """Ask the partner again for the opening line or the reply to the learner's last turn."""
     session = _active(request, session_id)
@@ -151,35 +208,51 @@ def retry_reply(request: Request, session_id: int) -> Response:
 
 
 @router.patch("/turns/{turn_id}", response_class=HTMLResponse, name="edit_turn")
-def edit_turn(request: Request, turn_id: int, text: Annotated[str, Form()] = "") -> Response:
+def edit_turn(
+    request: Request, turn_id: int, text: Annotated[str, Form()] = "", created: Annotated[str, Form()] = ""
+) -> Response:
     """Change what a learner turn says for the review; the partner never replies to an edit.
 
+    ``created`` is the stamp of the turn the form was drawn for, and is required. An empty or too long text answers 422
+    and a turn that cannot be edited answers 409, both with the turn's fragment and a message.
+
     Raises:
-        Refusal: Not raised; an empty or too long text answers 422 and a turn that cannot be edited answers 409,
-            both with the turn's fragment and a message.
+        Refusal: ``created`` is missing (422), or the turn under this id is not the one the form was drawn for,
+            because of a Redo (409).
     """
     store = store_of(request)
     turn = store.get_turn(turn_id)
-    editable = store.get_session(turn.session_id).status in _EDITABLE
+    if not created:
+        msg = "That request did not say which turn to change, so nothing was saved. Reload the page."
+        raise Refusal(422, msg)
+    if created != turn.stamp:
+        msg = "That turn was removed with Redo, so your change was not saved. Reload the page."
+        raise Refusal(409, msg)
+    status = store.get_session(turn.session_id).status
+    editable, active = status in _EDITABLE, status == "active"
     cleaned = text.strip()
     if problem := _turn_problem(cleaned):
         return render(
             request,
             "_turn.html",
-            {"turn": turn, "editable": editable, "error": problem},
+            {"turn": turn, "editable": editable, "active": active, "turn_error": problem},
             422,
             headers=FRAGMENT_HEADER,
         )
     try:
-        updated = store.edit_turn_text(turn_id, cleaned)
+        updated = store.edit_turn_text(turn_id, cleaned, stamp=created)
     except ConflictError as error:
         return render(
-            request, "_turn.html", {"turn": turn, "editable": False, "error": str(error)}, 409, headers=FRAGMENT_HEADER
+            request,
+            "_turn.html",
+            {"turn": turn, "editable": False, "turn_error": str(error)},
+            409,
+            headers=FRAGMENT_HEADER,
         )
-    return render(request, "_turn.html", {"turn": updated, "editable": True, "saved": True})
+    return render(request, "_turn.html", {"turn": updated, "editable": True, "active": active, "saved": True})
 
 
-@router.post("/sessions/{session_id}/help/{kind}", response_class=HTMLResponse, name="help")
+@_in_flight.post("/sessions/{session_id}/help/{kind}", response_class=HTMLResponse, name="help")
 def help_command(request: Request, session_id: int, kind: str) -> Response:
     """Answer a help command about the partner's last reply; the answer is shown inline and is not a turn."""
     if kind not in tutor.HELP_KINDS:
@@ -207,9 +280,36 @@ def help_command(request: Request, session_id: int, kind: str) -> Response:
             help_text=answer,
             help_kind=kind,
             notice=problem,
-            help_audio=(last.id, "simpler") if problem is None else None,
+            help_audio=(last, "simpler") if problem is None else None,
         )
     return _session_page(request, session_id, help_text=answer, help_kind=kind)
+
+
+@router.post("/sessions/{session_id}/redo", name="redo_turn")
+def redo_turn(request: Request, session_id: int, turn: Annotated[str, Form()] = "") -> Response:
+    """Remove the learner's last turn and the partner's reply to it, so the learner can say it again (FR2).
+
+    ``turn`` is the stamp of the learner turn the page shows as last. It is required, and if another turn is last now,
+    nothing is removed, so a request sent twice cannot remove two exchanges.
+    The store commits before any file is deleted: a failure in between leaves a stray file, never a turn without its
+    audio. A typed turn's text comes back in the composer.
+    """
+    _active(request, session_id)
+    if not turn:
+        msg = "That request did not say which turn to redo, so nothing was removed. Reload the page."
+        raise Refusal(422, msg)
+    with request.app.state.in_flight.redoing(session_id):
+        removed = store_of(request).delete_last_exchange(session_id, stamp=turn)
+        audio.delete_turn_audio(request.app.state.audio_dirs, session_id, removed)
+    draft = removed[0].text_final if removed[0].input_mode == "typed" else ""
+    return _session_page(request, session_id, draft=draft, autoplay=False)
+
+
+@router.post("/profile/recasts", name="set_recasts")
+def set_recasts(request: Request, recasts: Annotated[bool, Form()]) -> Response:
+    """Turn recasts on or off (FR3.3); the partner's next reply uses the new setting."""
+    store_of(request).update_profile(recasts_enabled=recasts)
+    return Response(status_code=204)
 
 
 @router.post("/sessions/{session_id}/end", name="end_session")
@@ -218,6 +318,8 @@ def end_session(request: Request, session_id: int) -> Response:
     store_of(request).end_session(session_id)
     return _see_session(session_id)
 
+
+router.include_router(_in_flight)
 
 # endregion
 
@@ -282,18 +384,8 @@ def _store_voice_turn(request: Request, session: Session, upload: BinaryIO) -> R
     return None
 
 
-def _scenarios(request: Request) -> list[Scenario]:
-    settings = settings_of(request)
-    try:
-        return load_scenarios(settings.language, settings.language_override_dir)
-    except LanguageDataError as error:
-        _logger.exception("Cannot load the scenarios")
-        msg = f"The scenario list could not be read: {error}"
-        raise Refusal(500, msg) from error
-
-
 def _scenario(request: Request, key: str) -> Scenario:
-    for scenario in _scenarios(request):
+    for scenario in scenarios_of(request):
         if (scenario.key or "") == key:
             return scenario
     msg = "Choose one of the listed scenarios."
@@ -330,7 +422,7 @@ def _answer(request: Request, session: Session) -> tuple[str | None, str | None]
         raise Refusal(409, msg)
     scenario = _scenario_of(request, session)
     profile = store.get_profile()
-    focus = [p for p in (store.get_pattern(k) for k in store.session_focus(session.id)) if p is not None]
+    focus = _focus_patterns(store, session.id)
     prompt = tutor.build_system_prompt(session.level, scenario, profile.recasts_enabled, focus)
     settings = settings_of(request)
     chat_model = request.app.state.chat_model
@@ -371,7 +463,7 @@ def _speak(request: Request, turn: Turn) -> str | None:
     if request.app.state.synthesizer is None:
         return None
     try:
-        synthesis = request.app.state.synthesizer.synthesize(turn.text_final)
+        synthesis = request.app.state.synthesizer.synthesize(turn.text_final, voice=session_voice(request))
         name = _save_reply(request, turn, synthesis.audio, None)
     except (ModelError, audio.AudioError, OSError) as error:
         _logger.warning("The partner's line in session %s could not be spoken: %s", turn.session_id, error)
@@ -418,7 +510,9 @@ def _speak_variant(
     if request.app.state.synthesizer is None:
         return None, "Voice replies are not available."
     try:
-        synthesis = request.app.state.synthesizer.synthesize(text, length_scale=length_scale)
+        synthesis = request.app.state.synthesizer.synthesize(
+            text, length_scale=length_scale, voice=session_voice(request)
+        )
         name = _save_reply(request, turn, synthesis.audio, variant)
     except (ModelError, audio.AudioError, OSError) as error:
         _logger.warning("Help audio in session %s could not be made: %s", session.id, error)
@@ -432,19 +526,19 @@ def _help_slower(request: Request, session: Session, turn: Turn) -> Response:
     """Say the partner's last reply again at ``SLOW_LENGTH_SCALE``; the file is made once and reused. No model call."""
     dirs: audio.AudioDirs = request.app.state.audio_dirs
     cached = audio.path_for(dirs, session, f"reply-{turn.id}-slow.wav")
-    if not cached.is_file():
+    if not audio.is_newer_than(cached, turn.created_at):  # an older one is left over from a turn Redo removed
         _name, problem = _speak_variant(request, session, turn, turn.text_final, "slow", SLOW_LENGTH_SCALE)
         if problem is not None:
             return _session_page(request, session.id, error=problem, status=502)
-    return _session_page(request, session.id, help_kind="slower", help_audio=(turn.id, "slow"))
+    return _session_page(request, session.id, help_kind="slower", help_audio=(turn, "slow"))
 
 
 def _scenario_of(request: Request, session: Session) -> Scenario:
-    for scenario in _scenarios(request):
+    for scenario in scenarios_of(request):
         if scenario.key == session.scenario_key:
             return scenario
     # The scenario file was edited after the session started: fall back to free chat rather than lose the session.
-    return next(s for s in _scenarios(request) if s.is_free_chat)
+    return next(s for s in scenarios_of(request) if s.is_free_chat)
 
 
 def _after_change(request: Request, session_id: int, *, error: str | None, notice: str | None = None) -> Response:
@@ -466,7 +560,7 @@ def _session_page(
     draft: str = "",
     help_text: str | None = None,
     help_kind: str | None = None,
-    help_audio: tuple[int, str] | None = None,
+    help_audio: tuple[Turn, str] | None = None,
     full_page: bool = False,
 ) -> Response:
     store = store_of(request)
@@ -485,6 +579,7 @@ def _session_page(
         "profile": store.get_profile(),
         "autoplay_turn": _newest_partner_turn(turns) if autoplay and session.status == "active" else None,
         "draft": draft,
+        "redo_turn": next((t for t in reversed(turns) if t.role == "learner"), None),
         "help_text": help_text,
         "help_kind": help_kind,
         "help_audio": help_audio,
@@ -496,7 +591,34 @@ def _session_page(
     if is_htmx(request) and not full_page:
         headers = FRAGMENT_HEADER if error else None
         return render(request, "_conversation.html", context, status, headers=headers)
-    return render(request, "session.html", context, status)
+    return render(request, "session.html", {**context, **_page_context(request, session)}, status)
+
+
+def _page_context(request: Request, session: Session) -> dict[str, object]:
+    """What only the whole page shows: the header's times and the side panel's focus patterns."""
+    store = store_of(request)
+    patterns = _focus_patterns(store, session.id)
+    latest: dict[str, Mistake] = store.latest_accepted_mistakes(p.pattern_key for p in patterns)
+    started = datetime.fromisoformat(session.started_at)
+    ended = None if session.ended_at is None else datetime.fromisoformat(session.ended_at)
+    return {
+        "focus": [(p, latest.get(p.pattern_key)) for p in patterns],
+        "started": format_local(request, started, with_time=True),
+        "started_ms": round(started.timestamp() * 1000),
+        "ended_ms": None if ended is None else round(ended.timestamp() * 1000),
+        "elapsed": _duration((ended or request.app.state.clock()) - started),
+    }
+
+
+def _focus_patterns(store: Store, session_id: int) -> list[Pattern]:
+    return [p for p in (store.get_pattern(k) for k in store.session_focus(session_id)) if p is not None]
+
+
+def _duration(elapsed: timedelta) -> str:
+    """``04:12``, or ``1:04:12`` from an hour on; ptt.js counts on in the same form."""
+    minutes, seconds = divmod(max(0, int(elapsed.total_seconds())), 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}:{minutes:02}:{seconds:02}" if hours else f"{minutes:02}:{seconds:02}"
 
 
 def _newest_partner_turn(turns: list[Turn]) -> int | None:

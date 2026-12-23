@@ -1,26 +1,76 @@
+{# Everything on the review page: polling replaces #review while the review runs. #}
+{% from "_icons.html" import icon %}
 <div id="review"{% if session.status == 'reviewing' %} hx-get="{{ url_for('show_review', session_id=session.id) }}"
      hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+  <nav class="breadcrumb" aria-label="Breadcrumb">
+    <a href="{{ url_for('start_page') }}">Home</a> <span aria-hidden="true">/</span>
+    <span aria-current="page">Session {{ session.id }}</span>
+  </nav>
+  <div class="page-head">
+    <div>
+      <h1>Session {{ session.id }} review</h1>
+      <p class="muted">{% if scenario_title %}{{ scenario_title }} &middot; {% endif %}Level {{ session.level }} &middot; {{ started }}</p>
+      {% if duration %}<p class="muted duration">The review took {{ duration }}.</p>{% endif %}
+    </div>
+    <div class="review-actions">
+      {% if session.status == 'reviewed' %}{% include "_review_finish.html" %}
+      {% else %}{# After a failed review the turns can still be corrected. A finished one has the link in its side panel. #}
+      <a class="btn btn-lg" href="{{ url_for('show_session', session_id=session.id) }}">{{ icon('notebook') }}Open transcript</a>
+      {% endif %}
+    </div>
+  </div>
   {% if session.status == 'reviewing' %}
-  <p role="status">The review is running. This page updates when it is done.</p>
+  <p class="card" role="status">The review is running. This page updates when it is done.</p>
   {% elif session.status == 'review_failed' %}
-  <p role="alert" class="error">The review failed: {{ session.review_error }}</p>
-  <form method="post" action="{{ url_for('start_review', session_id=session.id) }}"
-        hx-post="{{ url_for('start_review', session_id=session.id) }}" hx-swap="none"
-        hx-sync="this:drop" hx-disabled-elt="find button">
-    <button type="submit">Try the review again</button>
-  </form>
+  <div class="banner banner-warn">
+    <span class="banner-icon">{{ icon('alert') }}</span>
+    <p role="alert" class="banner-body error">The review failed: {{ session.review_error }}</p>
+    <form method="post" action="{{ url_for('start_review', session_id=session.id) }}"
+          hx-post="{{ url_for('start_review', session_id=session.id) }}" hx-swap="none"
+          hx-sync="this:drop" hx-disabled-elt="find button">
+      <button type="submit" class="btn btn-primary">{{ icon('repeat') }}Try the review again</button>
+    </form>
+  </div>
   {% elif session.status == 'reviewed' %}
-  {% if duration %}<p class="duration">The review took {{ duration }}.</p>{% endif %}
-  {% if items %}
-  <p>Accept the mistakes that are real and reject the rest. You can change your mind.</p>
-  <ol class="mistakes">
-    {% for item in items %}{% include "_mistake.html" %}{% endfor %}
-  </ol>
+  {# Stays in place, so that screen readers hear what a later decision puts into it. #}
+  <div id="review-announce" class="visually-hidden" role="status"></div>
+  {% include "_review_tiles.html" %}
+  <div class="split">
+    <section aria-labelledby="fix-title">
+      <h2 id="fix-title">What to fix</h2>
+      {% if groups %}
+      <p class="muted">Accept the mistakes that are real and reject the rest. You can change your mind.</p>
+      <ol class="review-groups">
+        {% for group in groups %}
+        <li class="review-group card">
+          <p class="line said"><span class="line-label">You said</span>
+            <span class="line-text" lang="de">{% for text, marked in group.sentence %}{% if marked %}<mark>{{ text }}</mark>{% else %}{{ text }}{% endif %}{% endfor %}</span></p>
+          <ol class="mistakes">
+            {% for item in group['items'] %}{% include "_mistake.html" %}{% endfor %}
+          </ol>
+        </li>
+        {% endfor %}
+      </ol>
+      {% else %}
+      <p class="card">No mistakes were found in this session.</p>
+      {% endif %}
+    </section>
+    <aside class="review-side" aria-label="After this review">
+      {% include "_review_next.html" %}
+      <section class="card">
+        <h3>Transcript</h3>
+        <p class="muted">The whole conversation, with the text of your turns that the review read.</p>
+        <a class="btn" href="{{ url_for('show_session', session_id=session.id) }}">{{ icon('notebook') }}Open transcript</a>
+      </section>
+      {% if recordings %}
+      <p class="muted recordings-note">{{ icon('lock') }}
+        <span>{% if recordings == 'deleted' %}Your recordings were deleted when this review started.{% elif recordings == 'kept' %}Your recordings are kept on this computer.{% else %}Some recordings could not be deleted yet. Fehlerheft tries again the next time it starts.{% endif %}</span></p>
+      {% endif %}
+    </aside>
+  </div>
   {% else %}
-  <p>No mistakes were found in this session.</p>
-  {% endif %}
-  {% else %}
-  <p>This session has not been reviewed yet. <a href="{{ url_for('show_session', session_id=session.id) }}">Go to the transcript</a>
+  <p class="card">This session has not been reviewed yet. <a href="{{ url_for('show_session', session_id=session.id) }}">Go to the transcript</a>
     to correct your turns and start the review.</p>
   {% endif %}
 </div>
+{% if badge_oob %}{% with oob=True %}{% include "_review_badge.html" %}{% endwith %}{% endif %}

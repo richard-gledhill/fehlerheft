@@ -169,6 +169,26 @@ def test_turn_audio_slow_and_simpler_variants_served(rig: Rig) -> None:
     assert rig.client.get(f"/turns/{partner.id}/audio?variant=simpler").status_code == 404  # not made yet
 
 
+@pytest.mark.parametrize("variant", [None, "slow", "simpler"])
+def test_turn_audio_other_stamp_not_found(rig: Rig, variant: str | None) -> None:
+    session = _session(rig)
+    partner = rig.store.add_turn(session.id, role="partner", text="Hallo", expected_last_role="none")
+    folder = rig.dirs.work / f"session-{session.id}"
+    folder.mkdir(parents=True)
+    name = f"reply-{partner.id}{'' if variant is None else '-' + variant}.wav"
+    (folder / name).write_bytes(WAV)
+    rig.store.set_turn_audio(partner.id, f"reply-{partner.id}.wav", 1)
+    query = {} if variant is None else {"variant": variant}
+
+    def fetch(**extra: str) -> int:
+        return rig.client.get(f"/turns/{partner.id}/audio", params={**query, **extra}).status_code
+
+    assert fetch(v=partner.stamp) == 200
+    assert fetch() == 200
+    assert fetch(v="1") == 404
+    assert fetch(v="") == 404
+
+
 @pytest.mark.parametrize("variant", ["fast", "../x", "", "SLOW"])
 def test_turn_audio_unknown_variant_not_found(rig: Rig, variant: str) -> None:
     session = _session(rig)

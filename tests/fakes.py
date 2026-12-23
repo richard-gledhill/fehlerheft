@@ -121,10 +121,13 @@ def silent_wav(frames: int = 8) -> bytes:
 class FakeSynthesizer:
     """A :class:`~fehlerheft.models.Synthesizer` that returns a minimal WAV and records ``(text, length_scale)``.
 
+    The voice of each call is in ``voices``, in the same order.
+
     A queued ``Exception`` is raised by the next call, then discarded.
     """
 
     calls: list[tuple[str, float]] = field(default_factory=list)
+    voices: list[str | None] = field(default_factory=list)
     errors: list[Exception] = field(default_factory=list)
     elapsed_ms: float = 1.0
     on_call: Callable[[str, float], None] | None = None
@@ -133,9 +136,10 @@ class FakeSynthesizer:
         """Append errors to raise, in order, on later calls."""
         self.errors.extend(errors)
 
-    def synthesize(self, text: str, *, length_scale: float = 1.0) -> Synthesis:
+    def synthesize(self, text: str, *, length_scale: float = 1.0, voice: str | None = None) -> Synthesis:
         """Record the call, run ``on_call`` if set, and return a short silent WAV, or raise the next queued error."""
         self.calls.append((text, length_scale))
+        self.voices.append(voice)
         if self.on_call is not None:
             self.on_call(text, length_scale)
         if self.errors:

@@ -70,13 +70,13 @@ To run the tests across every supported Python version (3.12 to 3.15), run `uv r
 ```bash
 uv run fehlerheft config                         # show the effective settings and where the files are
 uv run fehlerheft config --init                  # write a commented config.toml to edit
-uv run fehlerheft config --init --languages      # also copy the category and scenario files to edit
+uv run fehlerheft config --init --languages      # also copy the category, scenario and voice files to edit
 ```
 
 `fehlerheft config` prints the config file path (and whether it exists), the language override folder, the data
 folder, and every effective setting. `--init` writes a `config.toml` in which every setting is commented out at its
 default; it never overwrites a file that exists, and says so when there is nothing to write. `--languages` (only with
-`--init`) also copies the packaged `categories.toml` and `scenarios.toml` for editing.
+`--init`) also copies the packaged `categories.toml`, `scenarios.toml` and `voices.toml` for editing.
 
 The config file is `config.toml` in the user config folder (on Windows
 `%LOCALAPPDATA%\fehlerheft\config.toml`, found with `platformdirs`; `fehlerheft config` prints the exact path). A
@@ -103,7 +103,7 @@ file, the default. An invalid value is reported with the setting's name and the 
 | `whisper_compute_type` | `float16` | The CTranslate2 compute type, for example `float16` on a GPU or `int8` on a CPU. |
 | `max_recording_seconds` | `60` | The longest push-to-talk recording, 5 to 300 seconds; the browser stops it by itself. |
 | `tts_url` | `http://127.0.0.1:5000` | Where the Piper text-to-speech server listens; the host must be `127.0.0.1` or `localhost`. |
-| `tts_voice` | `de_DE-thorsten-high` | The Piper voice name (the file is `<tts_voice>.onnx` in `voice_dir`). |
+| `tts_voice` | `de_DE-thorsten-high` | The default Piper voice (the files are `<tts_voice>.onnx` and `<tts_voice>.onnx.json` in `voice_dir`); Home can [choose another](#choose-the-partners-voice). |
 | `voice_dir` | `voices` in the user data folder | The folder holding the voice files. |
 | `tts_command` | none | A command (a list of arguments) that starts the Piper server, replacing the default. |
 | `tts_start_timeout_s` | `30` | Seconds to wait for a started Piper server to answer. |
@@ -115,10 +115,11 @@ measurements ([ADR-005](https://github.com/richard-gledhill/fehlerheft/blob/main
 `doctor`, `eval-stt`, `eval-live` and `eval-corrections` use these settings for any option you leave out
 (`eval-stt` and `eval-live` build their speech-to-text model from the `whisper_*` settings).
 
-### Edit the mistake categories and conversation scenarios
+### Edit the mistake categories, conversation scenarios and voices
 
-The categories (what kinds of mistake the review files) and the scenarios (what the partner role-plays) are TOML data,
-not code. Run `fehlerheft config --init --languages` to copy the packaged `categories.toml` and `scenarios.toml` into
+The categories (what kinds of mistake the review files), the scenarios (what the partner role-plays) and the voices
+(what Home offers) are TOML data, not code. Run `fehlerheft config --init --languages` to copy the packaged
+`categories.toml`, `scenarios.toml` and `voices.toml` into
 `languages/<language>/` in the config folder (for German, `languages/de/`), then edit the copies. A file there
 replaces the packaged file of the same name; delete it to go back to the packaged one. A copy does not follow later
 updates to the packaged file.
@@ -129,6 +130,9 @@ updates to the packaged file.
   no scenario (free chat has no key). Then one `[[scenarios]]` table each with `key`, `title`, `setting` (German, given
   to the partner), `role` (German) and `levels` (any of `"A1"`, `"A2"`, `"B1"`). The `key` is stored with each
   session, so don't rename it. The order in the file is the order shown.
+- `voices.toml`: one `[[voices]]` table each with `name` (the Piper voice name), `label`, `gender` (`"male"` or
+  `"female"`), `licence`, `source` (where you read the licence) and, if the voice needs a newer Piper, `min_piper`.
+  Keep at least one male and one female voice.
 
 A file that is not valid TOML, or has a missing field, an unknown level or a repeated key, is reported with its path
 and the problem.
@@ -165,7 +169,7 @@ treated as stale only when the `serve` that started it has ended.
 
 ### Install Piper and the Thorsten voice
 
-The partner's voice is [Piper](https://github.com/OHF-Voice/piper1-gpl) with the German Thorsten voice (CC0). Piper is
+The partner's voice is [Piper](https://github.com/OHF-Voice/piper1-gpl) with the German Thorsten voice. Piper is
 GPL-licensed, so Fehlerheft never imports it; it runs as its own server process and Fehlerheft talks to it over HTTP
 on `127.0.0.1`. Install it as a uv tool, then download the voice into `voice_dir` (by default the `voices` folder in
 the user data folder; `fehlerheft config` shows it):
@@ -176,61 +180,139 @@ uv tool run --from "piper-tts[http]" python -m piper_tts.download_voices de_DE-t
 ```
 
 `fehlerheft doctor` checks both and prints the download command with your own `voice_dir` filled in if the voice
-file is missing. `fehlerheft serve` starts and stops the Piper server for you (see
+file is missing.
+
+### Choose the partner's voice
+
+[Home](#start-a-session-on-home) offers two German voices: Thorsten (male, `de_DE-thorsten-high`, the default) and Kerstin
+(female, `de_DE-kerstin-medium`, which needs Piper 1.5 or newer). Both German datasets are CC0, and both voices were
+finetuned from an English voice (details in `voices.toml`); Kerstin's base uses the Hi-Fi Multi-Speaker English TTS
+Dataset by NVIDIA Corporation (<https://www.openslr.org/109/>, CC BY 4.0, voice of Cori Samuel). A voice is
+offered when its two files, `<voice>.onnx` and `<voice>.onnx.json`, are in `voice_dir`. To add Kerstin:
+
+```bash
+uv tool run --from "piper-tts[http]" python -m piper_tts.download_voices de_DE-kerstin-medium --download-dir "<voice_dir>"
+```
+
+Reload Home; a new voice needs no restart. A Piper upgrade does: stop Fehlerheft, run
+`uv tool upgrade piper-tts`, then start it again. With one voice installed, Home shows "Partner voice: <name>" instead of a
+choice. "Add another voice" holds the download command for each offered voice that is not installed. Your choice is saved when you start a session and used for everything the partner
+says, including "Repeat more slowly" and "Say it more simply". Choosing the voice named by `tts_voice` means "follow
+the setting", and so does a voice you have since removed. If you set `tts_command` or run your own Piper server, it
+must be able to find the second voice (`--data-dir`): Piper answers a voice it cannot find with its default voice and
+reports no error. `fehlerheft serve` starts and stops the Piper server for you (see
 [Start the web app with `serve`](#start-the-web-app-with-serve)), so you do not run it yourself.
 
-### Hear the partner
+### Start a session on Home
 
-- **Spoken replies.** Each partner reply (and the opening line) is spoken and has a player; the newest reply plays by
-  itself. The opening line starts a moment (under a second) after you press "Start session". "Replay" plays a reply
-  again from the start and stops any other audio that is playing; your own recorded turns have a "Replay" button too.
-  If your browser refuses to play a reply by itself, the button reads "Play" instead; press it. If the voice fails,
-  the text is kept and a message says so.
-- **Playback speed.** The "Playback speed" slider (0.5 to 1.5 times) changes how fast the replies play and is
-  remembered for next time. The default is 0.8 times, slower than the voice's natural pace. It only changes
-  playback; it does not re-make the audio. "Repeat more slowly" is slower still.
-- **Hide partner text.** "Hide partner text" hides the partner's written replies so you practise listening; each
-  reply has a "Show text" button to look when you are stuck, and the choice is remembered in your browser.
-- **Help buttons.** "Repeat more slowly" says the partner's last reply again, slower (no model call). "Say it more
-  simply" restates it in easier German, shown and spoken. "Explain in English" is text only. None of these is a turn:
-  they are not stored in the transcript or reviewed.
+"Home" is the first page. The sidebar holds "Home", "Patterns", the [Dark mode](#dark-mode) switch and the note
+"Runs on this computer". A number beside "Home" counts the sessions still to review.
 
-### Hold a session
+Above the form, Home says what needs attention:
 
-You can speak your turns or type them. Ending a session leads to its review, described in the next section.
+- **A session is in progress.** Only one session can be active at a time. Press "Continue your session".
+- **A session is waiting for review** (or several are). "Review session N" opens the newest of them: its transcript
+  if the review has not been started, otherwise its review page. Its mistakes don't shape your next conversations
+  until you review it.
+- **A review is running.** You can't start a new session or [delete one](#delete-a-session) until it has finished.
 
-1. **Start.** On the start page choose your level (A1, A2 or B1), a scenario or free chat, whether the partner
-   repeats your sentences correctly (recasts, on by default), and whether to keep your recordings (see
-   [Keep or delete your recordings](#keep-or-delete-your-recordings)). Press "Start session". The partner opens the
-   conversation in German at your level, in character for the scenario, and speaks the opening line. Only one session can be active at a time;
-   the start page offers to continue it.
-2. **Speak your turns.** Hold the "Hold to talk" button, or hold Space, while you speak, and let go when you are
-   done. The first time, your browser asks to use the microphone: allow it for this page (`http://127.0.0.1` counts
-   as a secure page, so the browser offers the choice). The recording stops by itself after `max_recording_seconds`.
-   A press shorter than a third of a second is ignored. Your recording is turned into text on your computer, and
-   the partner answers the text it heard. If the microphone is blocked or unavailable, a message says so; you can
-   always type instead.
-3. **Or type.** Write German in "Your turn" and press "Send". If the model fails or times out, your turn is kept and
-   an error is shown: press "Try again" to ask for the answer again (the same button appears if the opening line
-   failed).
-4. **Check and correct what was heard.** Each of your turns has its own text box. Speech-to-text can hear something
-   other than what you said; correct the text and press "Save" if so (or if you meant to write something else). The
-   turn then shows "Heard: ..." with what the computer first heard, next to your corrected text. An edit never
-   changes the conversation or triggers a new reply: the partner has already answered what was heard. It only
-   changes the text the review will read, so correct the text to what you actually said.
-5. **Replay a turn.** A spoken turn has a player ("Replay your turn") on the conversation page and on the
-   transcript page, until the review starts (or for good, if you keep your recordings). A typed turn has no audio.
-6. **Ask for help.** After a partner reply, "Repeat more slowly" says it again slowly, "Explain in English" gives a
-   short English explanation of the reply and "Say it more simply" restates it in easier German (see
-   [Hear the partner](#hear-the-partner)). The answer appears under the conversation and is not a turn,
-   so it is not stored in the transcript or reviewed.
-7. **End the session.** "End session" opens the transcript page, where you can make last edits to your turns before
-   starting the review (see below). Once the review has started, turns can no longer be edited, so every proposed
-   mistake still matches the text that was reviewed.
+Under "New conversation", choose:
+
+- **Your level:** A1, A2 or B1.
+- **Scenario:** one of the cards, free chat first. Scenarios for other levels are listed under "Not offered at ..."
+  and can't be chosen. Without JavaScript, press "Show scenarios for this level" after changing the level.
+- **Partner voice:** shown as a choice when [more than one voice](#choose-the-partners-voice) is available.
+- **Recasts:** the partner repeats your sentence back correctly, without stopping the chat. On by default.
+- **Keep my recordings after review:** see [Keep or delete your recordings](#keep-or-delete-your-recordings).
+
+Press "Start speaking". The partner opens the conversation in German at your level, in character for the scenario,
+and speaks the opening line. While a session is active the button reads "Continue session".
+
+Home also shows your current "Focus patterns", each with your latest example and how often you got it wrong, and
+"Open all patterns". "Recent sessions" lists every session, newest first, with its date, scenario, level, accepted
+mistakes (a dash until it is reviewed) and status: "Active", "Reviewing", "To review" or "Reviewed". A session is
+"To review" until it has been reviewed and every proposed mistake accepted or rejected. Its number opens the
+transcript while it is active or ended, and the review page afterwards. "Delete" [deletes the session](#delete-a-session).
+
+#### Delete a session
+
+"Delete" beside a session under "Recent sessions" opens a page which shows its number, date, scenario and number of
+turns, and whether it has recordings. Press "Delete session" to delete it, or "Cancel" to go back to Home.
+**This cannot be undone.** It works without JavaScript.
+
+Deleting removes the session's conversation, its mistakes and its recordings, including those you chose to keep. If the
+session added accepted mistakes or correct uses to your patterns, the page asks what to do with them:
+
+- **Keep the counts.** "Times wrong", "Times right" and "Mastered" stay as they are and still steer your next
+  conversations. The patterns lose their examples from this session; one with no other example shows its rule and a
+  correct example instead. "Last 5 reviews" covers only the sessions you
+  still have.
+- **Remove the counts.** Every pattern the session touched is counted again as if the session had never happened, so a
+  pattern may lose or gain "Mastered", and a pattern found in no other session is removed.
+
+Either way, a pattern that stays keeps its correct example, which may be a corrected sentence of yours from the deleted
+session.
+
+An active session has no "Delete" link: end it first. While a review is running, no session has one, because the review
+may be using a pattern which only the session you delete has: wait for it to finish. If one of its
+recordings is in use (for example still playing in another tab, on Windows), the session is not deleted and stays in the
+list; try again. Copies of the database which you made yourself are not changed, and the database file may hold the
+deleted text until the space is used again.
+
+### Hold a conversation
+
+The conversation page has no sidebar. Its header shows the scenario, the session number and level, the time in the
+session, a dark mode button and "End & review". The "×" goes to Home and leaves the session open. Beside the
+conversation, "Steering toward" lists this session's focus patterns (the partner does not name them) and "Listening"
+holds the listening settings.
+
+1. **Speak your turns.** Hold the mic button (its accessible name is "Hold to talk"), or hold Space, while you speak,
+   and let go to send. The first time, your browser asks to use the microphone: allow it for this page
+   (`http://127.0.0.1` counts as a secure page, so the browser offers the choice). Your recording is turned into text
+   on your computer, and the partner answers the text it heard. A press shorter than a third of a second is ignored,
+   and a recording stops by itself after `max_recording_seconds`. If the microphone is blocked or unavailable, a
+   message says so. Space belongs to a text field or another control while that has the focus.
+2. **Or type.** Write German in the "Type instead of speaking…" box and press Enter or the send button. If the model
+   fails or times out, your turn is kept and an error is shown: press "Try again" to ask for the answer again (the
+   same button appears if the opening line failed).
+3. **Fix what was heard.** Under one of your turns, "Fix transcript" opens "The text the review will read". Correct
+   it to what you actually said and press "Save". The bubble then also shows "Heard: ..." with what the computer first
+   heard. An edit never changes the conversation or triggers a new reply: it only changes what the review reads.
+4. **Play audio.** The newest partner reply plays by itself, with a progress bar. "Replay" plays a reply again and
+   "My recording" plays your own spoken turn; both read "Pause" while playing, and only one thing plays at a time.
+   If your browser refuses to play a reply by itself, the button reads "Play": press it. A typed turn has no audio.
+   If the voice fails, the text is kept and a message says so.
+5. **Set up your listening.** "Playback speed" (0.5 to 1.5 times, default 0.8) changes only how fast the audio plays
+   and is remembered. Turn "Show partner text" off to practise listening: each reply then has a "Show text" button.
+   "Recasts" turns recasts on or off from the partner's next reply.
+6. **Ask for help.** "Repeat more slowly" says the partner's last reply again, slower (no model call). "Say it more
+   simply" restates it in easier German, shown and spoken. "Explain in English" gives a short explanation, text only.
+   The answer appears under the conversation. It is not a turn, so it is not stored or reviewed. The help buttons are
+   hidden while the partner owes you a reply.
+7. **End the session.** Press "End & review". This ends the session but does not start the review yet: the page shows
+   the transcript, where each of your turns is a text box you can still correct and "Save". Then press
+   "Start review" (see [Review a session](#review-a-session)).
+
+#### Redo last turn
+
+"Redo last turn" is for when you misspoke or were misheard. It removes your last turn, the partner's reply to it and
+their audio, so you can say it again. A typed turn's text comes back in the box as a draft; a spoken turn is simply
+recorded again. Press it again to go back one more exchange. The browser asks you to confirm first, because **this
+cannot be undone**. The removed turns never reach the review.
+
+The button is there while the session is active and you have a turn (it needs JavaScript). It is refused, and nothing
+is removed:
+
+- while the partner is still working on a turn, a retry or a help request ("The partner is still working. Redo your
+  turn when the answer is there.");
+- if the conversation has changed since the page was drawn, for example in another tab (reload the page);
+- once the session has ended.
+
+While you are recording or sending, the button is disabled.
 
 ### Read the Timing section and GPU memory
 
-**Timing.** After at least one spoken turn, the conversation and transcript pages have a "Timing" section. It shows
+**Timing.** After at least one spoken turn, the conversation and transcript pages have a "Timing" section at the top. It shows
 the median and the longest time for each stage of a spoken turn, from you letting go of the button to the partner's
 voice starting:
 
@@ -256,36 +338,56 @@ live model again in the background when the session starts, so its first turn is
 ### Keep or delete your recordings
 
 While a session runs, and after you end it, your recordings wait in the `audio` folder inside `cache_dir`, one folder
-per session. When you press "Start review", that folder is deleted, so the replay players disappear, unless
-"Keep my recordings after the review starts" was ticked on the start page. Then your recordings (not the partner's
+per session. When you press "Start review", that folder is deleted, so "My recording" disappears, unless
+"Keep my recordings after review" was on when you started the session. Then your recordings (not the partner's
 audio) are moved to an `audio` folder in the user data folder (`fehlerheft config` prints it), one folder per session,
 and stay replayable from the transcript. The choice is remembered for the next session. Ending a session deletes
-nothing. A recording from a session that was never ended is cleaned up the next time the app starts. Nothing is ever
-uploaded: recordings stay on your computer.
+nothing; "Redo last turn" deletes the audio of the turns it removes, and [deleting a session](#delete-a-session) deletes
+all of its audio, kept recordings included. A recording from a session that was never ended
+is cleaned up the next time the app starts. Nothing is ever uploaded: recordings stay on your computer.
 
 ### Review a session
 
 1. **Start the review.** On the transcript page of an ended session press "Start review". The review runs in the
    background and reads each of your turns (with the partner's turn before it as context) using the review model.
    It needs Ollama, like the conversation. A review cannot start while another session is active, and you cannot
-   start a new session while a review runs (the two models would compete for GPU memory); the start page says so.
-2. **Wait.** The review page shows that the review is running and updates itself when it is done. When it is done
-   it shows how long the review took.
-3. **Accept or reject.** Each proposed mistake shows what you wrote with the part to change highlighted, the better
-   sentence, its category and a short English explanation. Press "Accept" for a real mistake and "Reject" for a
-   wrong suggestion. You can change a decision at any time; counts follow your latest decision. If the review finds
-   nothing, the page says so. Suggestions below the `review_threshold` confidence (default 0.7) are not shown.
-4. **If the review fails.** If Ollama is down or the model gives unusable answers, the page shows the reason and
+   start a new session while a review runs (the two models would compete for GPU memory); Home says so. Once the
+   review has started, turns can no longer be edited.
+2. **Wait.** The review page says that the review is running and updates itself when it is done. It then shows how
+   long the review took, and the tiles "Your turns" and "Mistakes to decide" (with how many are recurring).
+3. **Accept or reject.** "What to fix" has one group per turn with a mistake: "You said", with the parts to change
+   marked, then a card for each mistake with its category, its pattern, the "Correct" sentence and a short English
+   explanation. "Recurring" means you accepted a mistake of that pattern in an earlier session. Press "Accept" for a
+   real mistake and "Reject" for a wrong suggestion; you can change your mind, and counts follow your latest decision.
+   If the review finds nothing, the page says "No mistakes were found in this session." Suggestions below the
+   `review_threshold` confidence (default 0.7) are not shown.
+4. **Finish review.** The button is disabled until every mistake is accepted or rejected, and says how many are left.
+   It takes you back to Home. Beside the list, "Your next conversation" previews the focus patterns given your
+   decisions so far ("New" for a pattern first accepted in this session, "Focus" otherwise), with "Manage patterns";
+   "Open transcript" shows the whole conversation; and a note says what happened to your recordings.
+5. **If the review fails.** If Ollama is down or the model gives unusable answers, the page shows the reason and
    "Try the review again". A retry replaces the earlier attempt. If you stop the app while a review runs, it is
-   marked failed ("interrupted") the next time the app starts, and you can retry it. Sessions waiting for a review
-   or a retry are listed on the start page.
+   marked failed ("interrupted") the next time the app starts, and you can retry it. Home lists sessions waiting for
+   a review or a retry.
 
 ### See your patterns
 
-"Patterns" in the page header opens your patterns. Only mistakes you accepted count. The first table shows accepted
-mistakes per category. Below it, each pattern (a recurring kind of mistake, such as "uses *haben* instead of *sein*
-in the Perfekt") shows its category, a correct example, how many times you got it wrong, how many times you used it
-correctly, and whether it is mastered.
+"Patterns" in the sidebar opens your patterns: the recurring kinds of mistake, such as "uses *haben* instead of
+*sein* in the Perfekt". Only mistakes you accepted count, and they are listed most often wrong first. A vocabulary
+pattern is about one word or phrase; "Correct wording: …" means the review named no rule, only what to say.
+
+The first start after an update may tidy this list: earlier versions could collect unrelated mistakes in one pattern,
+and each of them now moves to a pattern for its own correct wording. Your accept and reject decisions stay.
+
+- **Filter and search.** The category chips ("All" and one per category, each with its number of accepted mistakes)
+  and the "Search patterns or words" box work together. Search looks in the pattern, its category and your latest
+  example. Both need JavaScript; without it every pattern is listed.
+- **The table** shows each pattern with your latest example, its category, "Times wrong", "Last 5 reviews" (a bar per
+  review, counting the last five sessions whose mistakes are all decided) and "Status": "Focus" (worked into your
+  next conversations), "Mastered", or a dash.
+- **The detail.** Choose a pattern to see "Times wrong" and "Times right", "The rule" (the explanation of your latest
+  accepted mistake), and under "From your sessions" your own examples, newest first, each linked to its review.
+  "Show all N" opens the rest, and "Start a session" goes to Home.
 
 ### How focus and mastery work
 
@@ -302,6 +404,11 @@ correctly, and whether it is mastered.
   time, after the session's mistakes, so a pattern you got wrong early and right later in the same session counts
   as wrong first, then right.
 
+### Dark mode
+
+Fehlerheft follows your system's light or dark theme until you use the "Dark mode" switch in the sidebar, or the
+button with the same name in the conversation header. Your choice is then remembered in the browser.
+
 ### Check your local setup with `doctor`
 
 ```bash
@@ -311,8 +418,10 @@ uv run fehlerheft doctor [--model NAME] [--ollama-url URL] [--tts-url URL] [--vo
 Prints one line per check with a fix for anything that is not fine, and exits non-zero if a check fails. Checks:
 Python version and platform (NFR7), Ollama reachable and each `--model` pulled, the Piper tool installed (the fix is
 `uv tool install "piper-tts[http]"`), the TTS server reachable (a warning only, since `serve` will start it), free
-disk space in the user data folder, CUDA and its DLLs, the Whisper model, and the Piper voice file (the fix is the
-download command into `voice_dir`, see [Install Piper and the Thorsten voice](#install-piper-and-the-thorsten-voice)).
+disk space in the user data folder, CUDA and its DLLs, the Whisper model, and the Piper voice file of `tts_voice` (the
+fix is the download command into `voice_dir`, see [Install Piper and the Thorsten voice](#install-piper-and-the-thorsten-voice)).
+The other [offered voices](#choose-the-partners-voice) are listed too: a missing one, or one that needs a newer Piper,
+is shown as `[INFO]` with what to run, and never fails the check.
 `--model` may be repeated; `--ollama-url` defaults to the configured `ollama_url` (normally
 `http://127.0.0.1:11434`), `--tts-url` to the configured `tts_url` (`http://127.0.0.1:5000`) and `--voice-file` to
 `voice_dir/<tts_voice>.onnx`.

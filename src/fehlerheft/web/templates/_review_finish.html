@@ -1,0 +1,9 @@
+{% from "_icons.html" import icon %}
+<div id="review-finish" class="review-finish"{% if oob %} hx-swap-oob="true"{% endif %}>
+  {% if proposed_count %}
+  <button type="button" class="btn btn-primary btn-lg" disabled aria-describedby="finish-reason">{{ icon('check') }}Finish review</button>
+  <p id="finish-reason" class="muted">Accept or reject {{ proposed_count }} more mistake{{ 's' if proposed_count != 1 }} to finish.</p>
+  {% else %}
+  <a class="btn btn-primary btn-lg" href="{{ url_for('start_page') }}">{{ icon('check') }}Finish review</a>
+  {% endif %}
+</div>

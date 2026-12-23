@@ -9,9 +9,9 @@ conversations steer you back to the mistakes you make most often, so you can pra
 
 It runs entirely on your own computer: no audio, transcript or mistake data leaves it, and there is no subscription.
 
-> **Status: early development.** The requirements are agreed and the technical spec for the first release is
-> written. Typed and spoken turns, the mistake review and the patterns page work in the local web app
-> (`fehlerheft serve`), which also starts the voice server so the partner's replies are spoken. See [Usage](#usage).
+> **Status: early development.** Typed and spoken turns, the mistake review and the patterns page work in the local
+> web app (`fehlerheft serve`), which also starts the voice server so the partner's replies are spoken. See
+> [Usage](#usage).
 
 - **GitHub repository**: <https://github.com/richard-gledhill/fehlerheft/>
 - **Requirements**: [speaking-tutor PRD](https://github.com/richard-gledhill/fehlerheft/blob/main/docs/development/requirements/speaking-tutor-prd.md)
@@ -41,14 +41,16 @@ supplements a course; it doesn't teach German from zero.
 
 ## Features
 
-Planned for the first release (the minimum viable product):
+What the app does:
 
 - **Spoken conversation** in German, turn by turn with push-to-talk, at your chosen level (A1, A2 or B1). Pick a
-  topic or role-play (ordering at a café, at the doctor's, your weekend) or chat freely.
+  topic or role-play (ordering at a café, at the doctor's, your weekend) or chat freely, and choose the partner's
+  voice.
 - **Help when you're stuck**: ask the partner to repeat more slowly, explain its last reply in English, or show it as
   text, and change the playback speed.
 - **See what it heard**: each turn shows its transcript, which you can correct to match what you actually said, and
-  you can replay the turn's audio during the session. You can also type a turn instead of speaking it.
+  you can replay the turn's audio during the session. You can also type a turn instead of speaking it, or redo your
+  last turn.
 - **Mistake review** after each session: your original wording, a corrected version, a category (word order, case,
   article and gender, verb conjugation, Perfekt auxiliary, vocabulary and so on) and a short explanation in English.
   Reject any correction you think is wrong.
@@ -94,7 +96,7 @@ editing the categories and scenarios):
 ```bash
 uv run fehlerheft config                      # the effective settings and where the files are
 uv run fehlerheft config --init [--languages] # write a commented config.toml; --languages also copies the
-                                              # category and scenario files so you can edit them
+                                              # category, scenario and voice files so you can edit them
 ```
 
 Settings come from `config.toml` in your user config folder (`fehlerheft config` prints the path), overridden by
@@ -110,29 +112,38 @@ Start the local web app (it listens on `127.0.0.1` only; the port is the `port` 
 uv run fehlerheft serve [--no-browser]       # --no-browser: don't open the browser
 ```
 
-Ollama must be running with the live model pulled. On the start page choose your level, a scenario (or free chat),
-whether the partner uses recasts, and whether to keep your recordings, then hold a conversation. Speak your turns:
-hold the "Hold to talk" button (or Space) while you speak, and allow the microphone when the browser asks. Your speech
-is turned into text on your computer (the `whisper_model`, `whisper_device` and `whisper_compute_type` settings; a
-recording stops by itself after `max_recording_seconds`). You can also type, and "Try again" retries if the model
-failed. Each spoken turn shows what was heard and has a replay player; correct the text if it heard you wrongly (this
-changes only what the review will read, never the conversation). Ask for "Explain in English" or "Say it more simply"
-after a partner reply. Recordings wait in the `audio` folder of `cache_dir` and are deleted when the review starts,
-unless you ticked "Keep my recordings", which moves them to an `audio` folder in the data folder. "End session"
-shows the transcript, where you can make last edits and press "Start review". The review
-runs in the background; its page then lists each proposed mistake for you to accept or reject (you can change your
-mind), shows how long the review took, and offers a retry if it failed. "Patterns" shows your accepted mistakes per
-category and each pattern's times wrong, times right and whether it is mastered. Your top patterns (`focus_count`,
-ranked by count and recency; `recency_half_life_days`) are woven into your next session without being named, and a
-pattern is mastered after `mastery_threshold` correct uses since your last accepted mistake (correct uses are counted after the session's mistakes, so wrong early and right
-later in one session counts as wrong, then right); `review_threshold` is the
+Ollama must be running with the live model pulled. The app has a Home page, a conversation page, a review page and
+"Patterns", in light or dark mode.
+
+- **Home:** choose your level, a scenario (or free chat), the partner's voice (if more than one is installed),
+  "Recasts" and "Keep my recordings after review", then press "Start speaking". Home also shows your focus patterns,
+  the sessions waiting for review and your recent sessions. "Delete" beside a session (not an active one, and none while a
+  review is running) removes it after a confirmation: its conversation, mistakes and recordings. The
+  page asks whether to keep or remove what it added to your pattern counts.
+  This cannot be undone.
+- **Conversation:** hold the mic button (or Space) while you speak, and allow the microphone when the browser asks, or
+  type. Your speech is turned into text on your computer (the `whisper_model`, `whisper_device` and
+  `whisper_compute_type` settings; a recording stops by itself after `max_recording_seconds`). "Try again" retries if
+  the model failed. "Fix transcript" corrects what was heard (this changes only what the review will read, never the
+  conversation). "Redo last turn" removes your last turn and the reply, and cannot be undone.
+- **Review:** "End & review" ends the session and shows the transcript, where you can make last edits and press
+  "Start review". The review runs in the background; its page then lists the proposed mistakes under each sentence for
+  you to "Accept" or "Reject", and "Finish review" returns to Home once all are decided.
+- **Patterns:** your accepted mistakes by pattern, with category filter, search, each pattern's rule and your own
+  examples, and whether it is a focus pattern or mastered.
+
+Recordings wait in the `audio` folder of `cache_dir` and are deleted when the review starts, unless you chose to keep
+them, which moves them to an `audio` folder in the data folder. Your top patterns (`focus_count`, ranked by count and
+recency; `recency_half_life_days`) are woven into your next session without being named, and a pattern is mastered
+after `mastery_threshold` correct uses since your last accepted mistake (correct uses are counted after the session's
+mistakes, so wrong early and right later in one session counts as wrong, then right); `review_threshold` is the
 confidence a proposed mistake needs to be shown. See [Spoken replies](#spoken-replies) for the voice.
 See [docs/how-to-use.md](https://github.com/richard-gledhill/fehlerheft/blob/main/docs/how-to-use.md) for a walkthrough.
 
 ### Spoken replies
 
-The partner's voice is [Piper](https://github.com/OHF-Voice/piper1-gpl) with the German Thorsten voice. Piper is
-GPL-licensed, so Fehlerheft never imports it: it runs as a separate server process that Fehlerheft talks to over HTTP
+The partner's voice is [Piper](https://github.com/OHF-Voice/piper1-gpl), by default with the German Thorsten voice. Piper
+is GPL-licensed, so Fehlerheft never imports it: it runs as a separate server process that Fehlerheft talks to over HTTP
 on your own computer. Install it once as a uv tool, then download the voice into `voice_dir`:
 
 ```bash
@@ -140,16 +151,19 @@ uv tool install "piper-tts[http]"
 uv tool run --from "piper-tts[http]" python -m piper_tts.download_voices de_DE-thorsten-high --download-dir "<voice_dir>"
 ```
 
-`fehlerheft doctor` prints the exact download command for your `voice_dir` when the voice file is missing. The
+A second voice, Kerstin (female, needs Piper 1.5 or newer), can be downloaded the same way with
+`de_DE-kerstin-medium`; Home then lets you choose.
+
+`fehlerheft doctor` prints the exact download command for your `voice_dir` when a voice file is missing. The
 `tts_url` (default `http://127.0.0.1:5000`; the host must be `127.0.0.1` or `localhost`), `tts_voice`
 (default `de_DE-thorsten-high`), `voice_dir` (default: `voices` in the data folder), `tts_command` (replaces the
 default command that starts the server) and `tts_start_timeout_s` settings are in
 [docs/how-to-use.md](https://github.com/richard-gledhill/fehlerheft/blob/main/docs/how-to-use.md#configure-fehlerheft-with-config).
 
-Once the voice is running, each partner reply is spoken (the opening line starts by itself a moment after "Start
-session"; each reply has a "Replay" button that restarts it and stops other audio) and the conversation page has a
-"Playback speed" slider (0.5 to 1.5, remembered; 0.8 until you change it), "Repeat more slowly", "Say it more simply" (spoken as well as
-shown), "Explain in English" (text only) and "Hide partner text" for listening practice.
+Once the voice is running, each partner reply is spoken (the opening line starts by itself a moment after
+"Start speaking"; "Replay" plays a reply again and stops other audio). The conversation page has a "Playback speed"
+slider (0.5 to 1.5, remembered; 0.8 until you change it), "Repeat more slowly", "Say it more simply" (spoken as well
+as shown), "Explain in English" (text only) and a "Show partner text" switch to turn off for listening practice.
 
 Check your local setup:
 
@@ -161,7 +175,7 @@ uv run fehlerheft doctor [--model NAME] [--ollama-url URL] [--tts-url URL] [--vo
 fails. It checks the Python version and platform (Windows 11 or Linux), that Ollama is reachable and that each
 `--model` you name has been pulled, that the Piper tool is installed, whether the text-to-speech server is reachable
 (only a warning, since `serve` will start it), free disk space for your data, CUDA and the Whisper model, and that the
-Piper voice file exists.
+voice file of `tts_voice` exists; the other offered voices are only reported (`[INFO]` when missing).
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -233,5 +247,7 @@ discussed before it is built).
 ## License
 
 Released under the MIT License. See [LICENSE](https://github.com/richard-gledhill/fehlerheft/blob/main/LICENSE) for
-the full text. Every model and voice Fehlerheft uses by default must allow use in an open-source project; the German
-Thorsten voices are CC0.
+the full text. Every model and voice Fehlerheft uses by default or offers must allow use in an open-source project;
+the German datasets of the Thorsten and Kerstin voices are CC0 (see
+[how-to-use](https://github.com/richard-gledhill/fehlerheft/blob/main/docs/how-to-use.md#choose-the-partners-voice) for
+what the voices were finetuned from).

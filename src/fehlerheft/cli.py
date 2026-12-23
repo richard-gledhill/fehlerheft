@@ -105,6 +105,7 @@ def _run_doctor(args: argparse.Namespace) -> int:
             models,
             args.voice_file or doctor.default_voice_file(settings),
             lambda: services.tts_command(settings, services.uv_tool_dir()),
+            settings,
         )
     print(doctor.format_report(results))
     return 1 if doctor.has_failure(results) else 0
@@ -211,7 +212,7 @@ def _add_config(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> Non
     p.add_argument(
         "--languages",
         action="store_true",
-        help="with --init, also copy the category and scenario files for editing (they stop following updates)",
+        help="with --init, also copy the category, scenario and voice files for editing (they stop following updates)",
     )
     p.set_defaults(func=_run_config)
 

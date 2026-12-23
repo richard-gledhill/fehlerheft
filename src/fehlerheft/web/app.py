@@ -1,7 +1,8 @@
 """The web app factory, its request guards and the ``serve`` entry point (FR9, NFR1, NFR2).
 
 Every collaborator (settings, store, chat model) is injected into :func:`create_app`, so tests build the app with
-fakes. The session routes live in ``web.sessions``; this module owns what they all share: templates, static
+fakes. The Home routes live in ``web.home``, the session routes in ``web.sessions``, deleting a session in
+``web.deletion`` and the Patterns routes in ``web.patterns``; this module owns what they all share: templates, static
 files, the Host and Origin checks, and the error pages.
 """
 
@@ -9,10 +10,13 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import mimetypes
 import socket
 import threading
 import webbrowser
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
+from functools import cache, partial
 from pathlib import Path
 from typing import Any
 
@@ -34,8 +38,9 @@ from fehlerheft.models import (
     Transcriber,
 )
 from fehlerheft.store import ConflictError, NotFoundError, Store
-from fehlerheft.web import media, reviews, sessions
+from fehlerheft.web import deletion, home, media, patterns, reviews, sessions
 from fehlerheft.web.common import Refusal
+from fehlerheft.web.in_flight import InFlight
 
 __all__ = ["create_app", "serve"]
 
@@ -94,7 +99,7 @@ def create_app(
         notice: A banner shown on every page (for example that voice is off); none by default.
 
     Returns:
-        The FastAPI app, with ``settings``, ``store``, ``chat_model``, ``review_runner``, ``transcriber``, ``synthesizer``, ``notice``, ``handover``, ``audio_dirs`` and ``templates`` on ``app.state``.
+        The FastAPI app, with ``settings``, ``store``, ``chat_model``, ``review_runner``, ``transcriber``, ``synthesizer``, ``notice``, ``handover``, ``in_flight``, ``audio_dirs``, ``clock``, ``timezone``, ``piper_version`` and ``templates`` on ``app.state``.
     """
     store.fail_interrupted_reviews()
     dirs = audio_dirs or audio.AudioDirs(settings.audio_work_dir, settings.audio_keep_dir)
@@ -107,13 +112,18 @@ def create_app(
     app.state.transcriber = transcriber
     app.state.synthesizer = synthesizer
     app.state.notice = notice
+    app.state.clock = partial(datetime.now, UTC)  # the current time, for the greeting and the focus patterns
+    app.state.timezone = None  # the zone times are shown in; None is the computer's own
+    app.state.piper_version = cache(partial(services.installed_piper_version, settings))  # for Home's voice hint
     app.state.handover = services.Handover(transcriber, chat_model, settings)
     app.state.audio_dirs = dirs
     app.state.review_lock = threading.Lock()
+    app.state.in_flight = InFlight()
     environment = jinja2.Environment(
         loader=jinja2.FileSystemLoader(_WEB_DIR / "templates"), autoescape=jinja2.select_autoescape(["html"])
     )
     app.state.templates = Jinja2Templates(env=environment)
+    mimetypes.add_type("font/woff2", ".woff2")  # not every Windows registry or Python 3.12 knows it
     app.mount("/static", StaticFiles(directory=_WEB_DIR / "static"), name="static")
 
     allowed_hosts = {f"{name}:{settings.port}" for name in _LOCAL_HOSTS}
@@ -149,9 +159,12 @@ def create_app(
         _logger.error("Unhandled error on %s %s", request.method, request.url.path, exc_info=exc)
         return _error_page(request, 500, "Something went wrong inside Fehlerheft.")
 
+    app.include_router(home.router)
     app.include_router(sessions.router)
     app.include_router(reviews.router)
+    app.include_router(patterns.router)
     app.include_router(media.router)
+    app.include_router(deletion.router)
 
     return app
 

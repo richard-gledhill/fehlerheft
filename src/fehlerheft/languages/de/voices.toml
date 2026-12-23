@@ -1,0 +1,26 @@
+# Partner voices the learner can choose on Home (FR7, FR7.3). `name` is the Piper voice name: its files are
+# <name>.onnx and <name>.onnx.json in voice_dir. Keep at least one male and one female voice. `min_piper` (optional)
+# is the oldest piper-tts version that can load the voice; `base` (optional) is the voice it was finetuned from.
+#
+# Only offer voices whose licence suits an MIT project (ADR-003, PRD Constraints). Sources checked 2026-12-23.
+# `licence` is what the voice's model card (`source`) states, which covers the German dataset only. Both voices were
+# finetuned from an English base voice with its own terms, recorded in `base` without a legal conclusion. Fehlerheft
+# ships neither voice: the learner downloads it. Left out: pavoque (non-commercial) and the M-AILABS voices (no licence
+# stated).
+
+[[voices]]
+name = "de_DE-thorsten-high"
+label = "Thorsten"
+gender = "male"
+licence = "CC0 (German dataset)"
+source = "https://huggingface.co/rhasspy/piper-voices/blob/main/de/de_DE/thorsten/high/MODEL_CARD"
+base = "Finetuned from the U.S. English lessac voice (high), whose card links the Blizzard 2013 research licence: https://www.cstr.ed.ac.uk/projects/blizzard/2013/lessac_blizzard2013/license.html"
+
+[[voices]]
+name = "de_DE-kerstin-medium"
+label = "Kerstin"
+gender = "female"
+licence = "CC0 (German dataset)"
+source = "https://huggingface.co/rhasspy/piper-voices/blob/main/de/de_DE/kerstin/medium/MODEL_CARD"
+base = "Finetuned from hifi_tts_92 (medium), https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_US/hifi_tts_92/medium/MODEL_CARD, whose dataset is CC BY 4.0: Hi-Fi Multi-Speaker English TTS Dataset, NVIDIA Corporation, https://www.openslr.org/109/, voice of Cori Samuel"
+min_piper = "1.5"

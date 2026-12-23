@@ -1,9 +1,9 @@
-"""Language data: the mistake categories and conversation scenarios for each target language (FR1.3, FR3.1, FR7.3).
+"""Language data: the mistake categories, conversation scenarios and partner voices (FR1.3, FR3.1, FR7, FR7.3).
 
-Categories and scenarios are data, not code: ``languages/<language>/categories.toml`` and ``scenarios.toml`` ship in
-the package, so another language is a new folder rather than new code. Each loader takes an optional override folder
+Categories, scenarios and voices are data, not code: ``languages/<language>/categories.toml``, ``scenarios.toml`` and
+``voices.toml`` ship in the package, so another language is a new folder rather than new code. Each loader takes an optional override folder
 (``Settings.language_override_dir``, the config folder's ``languages/<language>/``); a same-named file there replaces
-the packaged one, which is how the learner edits the category or scenario list.
+the packaged one, which is how the learner edits the category, scenario or voice list.
 
 Free chat is not a scenario with a key: a free-chat session stores ``scenario_key = NULL`` (SPEC.md §4). The
 scenarios file still describes it, in a ``[free_chat]`` table, so the partner has a setting and role for it and the
@@ -25,10 +25,14 @@ __all__ = [
     "LanguageDataError",
     "Scenario",
     "ScenarioError",
+    "Voice",
+    "VoiceError",
     "load_categories",
     "load_scenarios",
+    "load_voices",
     "parse_categories",
     "parse_scenarios",
+    "parse_voices",
 ]
 
 # region Constants and types
@@ -36,6 +40,8 @@ __all__ = [
 DEFAULT_LANGUAGE = "de"
 CATEGORIES_FILE = "categories.toml"
 SCENARIOS_FILE = "scenarios.toml"
+VOICES_FILE = "voices.toml"
+GENDERS = ("male", "female")
 LEVELS = ("A1", "A2", "B1")
 """The learner levels, lowest first; the one list the review, store and scenarios share."""
 _KEY_PATTERN = re.compile(r"[a-z][a-z0-9_]*")
@@ -43,6 +49,10 @@ _LANGUAGE_PATTERN = re.compile(r"[a-z]{2,3}")
 _CATEGORY_FIELDS = ("key", "name", "description")
 _FREE_CHAT_FIELDS = ("title", "setting", "role", "levels")
 _SCENARIO_FIELDS = ("key", *_FREE_CHAT_FIELDS)
+_VOICE_FIELDS = ("name", "label", "gender", "licence", "source")
+# A voice name becomes a file name, so it may hold no dot or path separator.
+_VOICE_NAME_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
+_VERSION_PATTERN = re.compile(r"\d+(\.\d+)*")
 
 
 @dataclass(frozen=True)
@@ -84,6 +94,29 @@ class Scenario:
         return self.key is None
 
 
+@dataclass(frozen=True)
+class Voice:
+    """A partner voice the learner can choose.
+
+    Attributes:
+        name: Piper voice name (``de_DE-thorsten-high``), also the stem of its files in ``voice_dir``.
+        label: Short name shown to the learner.
+        gender: ``male`` or ``female``.
+        licence: Licence of the voice.
+        source: Where the licence was read.
+        base: What the voice was finetuned from, with that base's recorded licence facts.
+        min_piper: Oldest ``piper-tts`` version that can load the voice; ``None`` when any can.
+    """
+
+    name: str
+    label: str
+    gender: str
+    licence: str
+    source: str
+    min_piper: str | None = None
+    base: str | None = None
+
+
 # endregion
 
 # region Errors
@@ -99,6 +132,10 @@ class CategoryError(LanguageDataError):
 
 class ScenarioError(LanguageDataError):
     """A scenarios file is missing or invalid."""
+
+
+class VoiceError(LanguageDataError):
+    """A voices file is missing or invalid."""
 
 
 # endregion
@@ -146,6 +183,31 @@ def load_scenarios(language: str = DEFAULT_LANGUAGE, override_dir: Path | None =
     """
     text, source = _read(language, SCENARIOS_FILE, override_dir, ScenarioError, "scenarios")
     return parse_scenarios(text, source=source)
+
+
+def load_voices(language: str = DEFAULT_LANGUAGE, override_dir: Path | None = None) -> list[Voice]:
+    """Load the offered partner voices for a language, from the override folder if it has a voices file.
+
+    Args:
+        language: Language code, the name of a folder under ``fehlerheft/languages/``.
+        override_dir: Folder whose ``voices.toml``, if present, replaces the packaged one.
+
+    Returns:
+        The voices in file order; none when the language has no voices file, so only ``tts_voice`` is offered.
+
+    Raises:
+        VoiceError: The language code is invalid or the file is invalid.
+
+    Example:
+        >>> [v.name for v in load_voices("de")]
+        ['de_DE-thorsten-high', 'de_DE-kerstin-medium']
+    """
+    overridden = override_dir is not None and (override_dir / VOICES_FILE).is_file()
+    valid = _LANGUAGE_PATTERN.fullmatch(language) is not None  # an invalid code is left for _read to refuse
+    if valid and not overridden and not resources.files(__name__).joinpath(language, VOICES_FILE).is_file():
+        return []
+    text, source = _read(language, VOICES_FILE, override_dir, VoiceError, "voices")
+    return parse_voices(text, source=source)
 
 
 def parse_categories(text: str, *, source: str) -> list[Category]:
@@ -207,6 +269,39 @@ def parse_scenarios(text: str, *, source: str) -> list[Scenario]:
         seen.add(scenario.key)
         scenarios.append(scenario)
     return scenarios
+
+
+def parse_voices(text: str, *, source: str) -> list[Voice]:
+    """Parse and check the text of a voices file.
+
+    Args:
+        text: TOML with a ``[[voices]]`` array whose entries have ``name``, ``label``, ``gender``, ``licence``,
+            ``source`` and optionally ``min_piper`` and ``base``.
+        source: Where the text came from, used in error messages.
+
+    Returns:
+        The voices in file order.
+
+    Raises:
+        VoiceError: The TOML is invalid, the array is missing or empty, an entry has missing, extra or empty fields,
+            a name is not a plain voice name or is repeated, a gender or version is invalid, or there is not at least
+            one male and one female voice.
+    """
+    data = _load_toml(text, source, VoiceError)
+    voices: list[Voice] = []
+    seen: set[str] = set()
+    for position, entry in enumerate(_entries(data, "voices", source, VoiceError), start=1):
+        where = f"{source}, voice {position}"
+        voice = _parse_voice(entry, where)
+        if voice.name in seen:
+            msg = f"{source}: voice name {voice.name!r} appears more than once."
+            raise VoiceError(msg)
+        seen.add(voice.name)
+        voices.append(voice)
+    if {v.gender for v in voices} != set(GENDERS):
+        msg = f"{source} needs at least one male and one female voice."
+        raise VoiceError(msg)
+    return voices
 
 
 # endregion
@@ -290,6 +385,27 @@ def _parse_scenario(entry: object, fields: tuple[str, ...], where: str) -> Scena
     text = _strings(values, where, ScenarioError)
     key = _check_key(text["key"], where, ScenarioError) if "key" in text else None
     return Scenario(key, text["title"], text["setting"], text["role"], levels)
+
+
+def _parse_voice(entry: object, where: str) -> Voice:
+    rest = dict(entry) if isinstance(entry, dict) else entry
+    names = ("min_piper", "base")
+    optional = {name: rest.pop(name) for name in names if name in rest} if isinstance(rest, dict) else {}
+    text = _strings(_fields(rest, _VOICE_FIELDS, where, VoiceError), where, VoiceError)
+    extra = _strings(optional, where, VoiceError)
+    minimum = extra.get("min_piper")
+    if not _VOICE_NAME_PATTERN.fullmatch(text["name"]):
+        msg = f"{where}: name {text['name']!r} must be letters, digits, underscores and hyphens."
+        raise VoiceError(msg)
+    if text["gender"] not in GENDERS:
+        msg = f"{where}: gender must be male or female, not {text['gender']!r}."
+        raise VoiceError(msg)
+    if minimum is not None and not _VERSION_PATTERN.fullmatch(minimum):
+        msg = f"{where}: min_piper must be a version such as 1.5, not {minimum!r}."
+        raise VoiceError(msg)
+    return Voice(
+        text["name"], text["label"], text["gender"], text["licence"], text["source"], minimum, extra.get("base")
+    )
 
 
 def _check_levels(value: object, where: str) -> tuple[str, ...]:

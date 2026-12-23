@@ -1,17 +1,13 @@
+{# Everything that changes with a turn. ptt.js replaces this whole element with the server's fragment, so composer
+   state, retry, Timing, notices and help all live in here; the header and the side panel do not. #}
+{% from "_icons.html" import icon %}
+{% from "_player.html" import player, progress, fallback %}
+{% set active = session.status == 'active' %}
+{% macro messages() %}
+{% if error %}<p role="alert" class="error">{{ error }}</p>{% endif %}
+{% if notice %}<p role="status" class="notice">{{ notice }}</p>{% endif %}
+{% endmacro %}
 <div id="conversation">
-  <ol class="turns" aria-label="Conversation">
-    {% for turn in turns %}{% include "_turn.html" %}{% endfor %}
-  </ol>
-  {% if error %}<p role="alert" class="error">{{ error }}</p>{% endif %}
-  {% if notice %}<p role="status" class="notice">{{ notice }}</p>{% endif %}
-  {% if help_text %}<p role="status" class="help">{{ help_text }}</p>{% endif %}
-  {% if help_audio %}
-  <audio class="reply" controls preload="auto" data-autoplay="true"
-         src="{{ url_for('turn_audio', turn_id=help_audio[0]) }}?variant={{ help_audio[1] }}"
-         aria-label="Hear the help"></audio>
-  <button type="button" class="replay">Replay</button>
-  {% endif %}
-
   {% if timing.voice_turns %}
   <details class="timing">
     <summary>Timing</summary>
@@ -43,63 +39,101 @@
   </details>
   {% endif %}
 
-  <p class="text-toggle">
-    <button type="button" id="toggle-partner-text" aria-pressed="false">Hide partner text</button>
-  </p>
-
-  <p class="speed">
-    <label for="playback-speed">Playback speed</label>
-    <input type="range" id="playback-speed" min="0.5" max="1.5" step="0.1" value="{{ profile.playback_speed }}"
-           data-url="{{ url_for('playback_speed') }}" aria-valuetext="{{ profile.playback_speed }} times">
-    <output id="playback-speed-value">{{ profile.playback_speed }}&times;</output>
-  </p>
-
-  {% if session.status == 'active' %}
-    {% if pending %}
-    <form method="post" action="{{ url_for('retry_reply', session_id=session.id) }}"
-          hx-post="{{ url_for('retry_reply', session_id=session.id) }}" hx-target="#conversation" hx-swap="outerHTML"
-          hx-sync="this:drop" hx-disabled-elt="find button">
-      <p>{% if turns %}The partner has not answered yet.{% else %}The partner has not said anything yet.{% endif %}</p>
-      <button type="submit">Try again</button>
-    </form>
+  {% if not active %}
+  <section class="card ended-card" aria-label="Review">
+    {% if editable %}
+    {% if session.status == 'review_failed' %}
+    <p>The review failed{% if session.review_error %} ({{ session.review_error }}){% endif %}. You can correct your turns below and try again.</p>
+    {% else %}
+    <p>The session has ended. Correct any of your turns below if the text is wrong, then start the review: it reads the saved text.</p>
     {% endif %}
-    <div class="ptt">
-      <button type="button" id="ptt-button" aria-pressed="false"
-              data-ptt-url="{{ url_for('add_turn', session_id=session.id) }}"
-              data-ptt-max-seconds="{{ max_recording_seconds }}" data-ptt-min-seconds="0.3">Hold to talk</button>
-      <span id="ptt-indicator" class="recording" role="status" hidden>Recording...</span>
-      <p class="hint">Hold the button, or hold Space, while you speak. You can also type below.</p>
-    </div>
-    <form method="post" action="{{ url_for('add_turn', session_id=session.id) }}"
-          hx-post="{{ url_for('add_turn', session_id=session.id) }}" hx-target="#conversation" hx-swap="outerHTML"
-          hx-sync="this:drop" hx-disabled-elt="find button">
-      <label for="text">Your turn</label>
-      <textarea id="text" name="text" rows="3" required>{{ draft }}</textarea>
-      <button type="submit">Send</button>
-    </form>
-    {% if not pending %}
-    <div class="help-buttons" role="group" aria-label="Help">
-      {% for kind in help_kinds %}
-      <form method="post" action="{{ url_for('help', session_id=session.id, kind=kind) }}"
-            hx-post="{{ url_for('help', session_id=session.id, kind=kind) }}" hx-target="#conversation" hx-swap="outerHTML"
-          hx-sync="this:drop" hx-disabled-elt="find button">
-        <button type="submit">{{ {'slower': 'Repeat more slowly', 'simpler': 'Say it more simply', 'explain': 'Explain in English'}[kind] }}</button>
-      </form>
-      {% endfor %}
-    </div>
-    {% endif %}
-    <form method="post" action="{{ url_for('end_session', session_id=session.id) }}">
-      <button type="submit">End session</button>
-    </form>
-  {% elif editable %}
-    <p>The session has ended. Correct any of your turns above if the text is wrong, then start the review.</p>
     <form method="post" action="{{ url_for('start_review', session_id=session.id) }}"
           hx-post="{{ url_for('start_review', session_id=session.id) }}" hx-swap="none"
           hx-sync="this:drop" hx-disabled-elt="find button">
-      <button type="submit">{{ 'Try the review again' if session.status == 'review_failed' else 'Start review' }}</button>
+      <button type="submit" class="btn btn-primary">{{ 'Try the review again' if session.status == 'review_failed' else 'Start review' }}</button>
     </form>
-  {% else %}
-    <p>This session can no longer be edited.
-      <a href="{{ url_for('show_review', session_id=session.id) }}">See the review</a>.</p>
+    {% else %}
+    <p>This session can no longer be edited.</p>
+    <p><a class="btn btn-primary" href="{{ url_for('show_review', session_id=session.id) }}">See the review {{ icon('arrow-right') }}</a></p>
+    {% endif %}
+  </section>
   {% endif %}
+
+  <ol class="turns" aria-label="Conversation">
+    {% for turn in turns %}{% include "_turn.html" %}{% endfor %}
+  </ol>
+
+  {% if help_text or help_audio %}
+  <div class="card help-card">
+    {% if help_text %}<p role="status" class="help">{{ help_text }}</p>{% else %}<p role="status" class="help">The last reply, said more slowly.</p>{% endif %}
+    {% if help_audio %}
+    {% set help_src = '%s?variant=%s&v=%s' | format(url_for('turn_audio', turn_id=help_audio[0].id), help_audio[1], help_audio[0].stamp) %}
+    <audio id="audio-help" class="reply" preload="auto" data-autoplay="true" src="{{ help_src }}"></audio>
+    {{ progress('audio-help') }}
+    {{ player('audio-help', 'Replay') }}
+    {% if request.headers.get('hx-request') != 'true' %}{{ fallback(help_src) }}{% endif %}
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {% if active %}
+  <div class="dock">
+    <div class="composer">
+      {{ messages() }}
+      {% if pending %}
+      <form class="retry" method="post" action="{{ url_for('retry_reply', session_id=session.id) }}"
+            hx-post="{{ url_for('retry_reply', session_id=session.id) }}" hx-target="#conversation" hx-swap="outerHTML"
+            hx-sync="this:drop" hx-disabled-elt="find button">
+        <p>{% if turns %}The partner has not answered yet.{% else %}The partner has not said anything yet.{% endif %}</p>
+        <button type="submit" class="btn btn-soft">{{ icon('repeat') }}Try again</button>
+      </form>
+      {% endif %}
+      <div class="composer-chips">
+        {% if not pending %}
+        <div class="help-buttons" role="group" aria-label="Help">
+          {% for kind in help_kinds %}
+          <form method="post" action="{{ url_for('help', session_id=session.id, kind=kind) }}"
+                hx-post="{{ url_for('help', session_id=session.id, kind=kind) }}" hx-target="#conversation" hx-swap="outerHTML"
+                hx-sync="this:drop" hx-disabled-elt="find button">
+            <button type="submit" class="chip chip-filter">{{ {'slower': 'Repeat more slowly', 'simpler': 'Say it more simply', 'explain': 'Explain in English'}[kind] }}</button>
+          </form>
+          {% endfor %}
+        </div>
+        {% endif %}
+        {% if redo_turn %}
+        {# ptt.js shows the button (without it there is no confirmation) and disables it while recording or sending. #}
+        <form class="redo-form" method="post" action="{{ url_for('redo_turn', session_id=session.id) }}"
+              hx-post="{{ url_for('redo_turn', session_id=session.id) }}" hx-target="#conversation" hx-swap="outerHTML"
+              hx-confirm="{{ 'Remove your last turn? This cannot be undone.' if pending else 'Remove your last turn and the reply to it? This cannot be undone.' }}"
+              hx-sync="this:drop" hx-disabled-elt="find button">
+          <input type="hidden" name="turn" value="{{ redo_turn.stamp }}">
+          <button type="submit" class="chip chip-filter redo-button" hidden>{{ icon('undo') }}Redo last turn</button>
+        </form>
+        {% endif %}
+      </div>
+      <div class="composer-row">
+        <form class="typed" method="post" action="{{ url_for('add_turn', session_id=session.id) }}"
+              hx-post="{{ url_for('add_turn', session_id=session.id) }}" hx-target="#conversation" hx-swap="outerHTML"
+              hx-sync="this:drop" hx-disabled-elt="find button">
+          <label for="text" class="visually-hidden">Your turn</label>
+          <input type="text" id="text" name="text" value="{{ draft }}" placeholder="Type instead of speaking&hellip;"
+                 autocomplete="off" enterkeyhint="send" required>
+          <button type="submit" class="btn btn-icon" aria-label="Send">{{ icon('send') }}</button>
+        </form>
+        <button type="button" id="ptt-button" class="btn" aria-label="Hold to talk" aria-pressed="false"
+                data-ptt-url="{{ url_for('add_turn', session_id=session.id) }}"
+                data-ptt-max-seconds="{{ max_recording_seconds }}" data-ptt-min-seconds="0.3">{{ icon('mic') }}</button>
+      </div>
+      <p class="composer-hint">
+        <span id="ptt-indicator" class="recording" role="status" hidden>Recording... release to send.</span>
+        <span id="ptt-sending" role="status" hidden>Sending...</span>
+        <span class="ptt-help">Hold the mic or hold <kbd>Space</kbd> while you speak. Release to send.</span>
+      </p>
+    </div>
+  </div>
+  {% else %}
+  {{ messages() }}
+  {% endif %}
+  {# The newest turn is just above here; ptt.js scrolls to it after a swap. #}
+  <div id="conversation-end"{% if active %} data-scroll-on-load{% endif %}></div>
 </div>
