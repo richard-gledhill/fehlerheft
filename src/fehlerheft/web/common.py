@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from functools import partial
 from typing import Any
 
@@ -12,7 +13,7 @@ from starlette.exceptions import HTTPException
 from fehlerheft.config import Settings
 from fehlerheft.store import Store
 
-__all__ = ["FRAGMENT_HEADER", "Refusal", "is_htmx", "render", "settings_of", "store_of"]
+__all__ = ["FRAGMENT_HEADER", "Refusal", "format_local", "is_htmx", "render", "settings_of", "store_of"]
 
 FRAGMENT_HEADER = {"X-Fragment": "1"}
 """Marks a fragment the base layout must swap in even though its status is an error."""
@@ -35,6 +36,24 @@ def settings_of(request: Request) -> Settings:
     """Return the app's settings."""
     settings: Settings = request.app.state.settings
     return settings
+
+
+def format_local(request: Request, moment: datetime | str, *, with_time: bool = False) -> str:
+    """Format a time for the learner, in the zone of ``app.state.timezone`` (``None`` is the computer's own).
+
+    Args:
+        request: The request.
+        moment: A time zone aware time, or one as the store keeps it (ISO 8601 text in UTC).
+        with_time: Whether to add the time of day.
+
+    Returns:
+        ``20 Dec 2026``, or ``20 Dec 2026, 19:05`` with the time.
+    """
+    if isinstance(moment, str):
+        moment = datetime.fromisoformat(moment)
+    local = moment.astimezone(request.app.state.timezone)
+    date = f"{local.day} {local:%b %Y}"
+    return f"{date}, {local:%H:%M}" if with_time else date
 
 
 def is_htmx(request: Request) -> bool:

@@ -40,7 +40,9 @@ class Rig:
 def _rig(tmp_path: Path, *, now: datetime = NOW, zone: timezone = UTC_PLUS_2) -> Rig:
     settings = config.Settings(port=PORT, config_dir=tmp_path / "config", data_dir=tmp_path / "data")
     store = Store(tmp_path / "data" / "test.db")
-    app = web.create_app(settings, store, FakeChatModel(), clock=lambda: now, timezone=zone)
+    app = web.create_app(settings, store, FakeChatModel())
+    app.state.clock = lambda: now
+    app.state.timezone = zone
     return Rig(TestClient(app, base_url=LOCAL, raise_server_exceptions=False), store)
 
 
@@ -49,7 +51,14 @@ def rig(tmp_path: Path) -> Rig:
     return _rig(tmp_path)
 
 
-def _session(store: Store, status: str, *, scenario: str | None = None, started: datetime = NOW) -> int:
+def _session(
+    store: Store,
+    status: str,
+    *,
+    scenario: str | None = None,
+    started: datetime = NOW,
+    spans: tuple[str, str] = ("habe", "bin"),
+) -> int:
     """A session in ``status``; a reviewed one has one accepted mistake, ``undecided`` one proposed mistake."""
     session = store.start_session(level="A2", scenario_key=scenario, live_model="m", now=started)
     turn = store.add_turn(session.id, role="learner", text="Ich habe gegangen.", now=started)
@@ -62,7 +71,7 @@ def _session(store: Store, status: str, *, scenario: str | None = None, started:
     if status == "review_failed":
         store.set_session_status(session.id, "review_failed", expected="reviewing", error="boom")
     elif status in ("reviewed", "undecided"):
-        mistake = ProposedMistake(turn.id, "habe", "bin", "Ich bin gegangen.", "perfekt_auxiliary", "p", "why", 0.9)
+        mistake = ProposedMistake(turn.id, *spans, "Ich bin gegangen.", "perfekt_auxiliary", "p", "why", 0.9)
         pattern = NewPattern("p", "perfekt_auxiliary", "Perfekt with sein", "Ich bin gegangen.")
         (stored,) = store.record_review(session.id, ReviewResult(mistakes=[mistake], new_patterns=[pattern]))
         if status == "reviewed":
@@ -77,6 +86,11 @@ def _radios(page: str, name: str) -> dict[str, str]:
 
 def _checked(page: str, name: str) -> list[str]:
     return [value for value, rest in _radios(page, name).items() if " checked" in rest]
+
+
+def _switch(page: str, name: str) -> str:
+    """The rest of a switch's tag, from its id."""
+    return page.split(f'id="{name}"')[1].split(">")[0]
 
 
 def _row(page: str, session_id: int) -> str:
@@ -125,7 +139,45 @@ def test_start_page_level_query_reloads_without_javascript(rig: Rig) -> None:
 
     assert _checked(page, "level") == ["B1"]
     assert _checked(page, "scenario") == ["doctor"]
-    assert f'<noscript>\n        <button type="submit" class="btn" formmethod="get" formaction="{LOCAL}/"' in page
+
+
+def test_start_page_noscript_button_follows_start(rig: Rig) -> None:
+    # The first submit button is the one Enter presses.
+    page = rig.page()
+
+    button = f'<button type="submit" class="btn" name="reload" value="1" formmethod="get" formaction="{LOCAL}/">'
+    assert page.index("Start speaking") < page.index(f"<noscript>\n        {button}") < page.index("</form>")
+    assert 'hx-disabled-elt="find .btn-primary" autocomplete="off">' in page
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_start_page_level_reload_keeps_switches(rig: Rig, on: bool) -> None:
+    rig.store.update_profile(recasts_enabled=not on, keep_audio=not on)
+    query = "&recasts=true&keep_audio=true" if on else ""
+
+    page = rig.page(f"/?level=B1&reload=1{query}")
+
+    for switch in ("recasts", "keep_audio"):
+        assert (" checked" in _switch(page, switch)) is on
+
+
+def test_start_page_history_is_not_cached(rig: Rig) -> None:
+    assert 'hx-history="false"' in rig.page()
+
+
+# endregion
+
+# region Switches
+
+
+def test_switches_follow_profile(rig: Rig) -> None:
+    page = rig.page()
+    assert 'name="recasts" value="true" checked' in _switch(page, "recasts")
+    assert " checked" not in _switch(page, "keep_audio")
+
+    rig.store.update_profile(keep_audio=True)
+
+    assert 'name="keep_audio" value="true" checked' in _switch(rig.page(), "keep_audio")
 
 
 def test_start_page_unknown_level_uses_profile(rig: Rig) -> None:
@@ -145,6 +197,8 @@ def test_level_control_overrides_inherited_htmx_attributes(rig: Rig) -> None:
         'hx-swap="outerHTML"',
         'hx-sync="this:replace"',
         'hx-disabled-elt="unset"',
+        'hx-trigger="change"',
+        "hx-include=\"[name='level'], [name='scenario']\"",
     ):
         assert attribute in match[1]
 
@@ -156,7 +210,14 @@ def test_level_control_overrides_inherited_htmx_attributes(rig: Rig) -> None:
 
 @pytest.mark.parametrize(
     ("hour", "greeting"),
-    [(4, "Guten Abend"), (5, "Guten Morgen"), (12, "Guten Tag"), (17, "Guten Tag"), (18, "Guten Abend")],
+    [
+        (4, "Guten Abend"),
+        (5, "Guten Morgen"),
+        (11, "Guten Morgen"),
+        (12, "Guten Tag"),
+        (17, "Guten Tag"),
+        (18, "Guten Abend"),
+    ],
 )
 def test_start_page_greeting_follows_local_hour(tmp_path: Path, hour: int, greeting: str) -> None:
     rig = _rig(tmp_path, now=datetime(2026, 12, 20, hour, tzinfo=UTC_PLUS_2).astimezone(UTC))
@@ -188,8 +249,9 @@ def test_start_page_counts_sessions_and_shows_level(rig: Rig) -> None:
 # region Banner
 
 
-def test_banner_absent_with_nothing_to_review(rig: Rig) -> None:
-    _session(rig.store, "reviewed")
+@pytest.mark.parametrize("status", ["reviewed", "active", "reviewing"])
+def test_banner_absent_with_nothing_to_review(rig: Rig, status: str) -> None:
+    _session(rig.store, status)
 
     assert "waiting for review" not in rig.page()
 
@@ -272,6 +334,19 @@ def test_focus_patterns_show_latest_mistake_and_count(rig: Rig) -> None:
     assert '<ins class="example-corrected" lang="de">bin</ins>' in page
     assert "steer toward your 1 focus pattern." in page
     assert f'href="{LOCAL}/patterns"' in page
+
+
+def test_focus_patterns_show_newer_of_two_mistakes(rig: Rig) -> None:
+    _session(rig.store, "reviewed", started=NOW - timedelta(days=1))
+    _session(rig.store, "reviewed", spans=("hat", "ist"))
+
+    page = rig.page()
+
+    assert '<del class="example-original" lang="de">hat</del>' in page
+    assert '<ins class="example-corrected" lang="de">ist</ins>' in page
+    assert ">habe</del>" not in page
+    assert ">bin</ins>" not in page
+    assert '2<span aria-hidden="true">&times;</span>' in page
 
 
 def test_focus_patterns_empty_says_so(rig: Rig) -> None:

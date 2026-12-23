@@ -14,7 +14,7 @@ import socket
 import threading
 import webbrowser
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime, tzinfo
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -80,8 +80,6 @@ def create_app(
     audio_dirs: audio.AudioDirs | None = None,
     synthesizer: Synthesizer | None = None,
     notice: str | None = None,
-    clock: Callable[[], datetime] | None = None,
-    timezone: tzinfo | None = None,
 ) -> FastAPI:
     """Build the web app.
 
@@ -97,8 +95,6 @@ def create_app(
         audio_dirs: The audio folders; built from the settings by default.
         synthesizer: The text-to-speech model for the partner's lines; without one, replies are text only.
         notice: A banner shown on every page (for example that voice is off); none by default.
-        clock: Returns the current time, time zone aware, for the Home greeting, date and focus patterns; UTC now by default.
-        timezone: The zone times are shown in; the computer's local zone by default.
 
     Returns:
         The FastAPI app, with ``settings``, ``store``, ``chat_model``, ``review_runner``, ``transcriber``, ``synthesizer``, ``notice``, ``handover``, ``audio_dirs``, ``clock``, ``timezone`` and ``templates`` on ``app.state``.
@@ -114,8 +110,8 @@ def create_app(
     app.state.transcriber = transcriber
     app.state.synthesizer = synthesizer
     app.state.notice = notice
-    app.state.clock = clock or partial(datetime.now, UTC)
-    app.state.timezone = timezone
+    app.state.clock = partial(datetime.now, UTC)  # the current time, for the greeting and the focus patterns
+    app.state.timezone = None  # the zone times are shown in; None is the computer's own
     app.state.handover = services.Handover(transcriber, chat_model, settings)
     app.state.audio_dirs = dirs
     app.state.review_lock = threading.Lock()

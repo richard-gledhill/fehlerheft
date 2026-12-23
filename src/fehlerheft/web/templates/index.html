@@ -2,7 +2,8 @@
 {% from "_icons.html" import icon %}
 {% from "_pattern_example.html" import pattern_example %}
 {% block content %}
-<div class="page-head">
+{# htmx must not restore this page from a saved copy: the copy loses which radio buttons are checked. #}
+<div class="page-head" hx-history="false">
   <div>
     <p class="muted">{{ today }}</p>
     <h1 lang="de">{{ greeting }}</h1>
@@ -45,7 +46,7 @@
     <h2 id="new-heading">New conversation</h2>
     <p class="muted">A few minutes of speaking, then a review of what to fix.</p>
     <form method="post" action="{{ url_for('start_session') }}" hx-post="{{ url_for('start_session') }}"
-          hx-target="#shell" hx-select="#shell" hx-swap="outerHTML show:window:top" hx-sync="this:drop" hx-disabled-elt="find button">
+          hx-target="#shell" hx-select="#shell" hx-swap="outerHTML show:window:top" hx-sync="this:drop" hx-disabled-elt="find .btn-primary" autocomplete="off">
       <p class="field-label" aria-hidden="true">Your level</p>
       {# Inside the start form, so it must override what it would inherit from it. #}
       <fieldset class="segmented" hx-get="{{ url_for('scenario_list') }}" hx-trigger="change"
@@ -56,20 +57,17 @@
         <label><input type="radio" name="level" value="{{ option }}"{% if option == level %} checked{% endif %}><span>{{ option }}</span></label>
         {% endfor %}
       </fieldset>
-      <noscript>
-        <button type="submit" class="btn" formmethod="get" formaction="{{ url_for('start_page') }}">Show scenarios for this level</button>
-      </noscript>
 
       {% include "_scenarios.html" %}
 
       <div class="home-switches">
         <label class="switch-row" for="recasts">
           <span>Recasts<span class="hint">The partner repeats your sentence back correctly, without stopping the chat.</span></span>
-          <input type="checkbox" class="switch" role="switch" id="recasts" name="recasts" value="true"{% if profile.recasts_enabled %} checked{% endif %}>
+          <input type="checkbox" class="switch" role="switch" id="recasts" name="recasts" value="true"{% if recasts %} checked{% endif %}>
         </label>
         <label class="switch-row" for="keep_audio">
           <span>Keep my recordings after review<span class="hint">Off: your audio is deleted as soon as the review starts.</span></span>
-          <input type="checkbox" class="switch" role="switch" id="keep_audio" name="keep_audio" value="true"{% if profile.keep_audio %} checked{% endif %}>
+          <input type="checkbox" class="switch" role="switch" id="keep_audio" name="keep_audio" value="true"{% if keep_audio %} checked{% endif %}>
         </label>
       </div>
 
@@ -79,6 +77,10 @@
         <p class="muted">{% if focus %}This chat will steer toward your {{ focus | length }} focus pattern{{ '' if focus | length == 1 else 's' }}.{% else %}No focus patterns to steer toward yet.{% endif %}</p>
         {% endif %}
       </div>
+      {# After Start, so that Enter starts the session. #}
+      <noscript>
+        <button type="submit" class="btn" name="reload" value="1" formmethod="get" formaction="{{ url_for('start_page') }}">Show scenarios for this level</button>
+      </noscript>
     </form>
   </section>
 

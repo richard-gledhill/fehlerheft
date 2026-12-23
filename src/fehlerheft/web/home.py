@@ -4,14 +4,14 @@
 changes the level. Without JavaScript the same choice is made by reloading ``GET /?level=...``. Starting a session is
 in ``web.sessions``.
 
-The clock and time zone are read from ``app.state``, so the greeting and dates are the computer's local time while the
-store stays in UTC, and tests can fix both.
+The clock and time zone are read from ``app.state``: the greeting and dates are the computer's local time while the
+store stays in UTC.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, tzinfo
+from datetime import datetime
 
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import HTMLResponse
@@ -19,7 +19,7 @@ from fastapi.responses import HTMLResponse
 from fehlerheft import memory
 from fehlerheft.languages import LEVELS
 from fehlerheft.store import Mistake, Pattern, ReviewState, Session
-from fehlerheft.web.common import Refusal, render, settings_of, store_of
+from fehlerheft.web.common import Refusal, format_local, render, settings_of, store_of
 from fehlerheft.web.sessions import scenarios_of
 
 __all__ = ["router"]
@@ -51,22 +51,34 @@ class _SessionRow:
 
 
 @router.get("/", response_class=HTMLResponse, name="start_page")
-def start_page(request: Request, level: str | None = None, scenario: str | None = None) -> Response:
+def start_page(
+    request: Request,
+    level: str | None = None,
+    scenario: str | None = None,
+    reload: bool = False,
+    recasts: bool = False,
+    keep_audio: bool = False,
+) -> Response:
     """Show the start form, the focus patterns, what waits for a review and every session.
 
     Args:
         request: The request.
         level: The level whose scenarios to offer; the profile's when left out or unknown.
         scenario: The scenario to keep selected, if it is offered at that level.
+        reload: Set by the form's no-JavaScript level reload; the two switches then come from the query.
+        recasts: With ``reload``, whether the recasts switch was on.
+        keep_audio: With ``reload``, whether the keep-recordings switch was on.
     """
     store = store_of(request)
     profile = store.get_profile()
     chosen_level = level if level in LEVELS else profile.level
-    now = _local(request, request.app.state.clock())
+    now = request.app.state.clock().astimezone(request.app.state.timezone)
     sessions = store.list_sessions()
     rows = _rows(request, sessions)
     context = {
         "profile": profile,
+        "recasts": recasts if reload else profile.recasts_enabled,
+        "keep_audio": keep_audio if reload else profile.keep_audio,
         "levels": LEVELS,
         **_picker(request, chosen_level, scenario),
         "greeting": _greeting(now.hour),
@@ -108,12 +120,6 @@ def _picker(request: Request, level: str, wanted: str | None) -> dict[str, objec
     }
 
 
-def _local(request: Request, moment: datetime) -> datetime:
-    """``moment`` in the time zone shown to the learner; ``None`` as the app's zone means the computer's."""
-    zone: tzinfo | None = request.app.state.timezone
-    return moment.astimezone(zone)
-
-
 def _greeting(hour: int) -> str:
     if 5 <= hour < 12:
         return "Guten Morgen"
@@ -128,12 +134,11 @@ def _rows(request: Request, sessions: list[Session]) -> list[_SessionRow]:
     rows = []
     for session in sessions:
         count = counts[session.id]
-        date = _local(request, datetime.fromisoformat(session.started_at))
         on_transcript = session.status in ("active", "ended")
         rows.append(
             _SessionRow(
                 id=session.id,
-                date=f"{date.day} {date:%b %Y}",
+                date=format_local(request, session.started_at),
                 scenario=_title(titles, session.scenario_key),
                 level=session.level,
                 state=count.review_state,
