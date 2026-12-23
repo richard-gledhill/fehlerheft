@@ -9,6 +9,7 @@ the same transaction, so counts, ``pattern_use`` rows and mastery never disagree
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import closing, contextmanager
@@ -25,21 +26,30 @@ __all__ = [
     "NewPattern",
     "NotFoundError",
     "Pattern",
+    "PatternMistake",
     "PatternUse",
     "Profile",
     "ProposedMistake",
+    "RecentPatternCounts",
     "ReviewResult",
+    "ReviewState",
     "Session",
+    "SessionCounts",
     "SessionStatus",
     "Store",
     "StoreError",
     "Turn",
+    "review_state",
 ]
 
 # region Constants and types
 
 SessionStatus = Literal["active", "ended", "reviewing", "reviewed", "review_failed"]
+ReviewState = Literal["active", "reviewing", "to_review", "reviewed"]
+"""What a learner is told about a session's review; see :func:`review_state`."""
 DEFAULT_MASTERY_THRESHOLD = 3
+RECENT_SESSIONS = 5
+"""How many reviewed sessions :meth:`Store.recent_pattern_counts` covers by default."""
 _EDITABLE = ("active", "ended", "review_failed")
 _DECISIONS = ("accepted", "rejected")
 
@@ -267,6 +277,43 @@ class ReviewResult:
     review_model: str | None = None
 
 
+@dataclass(frozen=True)
+class SessionCounts:
+    """A session's status with how many of its mistakes are accepted and how many still wait for a decision."""
+
+    status: SessionStatus
+    accepted: int
+    proposed: int
+
+    @property
+    def review_state(self) -> ReviewState:
+        """The session's :func:`review_state`."""
+        return review_state(self.status, self.proposed)
+
+
+@dataclass(frozen=True)
+class RecentPatternCounts:
+    """Accepted mistakes per pattern in the last reviewed sessions."""
+
+    session_ids: tuple[int, ...]
+    """The sessions covered, oldest first."""
+    by_pattern: dict[str, tuple[int, ...]]
+    """One count per session in ``session_ids``, for each pattern with an accepted mistake in any of them."""
+
+    def for_pattern(self, pattern_key: str) -> tuple[int, ...]:
+        """Return a pattern's count in each covered session, zeros if it has none."""
+        return self.by_pattern.get(pattern_key, (0,) * len(self.session_ids))
+
+
+@dataclass(frozen=True)
+class PatternMistake:
+    """An accepted mistake of a pattern, with the session it was made in and the turn's final text."""
+
+    mistake: Mistake
+    session_id: int
+    turn_text: str
+
+
 # endregion
 
 # region Errors
@@ -287,6 +334,24 @@ class ConflictError(StoreError):
 # endregion
 
 # region Public API
+
+
+def review_state(status: SessionStatus, proposed: int) -> ReviewState:
+    """Say where a session's review stands, from its status and undecided mistakes (FR3.2).
+
+    Args:
+        status: The session's stored status.
+        proposed: How many of its mistakes are still ``proposed``.
+
+    Returns:
+        ``active`` or ``reviewing`` as the status says; ``to_review`` for an ``ended`` or ``review_failed`` session and
+        for a ``reviewed`` one with a mistake still undecided; otherwise ``reviewed``.
+    """
+    if status in ("active", "reviewing"):
+        return status
+    if status == "reviewed" and not proposed:
+        return "reviewed"
+    return "to_review"
 
 
 class Store:
@@ -378,6 +443,18 @@ class Store:
         """Return all sessions, newest first."""
         with self._tx() as conn:
             return [_session(r) for r in conn.execute("SELECT * FROM session ORDER BY id DESC")]
+
+    def session_counts(self) -> dict[int, SessionCounts]:
+        """Return every session's status and accepted and proposed mistake counts, by session id (one query)."""
+        with self._tx() as conn:
+            rows = conn.execute(
+                "SELECT s.id, s.status, COALESCE(c.accepted, 0) AS accepted, COALESCE(c.proposed, 0) AS proposed "
+                "FROM session s LEFT JOIN ("
+                "SELECT t.session_id, SUM(m.status = 'accepted') AS accepted, SUM(m.status = 'proposed') AS proposed "
+                "FROM mistake m JOIN turn t ON t.id = m.turn_id GROUP BY t.session_id"
+                ") c ON c.session_id = s.id"
+            )
+            return {r["id"]: SessionCounts(r["status"], r["accepted"], r["proposed"]) for r in rows}
 
     def active_session(self) -> Session | None:
         """Return the session with status ``active``, if any."""
@@ -703,6 +780,21 @@ class Store:
         with self._tx() as conn:
             return [_mistake(r) for r in conn.execute(sql, (session_id, status, status))]
 
+    def patterns_seen_before(self, session_id: int) -> set[str]:
+        """Return the pattern keys with an accepted mistake in a session started before the given one.
+
+        These are the patterns that are "recurring" in that session's review. An unknown session has none.
+        """
+        with self._tx() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT m.pattern_key FROM session this "
+                "JOIN session s ON (s.started_at, s.id) < (this.started_at, this.id) "
+                "JOIN turn t ON t.session_id = s.id "
+                "JOIN mistake m ON m.turn_id = t.id AND m.status = 'accepted' WHERE this.id = ?",
+                (session_id,),
+            )
+            return {r["pattern_key"] for r in rows}
+
     def get_mistake(self, mistake_id: int) -> Mistake:
         """Return a mistake.
 
@@ -788,6 +880,64 @@ class Store:
                 )
                 for r in rows
             ]
+
+    def latest_accepted_mistakes(self, pattern_keys: Iterable[str]) -> dict[str, Mistake]:
+        """Return each asked pattern's latest accepted mistake, latest by when its turn was said (one query).
+
+        Args:
+            pattern_keys: The patterns to look up.
+
+        Returns:
+            The mistake per pattern key; a key with no accepted mistake is absent.
+        """
+        with self._tx() as conn:
+            rows = conn.execute(
+                "SELECT * FROM mistake WHERE id IN (SELECT id FROM ("
+                "SELECT m.id, ROW_NUMBER() OVER (PARTITION BY m.pattern_key "
+                "ORDER BY t.created_at DESC, t.id DESC, m.id DESC) AS newest "
+                "FROM mistake m JOIN turn t ON t.id = m.turn_id "
+                "WHERE m.status = 'accepted' AND m.pattern_key IN (SELECT value FROM json_each(?))"
+                ") WHERE newest = 1)",
+                (json.dumps(list(pattern_keys)),),
+            )
+            return {r["pattern_key"]: _mistake(r) for r in rows}
+
+    def recent_pattern_counts(self, limit: int = RECENT_SESSIONS) -> RecentPatternCounts:
+        """Count accepted mistakes per pattern in each of the newest ``limit`` reviewed sessions (one query).
+
+        A reviewed session with no accepted mistake still takes one of the places.
+        """
+        with self._tx() as conn:
+            rows = conn.execute(
+                "SELECT r.id, m.pattern_key, COUNT(m.id) AS n "
+                "FROM (SELECT id FROM session WHERE status = 'reviewed' ORDER BY id DESC LIMIT ?) r "
+                "LEFT JOIN turn t ON t.session_id = r.id "
+                "LEFT JOIN mistake m ON m.turn_id = t.id AND m.status = 'accepted' "
+                "GROUP BY r.id, m.pattern_key ORDER BY r.id",
+                (limit,),
+            ).fetchall()
+        session_ids = tuple(dict.fromkeys(r["id"] for r in rows))
+        counts: dict[str, list[int]] = {}
+        for row in rows:
+            if row["pattern_key"] is not None:
+                counts.setdefault(row["pattern_key"], [0] * len(session_ids))[session_ids.index(row["id"])] = row["n"]
+        return RecentPatternCounts(session_ids, {key: tuple(values) for key, values in counts.items()})
+
+    def pattern_mistakes(self, pattern_key: str) -> list[PatternMistake]:
+        """Return a pattern's accepted mistakes, newest turn first, each with its session and turn text."""
+        with self._tx() as conn:
+            rows = conn.execute(
+                "SELECT m.*, t.session_id, t.text_final FROM mistake m JOIN turn t ON t.id = m.turn_id "
+                "WHERE m.pattern_key = ? AND m.status = 'accepted' "
+                "ORDER BY t.created_at DESC, t.id DESC, m.id DESC",
+                (pattern_key,),
+            )
+            found = []
+            for row in rows:
+                columns = dict(row)
+                session_id, text = columns.pop("session_id"), columns.pop("text_final")
+                found.append(PatternMistake(Mistake(**columns), session_id, text))
+            return found
 
     def category_counts(self) -> dict[str, int]:
         """Return accepted mistakes per category key (FR4); categories with none are absent."""
