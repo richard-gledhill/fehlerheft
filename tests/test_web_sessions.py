@@ -1145,6 +1145,42 @@ def test_state_changing_route_with_foreign_origin_refused(rig: Rig) -> None:
 # endregion
 
 
+# region POST /profile/recasts
+
+
+def test_set_recasts_changes_next_prompt(rig: Rig) -> None:
+    session_id = _start(rig, recasts=True)
+
+    response = rig.client.post("/profile/recasts", data={"recasts": "false"}, headers=ORIGIN)
+    rig.model.queue(ANSWER)
+    rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Hallo"}, headers=HTMX)
+
+    assert response.status_code == 204
+    assert rig.store.get_profile().recasts_enabled is False
+    before, after = (call.messages[0]["content"] for call in rig.model.calls[-2:])
+    assert "use the correct form naturally" in before
+    assert "Do not correct the learner in any way" in after
+
+    rig.client.post("/profile/recasts", data={"recasts": "true"}, headers=ORIGIN)
+    assert rig.store.get_profile().recasts_enabled is True
+
+
+@pytest.mark.parametrize("data", [{}, {"recasts": "maybe"}])
+def test_set_recasts_without_value_rejected(rig: Rig, data: dict[str, str]) -> None:
+    assert rig.client.post("/profile/recasts", data=data, headers=ORIGIN).status_code == 422
+    assert rig.store.get_profile().recasts_enabled is True
+
+
+def test_set_recasts_foreign_origin_refused(rig: Rig) -> None:
+    response = rig.client.post("/profile/recasts", data={"recasts": "false"}, headers={"Origin": "http://evil.example"})
+
+    assert response.status_code == 403
+    assert rig.store.get_profile().recasts_enabled is True
+
+
+# endregion
+
+
 # region Spoken replies
 
 

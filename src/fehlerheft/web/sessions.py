@@ -7,6 +7,7 @@ a redirect otherwise. A fragment that carries a message the learner must see is 
 base layout swaps it in even though its status is an error.
 
 Learner turns are edited with ``PATCH /turns/{id}``, which needs HTMX. The review itself is in ``web.reviews``.
+The conversation's Recasts switch posts to ``/profile/recasts``.
 """
 
 from __future__ import annotations
@@ -202,6 +203,13 @@ def help_command(request: Request, session_id: int, kind: str) -> Response:
             help_audio=(last.id, "simpler") if problem is None else None,
         )
     return _session_page(request, session_id, help_text=answer, help_kind=kind)
+
+
+@router.post("/profile/recasts", name="set_recasts")
+def set_recasts(request: Request, recasts: Annotated[bool, Form()]) -> Response:
+    """Turn recasts on or off (FR3.3); the partner's next reply uses the new setting."""
+    store_of(request).update_profile(recasts_enabled=recasts)
+    return Response(status_code=204)
 
 
 @router.post("/sessions/{session_id}/end", name="end_session")
