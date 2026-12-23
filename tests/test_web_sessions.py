@@ -1,6 +1,6 @@
 """Tests for the session routes: start, converse, edit, help, end.
 
-Covers: FR1, FR1.1, FR1.5, FR1.2, FR1.3, FR1.4, FR2, FR2.1, FR2.2, FR3.3, FR7.1, FR9, NFR1, NFR3, NFR4
+Covers: FR1, FR1.1, FR1.5, FR1.2, FR1.3, FR1.4, FR2, FR2.1, FR2.2, FR3.3, FR7, FR7.1, FR9, NFR1, NFR3, NFR4
 """
 
 from __future__ import annotations
@@ -1651,6 +1651,144 @@ def test_add_turn_without_synthesizer_stays_text_only(tmp_path: Path) -> None:
 
 # endregion
 
+
+# region Partner voice
+
+KERSTIN = "de_DE-kerstin-medium"
+THORSTEN = "de_DE-thorsten-high"
+
+
+def _install(rig: Rig, name: str) -> None:
+    folder = rig.audio_dir.parent / "data" / "voices"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{name}.onnx").write_bytes(b"x")
+    (folder / f"{name}.onnx.json").write_bytes(b"x")
+
+
+def _post_start(rig: Rig, **form: str) -> Response:
+    rig.model.queue(OPENING)
+    data = {"level": "A2", "scenario": "cafe", **form}
+    return rig.client.post("/sessions", data=data, headers=ORIGIN, follow_redirects=False)
+
+
+def _speak_every_way(rig: Rig, session_id: int) -> None:
+    """A reply, a retried reply, "more slowly" and "more simply": every synthesis after the opening line."""
+    rig.model.queue(ANSWER)
+    rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Ein Kaffee"}, headers=HTMX)
+    rig.model.queue(ModelError("down"), ANSWER)
+    rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Mit Milch"}, headers=HTMX)
+    rig.client.post(f"/sessions/{session_id}/reply", headers=HTMX)
+    _help(rig, session_id, "slower")
+    _help(rig, session_id, "simpler")
+
+
+@pytest.mark.parametrize(("choice", "sent"), [(KERSTIN, KERSTIN), (THORSTEN, None)])
+def test_voice_choice_is_used_for_every_synthesis(rig: Rig, choice: str, sent: str | None) -> None:
+    _install(rig, THORSTEN)
+    _install(rig, KERSTIN)
+
+    assert _post_start(rig, voice=choice).status_code == 303
+    session_id = rig.store.list_sessions()[0].id
+    _speak_every_way(rig, session_id)
+
+    assert [scale for _text, scale in rig.synthesizer.calls] == [1.0, 1.0, 1.0, 1.5, 1.0]
+    assert rig.synthesizer.voices == [sent] * 5
+
+
+def test_voice_choosing_tts_voice_stores_null_after_another(rig: Rig) -> None:
+    _install(rig, KERSTIN)
+    rig.store.set_voice(KERSTIN)
+
+    assert _post_start(rig, voice=THORSTEN).status_code == 303
+
+    assert rig.store.get_profile().voice is None
+
+
+def test_voice_choice_stored_at_session_start(rig: Rig) -> None:
+    _install(rig, KERSTIN)
+
+    _post_start(rig, voice=KERSTIN)
+
+    assert rig.store.get_profile().voice == KERSTIN
+
+
+def test_voice_not_posted_keeps_stored_voice(rig: Rig) -> None:
+    _install(rig, KERSTIN)
+    rig.store.set_voice(KERSTIN)
+
+    assert _post_start(rig).status_code == 303
+
+    assert rig.store.get_profile().voice == KERSTIN
+    assert rig.synthesizer.voices == [KERSTIN]
+
+
+def test_voice_no_longer_installed_falls_back_to_tts_voice(rig: Rig) -> None:
+    rig.store.set_voice(KERSTIN)
+
+    _post_start(rig)
+    _speak_every_way(rig, rig.store.list_sessions()[0].id)
+
+    assert rig.synthesizer.voices == [None] * 5
+    assert rig.store.get_profile().voice == KERSTIN  # it returns when the files do
+
+
+@pytest.mark.parametrize("voice", [KERSTIN, "de_DE-unknown-low", "../outside", "C:/outside"])
+def test_voice_not_offered_or_installed_is_422_without_session(rig: Rig, voice: str) -> None:
+    # Files that a path would reach, and an installed voice that is not offered, do not make a voice acceptable.
+    for name in ("../outside", "de_DE-unknown-low"):
+        _install(rig, name)
+
+    response = _post_start(rig, voice=voice)
+
+    assert response.status_code == 422
+    assert "Choose one of the listed voices." in response.text
+    assert rig.store.list_sessions() == []
+    assert (rig.store.get_profile().voice, rig.synthesizer.calls) == (None, [])
+
+
+def test_voice_change_between_sessions_reaches_next_session_help(rig: Rig) -> None:
+    _install(rig, KERSTIN)
+    first = _start(rig)
+    _help(rig, first, "slower")
+    rig.client.post(f"/sessions/{first}/end", headers=ORIGIN)
+    rig.synthesizer.voices.clear()
+
+    _post_start(rig, voice=KERSTIN)
+    _help(rig, rig.store.list_sessions()[0].id, "slower")
+
+    assert rig.synthesizer.voices == [KERSTIN, KERSTIN]  # opening line and its slow version, not the first one's
+
+
+def test_voice_file_broken_mid_session_speaks_in_tts_voice_and_blocks_start(rig: Rig) -> None:
+    _install(rig, KERSTIN)
+    _post_start(rig, voice=KERSTIN)
+    session_id = rig.store.list_sessions()[0].id
+    folder = rig.audio_dir.parent / "config" / "languages" / "de"
+    folder.mkdir(parents=True)
+    (folder / "voices.toml").write_text("nonsense", encoding="utf-8")
+    rig.model.queue(ANSWER)
+
+    reply = rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Ein Kaffee"}, headers=HTMX)
+
+    assert reply.status_code == 200
+    assert rig.synthesizer.voices == [KERSTIN, None]
+    assert rig.store.list_turns(session_id)[-1].audio_path is not None
+    rig.client.post(f"/sessions/{session_id}/end", headers=ORIGIN)
+    page = rig.client.get("/")
+    assert page.status_code == 500
+    assert "The voice list could not be read" in page.text
+
+
+def test_voice_post_while_session_active_changes_nothing(rig: Rig) -> None:
+    _install(rig, KERSTIN)
+    _start(rig)
+
+    assert _post_start(rig, voice=KERSTIN).status_code == 303
+
+    assert rig.store.get_profile().voice is None
+
+
+# endregion
 
 # region POST /sessions/{id}/redo
 

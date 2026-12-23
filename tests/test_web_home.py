@@ -1,6 +1,6 @@
 """Tests for the Home screen: scenario list by level, banner, focus patterns and the sessions table.
 
-Covers: FR1.2, FR1.3, FR2.2, FR3.3, FR4.1, FR9
+Covers: FR1.2, FR1.3, FR2.2, FR3.3, FR4.1, FR7, FR9
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import pytest
 from fakes import FakeChatModel
 from fastapi.testclient import TestClient
 
-from fehlerheft import config, web
+from fehlerheft import config, languages, services, web
 from fehlerheft.languages import LEVELS, load_scenarios
 from fehlerheft.store import NewPattern, ProposedMistake, ReviewResult, Store
 
@@ -201,6 +201,151 @@ def test_level_control_overrides_inherited_htmx_attributes(rig: Rig) -> None:
         "hx-include=\"[name='level'], [name='scenario']\"",
     ):
         assert attribute in match[1]
+
+
+# endregion
+
+# region Partner voice
+
+KERSTIN = "de_DE-kerstin-medium"
+THORSTEN = "de_DE-thorsten-high"
+
+
+def _voice_rig(tmp_path: Path, *installed: str, piper: str | None = "1.9.2", tts_voice: str = THORSTEN) -> Rig:
+    (tmp_path / "data" / "voices").mkdir(parents=True, exist_ok=True)
+    for name in installed:
+        for suffix in (".onnx", ".onnx.json"):
+            (tmp_path / "data" / "voices" / f"{name}{suffix}").write_bytes(b"x")
+    settings = config.Settings(
+        port=PORT, config_dir=tmp_path / "config", data_dir=tmp_path / "data", tts_voice=tts_voice
+    )
+    store = Store(tmp_path / "data" / "test.db")
+    app = web.create_app(settings, store, FakeChatModel())
+    app.state.piper_version = lambda: piper
+    return Rig(TestClient(app, base_url=LOCAL, raise_server_exceptions=False), store)
+
+
+def test_voice_one_installed_shows_no_choice_but_how_to_add(tmp_path: Path) -> None:
+    page = _voice_rig(tmp_path, THORSTEN).page()
+
+    assert _radios(page, "voice") == {}
+    assert "Partner voice: Thorsten (male)" in page
+    assert "Add another voice" in page
+    assert f"piper_tts.download_voices {KERSTIN}" in page
+    assert f"piper_tts.download_voices {THORSTEN}" not in page
+    assert "needs Piper" not in page
+
+
+def test_voice_two_installed_offers_both_and_selects_stored(tmp_path: Path) -> None:
+    rig = _voice_rig(tmp_path, THORSTEN, KERSTIN)
+    page = rig.page()
+
+    assert list(_radios(page, "voice")) == [THORSTEN, KERSTIN]
+    assert _checked(page, "voice") == [THORSTEN]
+    assert "Thorsten (male)" in page
+    assert "Kerstin (female)" in page
+    assert "Add another voice" not in page
+
+    rig.store.set_voice(KERSTIN)
+
+    assert _checked(rig.page(), "voice") == [KERSTIN]
+
+
+def test_voice_model_without_config_is_not_offered(tmp_path: Path) -> None:
+    rig = _voice_rig(tmp_path, THORSTEN)
+    (tmp_path / "data" / "voices" / f"{KERSTIN}.onnx").write_bytes(b"x")
+
+    assert _radios(rig.page(), "voice") == {}
+
+
+def test_voice_stored_but_uninstalled_shows_tts_voice(tmp_path: Path) -> None:
+    rig = _voice_rig(tmp_path, THORSTEN)
+    rig.store.set_voice(KERSTIN)
+
+    assert "Partner voice: Thorsten (male)" in rig.page()
+
+
+def test_voice_tts_voice_outside_list_is_shown_by_name(tmp_path: Path) -> None:
+    rig = _voice_rig(tmp_path, KERSTIN, "de_DE-mine-low", tts_voice="de_DE-mine-low")
+    page = rig.page()
+
+    assert list(_radios(page, "voice")) == ["de_DE-mine-low", KERSTIN]
+    assert _checked(page, "voice") == ["de_DE-mine-low"]
+    assert "<span>de_DE-mine-low</span>" in page
+
+
+def test_voice_level_reload_keeps_selection(tmp_path: Path) -> None:
+    rig = _voice_rig(tmp_path, THORSTEN, KERSTIN)
+
+    assert _checked(rig.page(f"/?level=A1&reload=1&voice={KERSTIN}"), "voice") == [KERSTIN]
+    assert _checked(rig.page(f"/?voice={KERSTIN}"), "voice") == [THORSTEN]  # only the reload reads it
+
+
+@pytest.mark.parametrize(("piper", "told"), [("1.4.2", True), ("1.5.0", False), (None, False)])
+def test_voice_hint_names_old_piper(tmp_path: Path, piper: str | None, told: bool) -> None:
+    page = _voice_rig(tmp_path, THORSTEN, piper=piper).page()
+
+    assert ("needs Piper 1.5 or newer and 1.4.2 is installed" in page) is told
+
+
+@pytest.mark.parametrize(
+    ("installed", "tts_voice"),
+    [((THORSTEN, KERSTIN), THORSTEN), ((THORSTEN,), THORSTEN), ((KERSTIN,), KERSTIN), ((), KERSTIN)],
+)
+def test_voice_old_piper_said_installed_or_not(tmp_path: Path, installed: tuple[str, ...], tts_voice: str) -> None:
+    page = _voice_rig(tmp_path, *installed, piper="1.4.2", tts_voice=tts_voice).page()
+
+    assert page.count("needs Piper 1.5 or newer and 1.4.2 is installed") == 1
+    assert "Stop Fehlerheft, run <code>uv tool upgrade piper-tts</code>, then start it again." in page
+
+
+def test_voice_old_piper_upgrade_comes_before_download(tmp_path: Path) -> None:
+    page = _voice_rig(tmp_path, THORSTEN, piper="1.4.2").page()
+
+    assert page.index("uv tool upgrade piper-tts") < page.index(f"download_voices {KERSTIN}")
+    assert "after the Piper upgrade above" in page
+    assert "then reload this page" not in page
+
+
+def test_voice_hint_reads_installed_piper_version(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Nothing on app.state is replaced: the app itself has to ask services for the version.
+    monkeypatch.setattr(services, "installed_piper_version", lambda settings: "1.4.2")
+
+    page = _rig(tmp_path).page()
+
+    assert "needs Piper 1.5 or newer and 1.4.2 is installed" in page
+
+
+def _other_language_rig(tmp_path: Path, voices: str | None) -> Rig:
+    """A language that exists only in the override folder."""
+    folder = tmp_path / "config" / "languages" / "xx"
+    folder.mkdir(parents=True)
+    packaged = Path(languages.__file__).parent / "de"
+    for name in ("categories.toml", "scenarios.toml"):
+        (folder / name).write_text((packaged / name).read_text(encoding="utf-8"), encoding="utf-8")
+    if voices is not None:
+        (folder / "voices.toml").write_text(voices, encoding="utf-8")
+    settings = config.Settings(port=PORT, config_dir=tmp_path / "config", data_dir=tmp_path / "data", language="xx")
+    store = Store(tmp_path / "data" / "test.db")
+    app = web.create_app(settings, store, FakeChatModel())
+    return Rig(TestClient(app, base_url=LOCAL, raise_server_exceptions=False), store)
+
+
+def test_voice_language_without_voices_file_offers_tts_voice(tmp_path: Path) -> None:
+    rig = _other_language_rig(tmp_path, None)
+    rig.store.set_voice(KERSTIN)
+
+    page = rig.page()
+
+    assert f"Partner voice: {THORSTEN}" in page
+    assert "Add another voice" not in page
+
+
+def test_voice_language_with_invalid_voices_file_is_500(tmp_path: Path) -> None:
+    response = _other_language_rig(tmp_path, "nonsense").client.get("/")
+
+    assert response.status_code == 500
+    assert "The voice list could not be read" in response.text
 
 
 # endregion

@@ -32,6 +32,7 @@ def wheel_names(tmp_path_factory: pytest.TempPathFactory) -> set[str]:
     [
         "fehlerheft/languages/de/categories.toml",
         "fehlerheft/languages/de/scenarios.toml",
+        "fehlerheft/languages/de/voices.toml",
         "fehlerheft/prompts/review.md",
         "fehlerheft/prompts/partner.md",
         "fehlerheft/web/templates/base.html",

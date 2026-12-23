@@ -1,6 +1,6 @@
 """Tests for the SQLite store.
 
-Covers: FR2, FR2.2, FR3, FR3.2, FR4, FR4.1, FR4.2, NFR3, NFR5, NFR8
+Covers: FR2, FR2.2, FR3, FR3.2, FR4, FR4.1, FR4.2, FR7, NFR3, NFR5, NFR8
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from fehlerheft.store import (
     ConflictError,
     NewPattern,
     NotFoundError,
+    Profile,
     ProposedMistake,
     ReviewResult,
     Store,
@@ -329,6 +330,41 @@ def test_migrate_chosen_speed_kept(tmp_path: Path) -> None:
     _database_at_version(path, 2, 1.2)
 
     assert Store(path).get_profile().playback_speed == 1.2
+
+
+def test_set_voice_stores_name_and_null(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    assert store.get_profile().voice is None
+
+    store.set_voice("de_DE-kerstin-medium")
+    assert store.get_profile().voice == "de_DE-kerstin-medium"
+    store.update_profile(level="B1")  # other fields leave the voice alone
+    assert store.get_profile().voice == "de_DE-kerstin-medium"
+
+    store.set_voice(None)
+    with sqlite3.connect(store.path) as conn:
+        assert conn.execute("SELECT voice FROM learner_profile").fetchone()[0] is None
+
+
+def test_migrate_previous_database_adds_voice_and_keeps_data(tmp_path: Path) -> None:
+    path = tmp_path / "data" / "old.db"
+    _database_at_version(path, 3, 1.2)
+    with sqlite3.connect(path) as conn:
+        conn.execute("UPDATE learner_profile SET level = 'B1', recasts_enabled = 0, keep_audio = 1")
+        conn.execute(
+            "INSERT INTO session (level, live_model, status, started_at) VALUES ('B1', 'm', 'ended', '2026-01-01')"
+        )
+        conn.execute(
+            "INSERT INTO turn (session_id, idx, role, text_final, input_mode, created_at, reply_ms) "
+            "VALUES (1, 0, 'partner', 'Hallo', 'typed', '2026-01-01', 900)"
+        )
+
+    store = Store(path)
+
+    assert store.get_profile() == Profile("B1", False, True, 1.2, None)
+    assert [(t.text_final, t.reply_ms) for t in store.list_turns(1)] == [("Hallo", 900)]
+    store.set_voice("v")
+    assert Store(path).get_profile().voice == "v"  # a second start does not migrate again
 
 
 def _voice_exchange(store: Store) -> tuple[int, int]:

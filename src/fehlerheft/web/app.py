@@ -16,7 +16,7 @@ import threading
 import webbrowser
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
-from functools import partial
+from functools import cache, partial
 from pathlib import Path
 from typing import Any
 
@@ -99,7 +99,7 @@ def create_app(
         notice: A banner shown on every page (for example that voice is off); none by default.
 
     Returns:
-        The FastAPI app, with ``settings``, ``store``, ``chat_model``, ``review_runner``, ``transcriber``, ``synthesizer``, ``notice``, ``handover``, ``in_flight``, ``audio_dirs``, ``clock``, ``timezone`` and ``templates`` on ``app.state``.
+        The FastAPI app, with ``settings``, ``store``, ``chat_model``, ``review_runner``, ``transcriber``, ``synthesizer``, ``notice``, ``handover``, ``in_flight``, ``audio_dirs``, ``clock``, ``timezone``, ``piper_version`` and ``templates`` on ``app.state``.
     """
     store.fail_interrupted_reviews()
     dirs = audio_dirs or audio.AudioDirs(settings.audio_work_dir, settings.audio_keep_dir)
@@ -114,6 +114,7 @@ def create_app(
     app.state.notice = notice
     app.state.clock = partial(datetime.now, UTC)  # the current time, for the greeting and the focus patterns
     app.state.timezone = None  # the zone times are shown in; None is the computer's own
+    app.state.piper_version = cache(partial(services.installed_piper_version, settings))  # for Home's voice hint
     app.state.handover = services.Handover(transcriber, chat_model, settings)
     app.state.audio_dirs = dirs
     app.state.review_lock = threading.Lock()

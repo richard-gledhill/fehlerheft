@@ -70,13 +70,13 @@ To run the tests across every supported Python version (3.12 to 3.15), run `uv r
 ```bash
 uv run fehlerheft config                         # show the effective settings and where the files are
 uv run fehlerheft config --init                  # write a commented config.toml to edit
-uv run fehlerheft config --init --languages      # also copy the category and scenario files to edit
+uv run fehlerheft config --init --languages      # also copy the category, scenario and voice files to edit
 ```
 
 `fehlerheft config` prints the config file path (and whether it exists), the language override folder, the data
 folder, and every effective setting. `--init` writes a `config.toml` in which every setting is commented out at its
 default; it never overwrites a file that exists, and says so when there is nothing to write. `--languages` (only with
-`--init`) also copies the packaged `categories.toml` and `scenarios.toml` for editing.
+`--init`) also copies the packaged `categories.toml`, `scenarios.toml` and `voices.toml` for editing.
 
 The config file is `config.toml` in the user config folder (on Windows
 `%LOCALAPPDATA%\fehlerheft\config.toml`, found with `platformdirs`; `fehlerheft config` prints the exact path). A
@@ -103,7 +103,7 @@ file, the default. An invalid value is reported with the setting's name and the 
 | `whisper_compute_type` | `float16` | The CTranslate2 compute type, for example `float16` on a GPU or `int8` on a CPU. |
 | `max_recording_seconds` | `60` | The longest push-to-talk recording, 5 to 300 seconds; the browser stops it by itself. |
 | `tts_url` | `http://127.0.0.1:5000` | Where the Piper text-to-speech server listens; the host must be `127.0.0.1` or `localhost`. |
-| `tts_voice` | `de_DE-thorsten-high` | The Piper voice name (the file is `<tts_voice>.onnx` in `voice_dir`). |
+| `tts_voice` | `de_DE-thorsten-high` | The default Piper voice (the files are `<tts_voice>.onnx` and `<tts_voice>.onnx.json` in `voice_dir`); the start page can [choose another](#choose-the-partners-voice). |
 | `voice_dir` | `voices` in the user data folder | The folder holding the voice files. |
 | `tts_command` | none | A command (a list of arguments) that starts the Piper server, replacing the default. |
 | `tts_start_timeout_s` | `30` | Seconds to wait for a started Piper server to answer. |
@@ -115,10 +115,11 @@ measurements ([ADR-005](https://github.com/richard-gledhill/fehlerheft/blob/main
 `doctor`, `eval-stt`, `eval-live` and `eval-corrections` use these settings for any option you leave out
 (`eval-stt` and `eval-live` build their speech-to-text model from the `whisper_*` settings).
 
-### Edit the mistake categories and conversation scenarios
+### Edit the mistake categories, conversation scenarios and voices
 
-The categories (what kinds of mistake the review files) and the scenarios (what the partner role-plays) are TOML data,
-not code. Run `fehlerheft config --init --languages` to copy the packaged `categories.toml` and `scenarios.toml` into
+The categories (what kinds of mistake the review files), the scenarios (what the partner role-plays) and the voices
+(what the start page offers) are TOML data, not code. Run `fehlerheft config --init --languages` to copy the packaged
+`categories.toml`, `scenarios.toml` and `voices.toml` into
 `languages/<language>/` in the config folder (for German, `languages/de/`), then edit the copies. A file there
 replaces the packaged file of the same name; delete it to go back to the packaged one. A copy does not follow later
 updates to the packaged file.
@@ -129,6 +130,9 @@ updates to the packaged file.
   no scenario (free chat has no key). Then one `[[scenarios]]` table each with `key`, `title`, `setting` (German, given
   to the partner), `role` (German) and `levels` (any of `"A1"`, `"A2"`, `"B1"`). The `key` is stored with each
   session, so don't rename it. The order in the file is the order shown.
+- `voices.toml`: one `[[voices]]` table each with `name` (the Piper voice name), `label`, `gender` (`"male"` or
+  `"female"`), `licence`, `source` (where you read the licence) and, if the voice needs a newer Piper, `min_piper`.
+  Keep at least one male and one female voice.
 
 A file that is not valid TOML, or has a missing field, an unknown level or a repeated key, is reported with its path
 and the problem.
@@ -165,7 +169,7 @@ treated as stale only when the `serve` that started it has ended.
 
 ### Install Piper and the Thorsten voice
 
-The partner's voice is [Piper](https://github.com/OHF-Voice/piper1-gpl) with the German Thorsten voice (CC0). Piper is
+The partner's voice is [Piper](https://github.com/OHF-Voice/piper1-gpl) with the German Thorsten voice. Piper is
 GPL-licensed, so Fehlerheft never imports it; it runs as its own server process and Fehlerheft talks to it over HTTP
 on `127.0.0.1`. Install it as a uv tool, then download the voice into `voice_dir` (by default the `voices` folder in
 the user data folder; `fehlerheft config` shows it):
@@ -176,12 +180,32 @@ uv tool run --from "piper-tts[http]" python -m piper_tts.download_voices de_DE-t
 ```
 
 `fehlerheft doctor` checks both and prints the download command with your own `voice_dir` filled in if the voice
-file is missing. `fehlerheft serve` starts and stops the Piper server for you (see
+file is missing.
+
+### Choose the partner's voice
+
+The start page offers two German voices: Thorsten (male, `de_DE-thorsten-high`, the default) and Kerstin
+(female, `de_DE-kerstin-medium`, which needs Piper 1.5 or newer). Both German datasets are CC0, and both voices were
+finetuned from an English voice (details in `voices.toml`); Kerstin's base uses the Hi-Fi Multi-Speaker English TTS
+Dataset by NVIDIA Corporation (<https://www.openslr.org/109/>, CC BY 4.0, voice of Cori Samuel). A voice is
+offered when its two files, `<voice>.onnx` and `<voice>.onnx.json`, are in `voice_dir`. To add Kerstin:
+
+```bash
+uv tool run --from "piper-tts[http]" python -m piper_tts.download_voices de_DE-kerstin-medium --download-dir "<voice_dir>"
+```
+
+Reload the start page; a new voice needs no restart. A Piper upgrade does: stop Fehlerheft, run
+`uv tool upgrade piper-tts`, then start it again. With one voice installed the page shows its name and, under "Add
+another voice", the download command. Your choice is saved when you start a session and used for everything the partner
+says, including "Repeat more slowly" and "Say it more simply". Choosing the voice named by `tts_voice` means "follow
+the setting", and so does a voice you have since removed. If you set `tts_command` or run your own Piper server, it
+must be able to find the second voice (`--data-dir`): Piper answers a voice it cannot find with its default voice and
+reports no error. `fehlerheft serve` starts and stops the Piper server for you (see
 [Start the web app with `serve`](#start-the-web-app-with-serve)), so you do not run it yourself.
 
 ### Hear the partner
 
-- **Spoken replies.** Each partner reply (and the opening line) is spoken and has a player; the newest reply plays by
+- **Spoken replies.** Each partner reply (and the opening line) is spoken in [the voice you chose](#choose-the-partners-voice) and has a player; the newest reply plays by
   itself. The opening line starts a moment (under a second) after you press "Start session". "Replay" plays a reply
   again from the start and stops any other audio that is playing; your own recorded turns have a "Replay" button too.
   If your browser refuses to play a reply by itself, the button reads "Play" instead; press it. If the voice fails,
@@ -311,8 +335,10 @@ uv run fehlerheft doctor [--model NAME] [--ollama-url URL] [--tts-url URL] [--vo
 Prints one line per check with a fix for anything that is not fine, and exits non-zero if a check fails. Checks:
 Python version and platform (NFR7), Ollama reachable and each `--model` pulled, the Piper tool installed (the fix is
 `uv tool install "piper-tts[http]"`), the TTS server reachable (a warning only, since `serve` will start it), free
-disk space in the user data folder, CUDA and its DLLs, the Whisper model, and the Piper voice file (the fix is the
-download command into `voice_dir`, see [Install Piper and the Thorsten voice](#install-piper-and-the-thorsten-voice)).
+disk space in the user data folder, CUDA and its DLLs, the Whisper model, and the Piper voice file of `tts_voice` (the
+fix is the download command into `voice_dir`, see [Install Piper and the Thorsten voice](#install-piper-and-the-thorsten-voice)).
+The other [offered voices](#choose-the-partners-voice) are listed too: a missing one, or one that needs a newer Piper,
+is shown as `[INFO]` with what to run, and never fails the check.
 `--model` may be repeated; `--ollama-url` defaults to the configured `ollama_url` (normally
 `http://127.0.0.1:11434`), `--tts-url` to the configured `tts_url` (`http://127.0.0.1:5000`) and `--voice-file` to
 `voice_dir/<tts_voice>.onnx`.

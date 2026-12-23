@@ -399,7 +399,19 @@ def test_check_whisper_model_default_cache_follows_environment(tmp_path: Path, m
 def test_check_voice_file_present_ok(tmp_path: Path) -> None:
     voice = tmp_path / "de.onnx"
     voice.write_bytes(b"x")
+    (tmp_path / "de.onnx.json").write_bytes(b"x")
     assert doctor.check_voice_file(voice).status is Status.OK
+
+
+def test_check_voice_file_without_json_fails(tmp_path: Path) -> None:
+    voice = tmp_path / "de_DE-x.onnx"
+    voice.write_bytes(b"x")
+
+    result = doctor.check_voice_file(voice)
+
+    assert result.status is Status.FAIL
+    assert result.detail == f"not found: {voice}.json"
+    assert "piper_tts.download_voices de_DE-x" in result.fix
 
 
 def test_check_voice_file_missing_fails_with_download_fix(tmp_path: Path) -> None:
@@ -412,6 +424,91 @@ def test_check_voice_file_missing_fails_with_download_fix(tmp_path: Path) -> Non
 def test_default_voice_file_joins_voice_dir_and_voice(tmp_path: Path) -> None:
     settings = config.Settings(voice_dir=tmp_path, tts_voice="v")
     assert doctor.default_voice_file(settings) == tmp_path / "v.onnx"
+
+
+# endregion
+
+# region check_offered_voices
+
+_KERSTIN = "de_DE-kerstin-medium"
+
+
+def _voice_settings(tmp_path: Path, **values: str) -> config.Settings:
+    return config.Settings(config_dir=tmp_path / "config", voice_dir=tmp_path / "voices", **values)
+
+
+def _install(tmp_path: Path, name: str) -> None:
+    (tmp_path / "voices").mkdir(exist_ok=True)
+    (tmp_path / "voices" / f"{name}.onnx").write_bytes(b"x")
+    (tmp_path / "voices" / f"{name}.onnx.json").write_bytes(b"x")
+
+
+def test_check_offered_voices_missing_is_information_with_download(tmp_path: Path) -> None:
+    (result,) = doctor.check_offered_voices(_voice_settings(tmp_path), lambda: "1.9.2")
+
+    assert (result.name, result.status) == (f"Voice {_KERSTIN}", Status.INFO)
+    assert "not installed" in result.detail
+    assert "Piper 1.5" not in result.detail
+    assert f"piper_tts.download_voices {_KERSTIN}" in result.fix
+    assert str(tmp_path / "voices") in result.fix
+    assert not doctor.has_failure([result])
+    report = doctor.format_report([result])
+    assert "[INFO] Voice" in report
+    assert "fix: Download it with" in report
+    assert "0 failed, 0 warning(s)" in report
+
+
+def test_check_offered_voices_installed_ok(tmp_path: Path) -> None:
+    _install(tmp_path, _KERSTIN)
+
+    (result,) = doctor.check_offered_voices(_voice_settings(tmp_path), lambda: "1.9.2")
+
+    assert (result.status, result.detail, result.fix) == (Status.OK, "installed", "")
+
+
+@pytest.mark.parametrize("installed", [True, False])
+def test_check_offered_voices_old_piper_says_upgrade(tmp_path: Path, installed: bool) -> None:
+    if installed:
+        _install(tmp_path, _KERSTIN)
+
+    (result,) = doctor.check_offered_voices(_voice_settings(tmp_path), lambda: "1.4.2")
+
+    assert result.status is Status.INFO
+    assert "needs Piper 1.5 or newer, 1.4.2 is installed" in result.detail
+    assert "uv tool upgrade piper-tts" in result.fix
+    assert ("download_voices" in result.fix) is not installed
+
+
+def test_check_offered_voices_leaves_tts_voice_to_voice_file_check(tmp_path: Path) -> None:
+    results = doctor.check_offered_voices(_voice_settings(tmp_path, tts_voice=_KERSTIN), lambda: None)
+
+    assert [r.name for r in results] == ["Voice de_DE-thorsten-high"]
+
+
+def test_check_offered_voices_old_piper_for_tts_voice_warns(tmp_path: Path) -> None:
+    results = doctor.check_offered_voices(_voice_settings(tmp_path, tts_voice=_KERSTIN), lambda: "1.4.2")
+
+    result = next(r for r in results if r.name == f"Voice {_KERSTIN}")
+    assert result.status is Status.WARN
+    assert "needs Piper 1.5 or newer, 1.4.2 is installed" in result.detail
+    assert result.fix == "Stop Fehlerheft, run `uv tool upgrade piper-tts`, then start it again."
+
+
+def test_check_offered_voices_language_without_file_is_silent(tmp_path: Path) -> None:
+    settings = _voice_settings(tmp_path, language="xx")
+
+    assert doctor.check_offered_voices(settings, lambda: None) == []
+
+
+def test_check_offered_voices_bad_file_warns(tmp_path: Path) -> None:
+    folder = tmp_path / "config" / "languages" / "de"
+    folder.mkdir(parents=True)
+    (folder / "voices.toml").write_text("nonsense", encoding="utf-8")
+
+    (result,) = doctor.check_offered_voices(_voice_settings(tmp_path), lambda: None)
+
+    assert result.status is Status.WARN
+    assert "voices.toml" in result.detail
 
 
 # endregion
@@ -432,6 +529,22 @@ def test_run_checks_lists_every_check_in_order() -> None:
         "TTS server",
         "Disk space",
         *_GPU_NAMES,
+    ]
+
+
+def test_run_checks_missing_tts_voice_fails_beside_offered_voices(tmp_path: Path) -> None:
+    settings = _voice_settings(tmp_path)
+
+    results = doctor.run_checks(
+        _client(),
+        voice_file=doctor.default_voice_file(settings),
+        piper_command=_piper(Path("none")),
+        offered_voices_of=settings,
+    )
+
+    assert [(r.name, r.status) for r in results[-2:]] == [
+        ("Piper voice file", Status.FAIL),
+        (f"Voice {_KERSTIN}", Status.INFO),
     ]
 
 
@@ -521,6 +634,8 @@ def test_doctor_tts_options_default_from_settings(monkeypatch: pytest.MonkeyPatc
     cli.main(["doctor"])
     assert seen[0][1] == "http://127.0.0.1:6000"
     assert seen[0][3] == tmp_path / "vx" / "v1.onnx"
+    assert isinstance(seen[0][5], config.Settings)  # the offered voices are reported for these settings
+    assert seen[0][5].tts_voice == "v1"
 
 
 # endregion

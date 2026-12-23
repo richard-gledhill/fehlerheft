@@ -16,11 +16,11 @@ from datetime import datetime
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import HTMLResponse
 
-from fehlerheft import memory
+from fehlerheft import memory, services
 from fehlerheft.languages import LEVELS
 from fehlerheft.store import Mistake, Pattern, ReviewState, Session
 from fehlerheft.web.common import Refusal, format_local, render, settings_of, store_of
-from fehlerheft.web.sessions import scenarios_of
+from fehlerheft.web.sessions import scenarios_of, session_voice, voice_choices, voices_of
 
 __all__ = ["router"]
 
@@ -58,6 +58,7 @@ def start_page(
     reload: bool = False,
     recasts: bool = False,
     keep_audio: bool = False,
+    voice: str | None = None,
 ) -> Response:
     """Show the start form, the focus patterns, what waits for a review and every session.
 
@@ -65,9 +66,10 @@ def start_page(
         request: The request.
         level: The level whose scenarios to offer; the profile's when left out or unknown.
         scenario: The scenario to keep selected, if it is offered at that level.
-        reload: Set by the form's no-JavaScript level reload; the two switches then come from the query.
+        reload: Set by the form's no-JavaScript level reload; the switches and voice then come from the query.
         recasts: With ``reload``, whether the recasts switch was on.
         keep_audio: With ``reload``, whether the keep-recordings switch was on.
+        voice: With ``reload``, the voice that was selected.
     """
     store = store_of(request)
     profile = store.get_profile()
@@ -80,6 +82,7 @@ def start_page(
         "recasts": recasts if reload else profile.recasts_enabled,
         "keep_audio": keep_audio if reload else profile.keep_audio,
         "levels": LEVELS,
+        **_voices(request, voice if reload else None),
         **_picker(request, chosen_level, scenario),
         "greeting": _greeting(now.hour),
         "today": f"{now:%A}, {now.day} {now:%B}",
@@ -118,6 +121,26 @@ def _picker(request: Request, level: str, wanted: str | None) -> dict[str, objec
         "unoffered": [s for s in scenarios if level not in s.levels],
         "selected": selected,
     }
+
+
+def _voices(request: Request, wanted: str | None) -> dict[str, object]:
+    """The voice choices, the selected one, how to add each missing voice, and which need a newer Piper."""
+    settings = settings_of(request)
+    choices = voice_choices(request)
+    selected = wanted if wanted in choices else session_voice(request) or settings.tts_voice
+    voice_dir = settings.voice_dir or settings.data_dir / "voices"
+    addable, outdated = [], []
+    for voice in voices_of(request):
+        label = f"{voice.label} ({voice.gender})"
+        version = request.app.state.piper_version() if voice.min_piper else None
+        too_old = services.piper_too_old(version, voice.min_piper)
+        if too_old:  # installed or not: Piper cannot load it either way
+            outdated.append({"label": label, "needs": voice.min_piper, "piper": version})
+        if voice.name == settings.tts_voice or services.voice_installed(voice_dir, voice.name):
+            continue
+        command = services.voice_download_command(voice.name, voice_dir)
+        addable.append({"label": label, "command": command, "after_upgrade": too_old})
+    return {"voices": choices, "selected_voice": selected, "addable_voices": addable, "outdated_voices": outdated}
 
 
 def _greeting(hour: int) -> str:

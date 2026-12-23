@@ -60,6 +60,32 @@
 
       {% include "_scenarios.html" %}
 
+      <div class="home-voice">
+        {% if voices | length > 1 %}
+        <p class="field-label" aria-hidden="true">Partner voice</p>
+        <fieldset class="segmented">
+          <legend class="visually-hidden">Partner voice</legend>
+          {% for name, label in voices.items() %}
+          <label><input type="radio" name="voice" value="{{ name }}"{% if name == selected_voice %} checked{% endif %}><span>{{ label }}</span></label>
+          {% endfor %}
+        </fieldset>
+        {% else %}
+        <p class="field-label">Partner voice: {{ voices[selected_voice] }}</p>
+        {% endif %}
+        {% for voice in outdated_voices %}
+        <p class="notice">{{ voice.label }} needs Piper {{ voice.needs }} or newer and {{ voice.piper }} is installed. Stop Fehlerheft, run <code>uv tool upgrade piper-tts</code>, then start it again.</p>
+        {% endfor %}
+        {% if addable_voices %}
+        <details>
+          <summary>Add another voice</summary>
+          {% for voice in addable_voices %}
+          <p>{{ voice.label }}: {% if voice.after_upgrade %}after the Piper upgrade above, run this in a terminal.{% else %}run this in a terminal, then reload this page.{% endif %}</p>
+          <p><code>{{ voice.command }}</code></p>
+          {% endfor %}
+        </details>
+        {% endif %}
+      </div>
+
       <div class="home-switches">
         <label class="switch-row" for="recasts">
           <span>Recasts<span class="hint">The partner repeats your sentence back correctly, without stopping the chat.</span></span>
