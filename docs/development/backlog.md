@@ -111,3 +111,10 @@ each mistake. Each mistake keeps its own accept or reject decision (FR3).
 - **Review page:** group the proposed mistakes by turn in the template; no change to the store.
 - **Open question:** whether to also show one fully corrected sentence with every accepted correction applied, which
   the review model does not return today.
+
+## Desktop UI redesign
+
+**Source:** owner (2026-12-21). **Tracked in:** [#30](https://github.com/richard-gledhill/fehlerheft/issues/30) (`rfc`).
+
+A new layout for Home, Conversation, Review and Patterns, with a dark mode. The proposal, its scope and open
+questions are in [RFC-001](rfcs/RFC-001-desktop-ui-redesign.md).
