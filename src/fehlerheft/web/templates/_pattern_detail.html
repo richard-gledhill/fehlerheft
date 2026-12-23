@@ -1,0 +1,43 @@
+{# The panel beside the pattern list; GET /patterns/{key} swaps it in. #}
+{% from "_icons.html" import icon %}
+{% macro marked(parts, class_name='') %}{% for part, mark in parts %}{% if mark %}<mark{% if class_name %} class="{{ class_name }}"{% endif %}>{{ part }}</mark>{% else %}{{ part }}{% endif %}{% endfor %}{% endmacro %}
+{% macro example(found) %}
+<li>
+  <a href="{{ url_for('show_review', session_id=found.session_id) }}">Session {{ found.session_id }}</a>
+  <p class="pattern-said"><span class="visually-hidden">You said:</span> <span lang="de">{{ marked(found.said) }}</span></p>
+  {% if found.missing %}<p>The part to change: <mark>{{ found.missing }}</mark></p>{% endif %}
+  <p class="pattern-fixed"><span class="visually-hidden">Correct:</span> <span lang="de">{{ marked(found.fixed, 'fix') }}</span></p>
+</li>
+{% endmacro %}
+{% if selected %}
+{% set pattern = selected.pattern %}
+{# HTMX takes the tab title from here; a full page has its own. #}
+{% if fragment %}<title>{{ pattern.description_en }} - Patterns - Fehlerheft</title>{% endif %}
+<section id="pattern-detail" class="card pattern-detail" data-key="{{ pattern.pattern_key }}" aria-labelledby="pattern-detail-title">
+  <div class="pattern-meta">
+    <span class="chip">{{ selected.category_name }}</span>
+    {% if selected.focus %}<span class="chip chip-solid">Focus</span>{% elif pattern.mastered_at %}<span class="chip">{{ icon('check') }}Mastered</span>{% endif %}
+  </div>
+  <h2 id="pattern-detail-title" tabindex="-1">{{ pattern.description_en }}</h2>
+  <p class="muted">Times wrong: {{ pattern.times_wrong }} &middot; Times right: {{ pattern.times_right }}</p>
+  <h3>The rule</h3>
+  <p class="pattern-rule">{{ selected.latest.explanation_en }}</p>
+  <h3>From your sessions</h3>
+  <ul class="pattern-examples">
+    {% for found in examples %}{{ example(found) }}{% endfor %}
+  </ul>
+  {% if more %}
+  <details class="pattern-more">
+    <summary>Show all {{ examples | length + more | length }}</summary>
+    <ul class="pattern-examples">
+      {% for found in more %}{{ example(found) }}{% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+  <a class="btn btn-primary pattern-start" href="{{ url_for('start_page') }}">{{ icon('mic') }}Start a session</a>
+</section>
+{% else %}
+<section id="pattern-detail" class="card card-dashed pattern-detail pattern-detail-empty">
+  <p class="muted">Choose a pattern to see its rule and your own examples.</p>
+</section>
+{% endif %}

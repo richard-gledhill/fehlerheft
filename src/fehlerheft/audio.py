@@ -26,7 +26,9 @@ __all__ = [
     "AudioDirs",
     "AudioError",
     "clean_orphans",
+    "discard_reply",
     "finish_session",
+    "has_recordings",
     "path_for",
     "save_reply",
     "save_upload",
@@ -220,6 +222,11 @@ def finish_session(dirs: AudioDirs, session_id: int, keep: bool) -> None:
             target.mkdir(parents=True, exist_ok=True)
             shutil.move(file, target / file.name)
     shutil.rmtree(work, ignore_errors=True)
+
+
+def has_recordings(dirs: AudioDirs, session_id: int) -> bool:
+    """Whether learner recordings are still in the session's working folder, as after a failed deletion."""
+    return any(_session_folder(dirs.work, session_id).glob("rec-*"))
 
 
 def clean_orphans(dirs: AudioDirs, store: Store, keep: bool) -> list[int]:

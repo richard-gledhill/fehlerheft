@@ -494,4 +494,96 @@ html:has(.dock) { scroll-padding: 5.5rem 0 16rem; }
 
 /* ==== review ================================================================================================ */
 
+.breadcrumb { display: flex; gap: 0.6rem; margin-bottom: 0.75rem; color: var(--text-3); font-size: 0.875rem; }
+.breadcrumb a { color: inherit; }
+.page-head .duration { font-size: 0.875rem; }
+.review-actions { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: flex-end; gap: 0.75rem; }
+.review-finish { display: flex; flex-direction: column; align-items: flex-end; gap: 0.35rem; }
+.review-finish p { font-size: 0.875rem; }
+#review h2 { margin-top: 0; }
+#review mark { padding: 0.05rem 0.25rem; border-radius: 4px; background: var(--warn-soft); color: var(--warn-text);
+  text-decoration: line-through; }
+#review mark.fix { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; text-decoration: none; }
+.review-groups, .mistakes, .next-patterns { list-style: none; padding: 0; }
+.review-groups { display: grid; gap: 1.25rem; margin: 0; }
+.review-group { min-width: 0; overflow-wrap: anywhere; }
+.mistakes { display: grid; gap: 1rem; margin: 1rem 0 0; }
+.line { display: grid; grid-template-columns: 6rem minmax(0, 1fr); align-items: baseline; margin: 0.5rem 0;
+  font-size: 1.15rem; line-height: 1.8; }
+.line-label { color: var(--text-3); font-size: 0.85rem; font-weight: 600; }
+.said { margin: 0; }
+.card-quiet .line { margin-inline: 0; }
+.mistake-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+.mistake-head h3 { flex: 1; min-width: 10rem; margin: 0; }
+.explanation { color: var(--text-2); }
+.decide { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding-top: 1rem;
+  border-top: 1px solid var(--line); }
+.decide form { margin: 0; }
+.choice-accepted[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent);
+  color: var(--accent-text); }
+.choice-rejected[aria-pressed="true"] { background: var(--text); border-color: var(--text); color: var(--surface); }
+.decision { margin-left: auto; font-size: 0.875rem; }
+.review-side { display: grid; gap: 1.25rem; }
+.review-side h3 { margin-top: 0; }
+.next-patterns li { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;
+  margin: 0.6rem 0; font-weight: 600; }
+.recordings-note { display: flex; gap: 0.6rem; margin: 0; font-size: 0.85rem; }
+@media (max-width: 500px) {
+  .line { grid-template-columns: minmax(0, 1fr); }
+  .review-group.card { padding: 1rem; }
+  .review-actions { justify-content: flex-start; }
+  .review-finish { align-items: flex-start; }
+}
+
 /* ==== patterns ============================================================================================== */
+
+.pattern-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; }
+.pattern-filters { display: flex; flex-wrap: wrap; gap: 0.6rem; }
+.pattern-search { position: relative; display: flex; align-items: center; gap: 0.6rem; margin: 0; min-width: 16rem; }
+.pattern-search .icon { position: absolute; left: 0.8rem; color: var(--text-3); }
+.pattern-search input { width: 100%; min-height: var(--control); padding-left: 2.6rem; }
+.pattern-status { min-height: 1.5rem; margin: 0.25rem 0; color: var(--text-3); }
+.patterns-split { display: grid; grid-template-columns: minmax(0, 1fr) 22rem; gap: 1.5rem; align-items: start; }
+/* Positioned, so the hidden text in its cells scrolls with it instead of widening the page. */
+.pattern-table { position: relative; }
+.pattern-table th, .pattern-table td { padding: 0.9rem 1rem; }
+.pattern-table tbody th { border-bottom-color: var(--line-soft); }
+.pattern-table thead th { vertical-align: bottom; }
+.pattern-table tbody th { font-weight: normal; overflow-wrap: anywhere; }
+.pattern-name { display: inline-block; color: var(--text); font-weight: 600; text-decoration: none; }
+.pattern-name:hover { text-decoration: underline; }
+.pattern-table .example { margin-bottom: 0; color: var(--text-3); font-size: 0.875rem; }
+.pattern-count { font-weight: 700; }
+.bars { display: flex; align-items: flex-end; gap: 4px; height: 2.25rem; }
+.bar { width: 0.6rem; height: calc(var(--share) * 100%); min-height: 4px; border-radius: 3px; background: var(--accent); }
+.bar-none { background: var(--line-strong); }
+.pattern-detail { position: sticky; top: 1rem; max-height: calc(100vh - 2rem); overflow: auto; overflow-wrap: anywhere; }
+.pattern-detail h2 { margin: 0.75rem 0 0.25rem; }
+.pattern-detail h3 { margin: 1.5rem 0 0.5rem; color: var(--text-3); font-size: 0.875rem; }
+.pattern-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.pattern-examples { margin: 0; padding: 0; list-style: none; }
+.pattern-examples li { padding: 0.75rem 0; border-bottom: 1px solid var(--line-soft); }
+.pattern-examples a { display: inline-block; min-height: 1.5rem; font-size: 0.875rem; }
+.pattern-examples p { margin: 0.35rem 0; line-height: 1.8; }
+.pattern-examples mark { padding: 0.05rem 0.25rem; border-radius: 4px; background: var(--warn-soft);
+  color: var(--warn-text); text-decoration: line-through; }
+.pattern-examples mark.fix { background: var(--accent-soft); color: var(--accent-text); font-weight: 600;
+  text-decoration: none; }
+.pattern-more summary { min-height: var(--control); padding: 0.6rem 0; color: var(--accent-text); font-weight: 600;
+  cursor: pointer; }
+.pattern-start { width: 100%; margin-top: 1.25rem; }
+@media (max-width: 1150px) {
+  .patterns-split { grid-template-columns: minmax(0, 1fr); }
+  .pattern-detail { position: static; max-height: none; }
+  /* Below the list, an empty panel would say nothing. */
+  .pattern-detail-empty { display: none; }
+}
+@media (max-width: 600px) {
+  .pattern-search { min-width: 0; width: 100%; }
+  .pattern-table th, .pattern-table td { padding: 0.75rem 0.4rem; }
+  .pattern-table .pattern-category { display: none; }
+  .pattern-table thead th { font-size: 0.65rem; letter-spacing: 0; }
+  .pattern-table .bars { gap: 2px; }
+  .pattern-table .bar { width: 0.4rem; }
+  .pattern-detail { padding: 1.25rem; }
+}

@@ -26,13 +26,13 @@ Task list for [`plan.md`](plan.md). Tick a task when its check passes and its pu
 
 ## Checkpoint 5: Review (`feat/ui-review`, #24)
 
-- [ ] Task 1: Grouped cards, recurring chip and tiles (FR3, FR3.2). Check: two mistakes in one turn show the sentence group once; recurring only after an earlier accepted mistake.
-- [ ] Task 2: OOB refresh, Finish review, side panel and other review states (FR3.2, FR4.1). Check: the last decision enables Finish; changing a decision updates the preview.
+- [x] Task 1: Grouped cards, recurring chip and tiles (FR3, FR3.2). Check: two mistakes in one turn show the sentence group once; recurring only after an earlier accepted mistake.
+- [x] Task 2: OOB refresh, Finish review, side panel and other review states (FR3.2, FR4.1). Check: the last decision enables Finish; changing a decision updates the preview.
 
 ## Checkpoint 6: Patterns (`feat/ui-patterns`)
 
-- [ ] Task 1: Table, bar chart, labels, filter and search (FR4, FR4.2). Check: route tests; browser check of filter with search.
-- [ ] Task 2: Detail panel (FR4). Check: fragment, full page, unknown key, key needing URL encoding.
+- [x] Task 1: Table, bar chart, labels, filter and search (FR4, FR4.2). Check: route tests; browser check of filter with search.
+- [x] Task 2: Detail panel (FR4). Check: fragment, full page, unknown key, key needing URL encoding.
 
 ## Checkpoint 7: Partner voice (`feat/partner-voice`, #23)
 

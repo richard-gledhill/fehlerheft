@@ -122,7 +122,8 @@ unless you ticked "Keep my recordings", which moves them to an `audio` folder in
 shows the transcript, where you can make last edits and press "Start review". The review
 runs in the background; its page then lists each proposed mistake for you to accept or reject (you can change your
 mind), shows how long the review took, and offers a retry if it failed. "Patterns" shows your accepted mistakes per
-category and each pattern's times wrong, times right and whether it is mastered. Your top patterns (`focus_count`,
+category (filter and search them), and each pattern with its times wrong, its last five reviews and whether it is a
+focus pattern or mastered; choose one to see its rule, your own examples and how often you got it right. Your top patterns (`focus_count`,
 ranked by count and recency; `recency_half_life_days`) are woven into your next session without being named, and a
 pattern is mastered after `mastery_threshold` correct uses since your last accepted mistake (correct uses are counted after the session's mistakes, so wrong early and right
 later in one session counts as wrong, then right); `review_threshold` is the

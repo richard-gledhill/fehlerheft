@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from functools import partial
 from typing import Any
@@ -11,9 +12,21 @@ from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException
 
 from fehlerheft.config import Settings
+from fehlerheft.languages import LanguageDataError, load_categories
 from fehlerheft.store import Store
 
-__all__ = ["FRAGMENT_HEADER", "Refusal", "format_local", "is_htmx", "render", "settings_of", "store_of"]
+__all__ = [
+    "FRAGMENT_HEADER",
+    "Refusal",
+    "category_names",
+    "format_local",
+    "is_htmx",
+    "render",
+    "settings_of",
+    "store_of",
+]
+
+_logger = logging.getLogger(__name__)
 
 FRAGMENT_HEADER = {"X-Fragment": "1"}
 """Marks a fragment the base layout must swap in even though its status is an error."""
@@ -36,6 +49,16 @@ def settings_of(request: Request) -> Settings:
     """Return the app's settings."""
     settings: Settings = request.app.state.settings
     return settings
+
+
+def category_names(request: Request) -> dict[str, str]:
+    """The category names by key; empty, with the failure logged, if the categories cannot be loaded."""
+    settings = settings_of(request)
+    try:
+        return {c.key: c.name for c in load_categories(settings.language, settings.language_override_dir)}
+    except LanguageDataError:
+        _logger.exception("Cannot load the categories; showing their keys")
+        return {}
 
 
 def format_local(request: Request, moment: datetime | str, *, with_time: bool = False) -> str:
