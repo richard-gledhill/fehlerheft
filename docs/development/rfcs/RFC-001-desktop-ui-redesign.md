@@ -1,14 +1,14 @@
 ---
 title: RFC-001 Desktop UI redesign
-status: Draft            # Draft | In review | Accepted | Rejected | Withdrawn | Implemented
+status: Accepted         # Draft | In review | Accepted | Rejected | Withdrawn | Implemented
 owner: Richard Gledhill
 created: 2026-12-21
-updated: 2026-12-22
+updated: 2026-12-23
 links:                   # leave blank any that don't apply
   issue: "#30"
   prd: requirements/speaking-tutor-prd.md
   rfcs:
-  adrs: ADR-001
+  adrs: ADR-001, ADR-006
   supersedes:
   superseded-by:
 ---
@@ -253,20 +253,23 @@ with shipping inside an MIT project (ADR-003 concerns imported code, not font fi
 
 ## Open questions
 
-- [ ] Vendor Inter and Space Grotesk, or use `system-ui` only? Default if no answer: vendor them
+- [x] Vendor Inter and Space Grotesk, or use `system-ui` only? Default if no answer: vendor them
   (about 300 KB of `woff2`). (owner: Richard Gledhill)
-- [ ] Recasts: should the partner's reply carry a recast flag and span (a change to the live prompt's output
+- [x] Recasts: should the partner's reply carry a recast flag and span (a change to the live prompt's output
   format, and a turn column), or should the review of the previous learner turn supply them after the fact?
   Default: neither in the first pass; no chip or underlining. (owner: Richard Gledhill)
-- [ ] Pattern status labels: keep only **Focus** and **Mastered** (CONTEXT.md terms), or define new terms
+- [x] Pattern status labels: keep only **Focus** and **Mastered** (CONTEXT.md terms), or define new terms
   such as "Improving" in CONTEXT.md first? Default: Focus and Mastered only. (owner: Richard Gledhill)
-- [ ] Scenarios not offered at the chosen level: show them disabled under "Not offered at A1" (mockup), or
+- [x] Scenarios not offered at the chosen level: show them disabled under "Not offered at A1" (mockup), or
   hide them? Default: show them disabled. (owner: Richard Gledhill)
-- [ ] Dark mode: a switch (mockup), or Light / Dark / System on a Settings page? Default: switch now,
+- [x] Dark mode: a switch (mockup), or Light / Dark / System on a Settings page? Default: switch now,
   following the system setting until the learner changes it. (owner: Richard Gledhill)
-- [ ] Review state: is the derived "To review / Reviewed" label enough, or should finishing a review be stored
+- [x] Review state: is the derived "To review / Reviewed" label enough, or should finishing a review be stored
   (a new session status)? Default: derived, no schema change. (owner: Richard Gledhill)
 
 ## Decision
 
-<Filled in at close: Accepted / Rejected, date, by whom, and the ADR(s) that record it (linked both ways).>
+**Accepted** on 2026-12-23 by Richard Gledhill, with the default answer to every open question. Recorded in
+[ADR-006](../adr/ADR-006-desktop-ui-with-css-tokens.md). The build is specified in `plan/SPEC.md`, which also settles
+four points this text leaves open: the last-edits step after **End & review**, the meaning of "recurring", what a
+decision refreshes on the review page, and the Recasts switch's route.
