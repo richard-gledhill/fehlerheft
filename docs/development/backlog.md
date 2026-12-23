@@ -70,51 +70,38 @@ pass or fail against NFR3 to NFR6.
 - **Privacy (NFR1):** recordings and results stay on the learner's machine.
 - **Judgement:** matched precision from `eval-corrections` still needs a human read of the unmatched rows.
 
-## Re-record the current turn
+## Deferred from the desktop UI redesign
 
-**Source:** owner, after the Phase 2 voice session (2026-12-21). **Tracked in:** [#22](https://github.com/richard-gledhill/fehlerheft/issues/22) (`issue`).
+**Source:** [RFC-001](rfcs/RFC-001-desktop-ui-redesign.md), "Not in the first pass"
+([#30](https://github.com/richard-gledhill/fehlerheft/issues/30)). Each needs a requirement or an issue of its own.
 
-Let the learner discard the recording for the current turn and record it again before the partner replies, for
-example after misspeaking or when Whisper mishears. Today the learner can only edit the heard text afterwards
-(FR2), and the partner has already replied to the first attempt.
+- **Translate** on each partner turn (FR1.4 covers explaining the last reply in English, not translating each turn).
+- **Say it correctly** in the review: record the corrected sentence and check it (overlaps the drills of FR5).
+- **Hear it:** speak the corrected sentence with the `Synthesizer`.
+- **Focus in conversations** switch per pattern: pin a focus pattern by hand instead of count and recency.
+- **Time speaking** in the review summary (FR6): turn durations are not stored.
+- **Recast chip and underlining:** a partner turn does not record that it is a recast, or which words are.
+- **Word-position diagram** in the pattern detail (for example verb-second): no per-pattern data stores it.
+- **Sessions page** (Home lists every session, but there is no page of its own) and **Settings page**.
 
-**What it touches:**
+## One fully corrected sentence per turn
 
-- **Flow:** either a short preview of the heard text with **Re-record** and **Send** before the reply (an extra step
-  and latency, NFR3), or a **Redo last turn** action that deletes the learner turn and the partner's reply.
-- **Store and audio:** what happens to the discarded turn and recording, and that the review never sees them.
+**Source:** the open question of [#24](https://github.com/richard-gledhill/fehlerheft/issues/24).
 
-## Choice of partner voice
+The review groups a turn's mistakes under its sentence, and each card shows the sentence with that one correction.
+Showing one sentence with every accepted correction applied needs the review model to return it, or the corrections to
+be combined reliably.
 
-**Source:** owner, after the Phase 2 voice session (2026-12-21). **Tracked in:** [#23](https://github.com/richard-gledhill/fehlerheft/issues/23) (`issue`).
+## More partner voice options
 
-Offer at least one male and one female partner voice, chosen on the start page or in the settings. Today one Piper
-voice is set by `tts_voice` (default `de_DE-thorsten-high`, male); switching means downloading another voice file
-and editing `config.toml`.
+**Source:** left out of the partner voice work ([#23](https://github.com/richard-gledhill/fehlerheft/issues/23)).
 
-**What it touches:**
+- **A voice per scenario** (today one remembered choice applies to every scenario).
+- **Downloading voices from the app** (today Home and `doctor` show the command to run).
 
-- **Voices:** which German Piper voices to offer (for example `de_DE-kerstin-low`, `de_DE-eva_k-x_low`,
-  `de_DE-ramona-low`), their quality, and that their licences suit MIT (ADR-003).
-- **Setup:** `doctor` checks for each offered voice, and how a missing one is downloaded.
-- **Scope:** a choice per session, or a setting only.
+## Flaky `tts` test for slower speech
 
-## Group a turn's mistakes in the review
+**Source:** the partner voice work ([#23](https://github.com/richard-gledhill/fehlerheft/issues/23)).
 
-**Source:** owner, after the Phase 2 voice session (2026-12-21). **Tracked in:** [#24](https://github.com/richard-gledhill/fehlerheft/issues/24) (`issue`).
-
-Show all the mistakes found in one learner turn together under that sentence, instead of repeating the sentence for
-each mistake. Each mistake keeps its own accept or reject decision (FR3).
-
-**What it touches:**
-
-- **Review page:** group the proposed mistakes by turn in the template; no change to the store.
-- **Open question:** whether to also show one fully corrected sentence with every accepted correction applied, which
-  the review model does not return today.
-
-## Desktop UI redesign
-
-**Source:** owner (2026-12-21). **Tracked in:** [#30](https://github.com/richard-gledhill/fehlerheft/issues/30) (`rfc`).
-
-A new layout for Home, Conversation, Review and Patterns, with a dark mode. The proposal, its scope and open
-questions are in [RFC-001](rfcs/RFC-001-desktop-ui-redesign.md).
+`test_http_synthesizer_larger_length_scale_longer` (`tests/test_models_tts.py`, marked `tts`) failed once in five runs
+against a real Piper server, because two takes of the same text differ in length. The test predates that work.
