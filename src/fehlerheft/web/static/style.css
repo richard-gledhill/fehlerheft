@@ -304,6 +304,57 @@
 
 /* ==== home ================================================================================================== */
 
+.field-label { display: block; margin: 1.25rem 0 0.5rem; font-weight: 600; font-size: 0.875rem; }
+.field-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 1rem; }
+.field-head .muted { font-size: 0.875rem; }
+.scenario-box { height: 15.25rem; overflow-y: auto; padding: 0.75rem; background: var(--surface-2);
+  border: 1px solid var(--line); border-radius: var(--radius); }
+.scenario-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: 0.6rem; }
+.scenario { position: relative; display: flex; margin: 0; font-weight: normal; }
+.scenario input { position: absolute; opacity: 0; margin: 0; }
+.scenario-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: center; flex: 1;
+  column-gap: 0.75rem; padding: 0.75rem 1.1rem; background: var(--surface); border: 2px solid var(--line);
+  border-radius: var(--radius-s); cursor: pointer; }
+.scenario-title { font-weight: 600; }
+.scenario-levels { grid-column: 1; color: var(--text-3); font-size: 0.8rem; }
+.scenario-check { grid-column: 2; grid-row: 1 / span 2; align-self: center; visibility: hidden;
+  color: var(--accent-text); }
+.scenario input:checked + .scenario-card { background: var(--accent-soft); border-color: var(--accent); }
+.scenario input:checked + .scenario-card .scenario-levels { color: var(--accent-text); }
+.scenario input:checked + .scenario-card .scenario-check { visibility: visible; }
+.scenario input:focus-visible + .scenario-card { outline: 3px solid var(--accent-text); outline-offset: 2px; }
+.scenario input:disabled + .scenario-card { background: var(--fill); border-style: dashed; color: var(--text-3);
+  cursor: default; }
+.scenario-divider { margin: 1rem 0 0.5rem; color: var(--text-3); font-size: 0.8rem; font-weight: 600; }
+
+.home-switches { margin-top: 1.5rem; border-top: 1px solid var(--line-soft); }
+.home-switches .switch-row + .switch-row { border-top: 1px solid var(--line-soft); }
+.home-start { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.5rem; margin-top: 1.25rem; }
+.home-start p { margin: 0; font-size: 0.875rem; }
+
+.home-focus { display: flex; flex-direction: column; gap: 0.9rem; align-self: stretch; }
+.home-focus > * { margin: 0; }
+.home-pattern-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
+.home-pattern-head h3 { margin: 0; font-family: var(--font-body); font-size: 1rem; }
+.home-focus .example { margin-bottom: 0; }
+.home-all { margin-top: auto; font-weight: 600; }
+.home-all a { display: inline-flex; align-items: center; gap: 0.5rem; min-height: var(--control);
+  text-decoration: none; }
+
+/* Positioned, so the hidden text in its cells scrolls with it instead of widening the page. */
+.home-sessions { position: relative; max-height: 26rem; }
+.home-sessions th, .home-sessions td:not(:last-child) { white-space: nowrap; }
+.home-sessions tbody th a { color: var(--text); }
+.home-reviewed { display: inline-flex; align-items: center; gap: 0.35rem; font-weight: 600; font-size: 0.875rem; }
+.home-failure { display: block; color: var(--warn-text); font-size: 0.8rem; }
+
+@media (max-width: 600px) {
+  .split > .card { padding: 1.25rem; }
+  .segmented span { min-width: 4.5rem; }
+  .home-sessions th, .home-sessions td { padding: 0.75rem; }
+  .home-sessions td:last-child { min-width: 10rem; }
+}
+
 /* ==== conversation ========================================================================================== */
 
 .focus-nav { display: flex; align-items: center; gap: 1.25rem; padding: 0.5rem 1.25rem; background: var(--surface);
