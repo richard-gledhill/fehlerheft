@@ -77,7 +77,9 @@ class Rig:
 
 @pytest.fixture
 def rig(tmp_path: Path) -> Rig:
-    settings = config.Settings(port=PORT, config_dir=tmp_path / "config", data_dir=tmp_path / "data")
+    settings = config.Settings(
+        port=PORT, config_dir=tmp_path / "config", data_dir=tmp_path / "data", mastery_threshold=4
+    )
     store = Store(tmp_path / "data" / "test.db")
     model = FakeChatModel()
     dirs = AudioDirs(tmp_path / "work", tmp_path / "kept")
@@ -131,6 +133,23 @@ def test_confirm_delete_typed_session_has_no_recordings(rig: Rig) -> None:
 
     assert "0 accepted mistakes leave your pattern counts." in page
     assert "It has no recordings." in page
+
+
+def test_confirm_delete_counts_all_turns_and_only_accepted_mistakes(rig: Rig) -> None:
+    session = rig.store.start_session(level="A2", scenario_key="cafe", live_model="m")
+    rig.store.add_turn(session.id, role="partner", text="Hallo!", audio_path="reply-1.wav")
+    turn = rig.store.add_turn(session.id, role="learner", text="Ich habe gegangen.")
+    rig.store.end_session(session.id)
+    rig.store.set_session_status(session.id, "reviewing", expected="ended")
+    mistake = ProposedMistake(turn.id, "habe", "bin", "Ich bin gegangen.", "perfekt_auxiliary", "p", "why", 0.9)
+    pattern = NewPattern("p", "perfekt_auxiliary", "Perfekt with sein", "Ich bin gegangen.")
+    rig.store.record_review(session.id, ReviewResult(mistakes=[mistake], new_patterns=[pattern]))
+
+    page = rig.client.get(f"/sessions/{session.id}/delete").text
+
+    assert "2 turns<" in page
+    assert "0 accepted mistakes leave" in page  # nobody has decided on it
+    assert "It has no recordings." in page  # the partner's audio is not a recording
 
 
 def test_confirm_delete_counts_recording_left_without_turn_path(rig: Rig) -> None:
@@ -268,6 +287,21 @@ def test_delete_session_during_opening_line_is_409(rig: Rig, stage: str) -> None
     assert rig.delete(session.id).status_code == 303  # allowed again once the opening line is done
 
 
+def test_delete_session_review_started_meanwhile_keeps_audio(rig: Rig) -> None:
+    session_id = rig.session()
+    files = rig.audio(session_id)
+
+    @contextlib.contextmanager
+    def lock_after_review_start() -> Iterator[None]:
+        rig.store.set_session_status(session_id, "reviewing", expected="ended")
+        yield
+
+    rig.app.state.review_lock = lock_after_review_start()
+
+    assert rig.delete(session_id).status_code == 409
+    assert all(f.exists() for f in files)
+
+
 def test_delete_session_releases_id_before_new_session_can_start(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     session_id = rig.session()
     in_flight = rig.app.state.in_flight
@@ -293,6 +327,7 @@ def test_delete_session_holds_off_reviews(rig: Rig, monkeypatch: pytest.MonkeyPa
 
     def spy(*args: Any, **kwargs: Any) -> Any:
         held.append(rig.app.state.review_lock.locked())
+        assert kwargs["mastery_threshold"] == 4  # the setting, not the store's default
         return real(*args, **kwargs)
 
     monkeypatch.setattr(rig.store, "delete_session", spy)

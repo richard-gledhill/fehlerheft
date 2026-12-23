@@ -357,6 +357,17 @@ def test_delete_session_removes_only_orphaned_patterns(tmp_path: Path) -> None:
     assert [p.pattern_key for p in store.list_patterns()] == ["idle", "shared"]
 
 
+def test_delete_session_keeps_pattern_used_correctly_elsewhere(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    gone = _accepted_session(store, 0, wrong=("used",))
+    _accepted_session(store, 1, right=("used",))
+
+    store.delete_session(gone)
+
+    (pattern,) = store.list_patterns()
+    assert (pattern.pattern_key, pattern.times_wrong, pattern.times_right) == ("used", 0, 1)
+
+
 @pytest.mark.parametrize(
     ("status", "stamp", "reason"),
     [("active", None, "still active"), ("reviewing", None, "review is running"), ("ended", "other", "have changed")],
