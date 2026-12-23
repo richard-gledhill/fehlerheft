@@ -487,6 +487,133 @@ def test_migrate_chosen_speed_kept(tmp_path: Path) -> None:
     assert Store(path).get_profile().playback_speed == 1.2
 
 
+def test_migrate_catch_all_pattern_split_by_correct_wording(tmp_path: Path) -> None:
+    path = tmp_path / "data" / "old.db"
+    _database_at_version(path, 4, 1.0)
+    mistakes = [  # id, corrected span, pattern, status
+        (1, "Vollkornbrot", "other", "accepted"),
+        (2, "Hemd", "other", "accepted"),
+        (3, "Vollkornbrot", "other", "accepted"),
+        (4, "mit Karte", "other", "rejected"),
+        (5, "Klavier", "vocabulary-music", "accepted"),
+    ]
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "INSERT INTO session (id, level, live_model, status, started_at) VALUES (1, 'A2', 'm', 'reviewed', 'x')"
+        )
+        conn.execute(
+            "INSERT INTO turn (id, session_id, idx, role, text_final, input_mode, created_at) "
+            "VALUES (1, 1, 0, 'learner', 'Hallo', 'typed', 'x')"
+        )
+        for key, wrong, right in (("other", 3, 1), ("vocabulary-music", 1, 1), ("word-order", 0, 0)):
+            conn.execute(
+                "INSERT INTO pattern VALUES (?, 'vocabulary', 'Rule', 'Satz.', ?, ?, '2026-12-05', NULL)",
+                (key, wrong, right),
+            )
+            conn.execute("INSERT INTO session_focus VALUES (1, ?)", (key,))
+        for mistake_id, span, key, status in mistakes:
+            conn.execute(
+                "INSERT INTO mistake VALUES (?, 1, 'x', ?, ?, 'vocabulary', ?, 'Why.', 0.9, ?, 'x')",
+                (mistake_id, span, f"Satz mit {span}.", key, status),
+            )
+            if status == "accepted":
+                conn.execute(
+                    "INSERT INTO pattern_use (session_id, pattern_key, correct, mistake_id, created_at) "
+                    "VALUES (1, ?, 0, ?, ?)",
+                    (key, mistake_id, f"2026-12-0{mistake_id}"),
+                )
+        for key in ("other", "vocabulary-music"):
+            conn.execute(
+                "INSERT INTO pattern_use (session_id, pattern_key, correct, created_at) VALUES (1, ?, 1, 'x')", (key,)
+            )
+
+    store = Store(path)
+
+    brot = "vocabulary-vollkornbrot"
+    assert {m.id: (m.pattern_key, m.status) for m in store.list_mistakes(1)} == {
+        1: (brot, "accepted"),
+        2: ("vocabulary-hemd", "accepted"),
+        3: (brot, "accepted"),
+        4: ("vocabulary-mit-karte", "rejected"),
+        5: ("vocabulary-music", "accepted"),
+    }
+    assert {p.pattern_key: (p.times_wrong, p.times_right, p.last_seen_at) for p in store.list_patterns()} == {
+        brot: (2, 0, "2026-12-03"),
+        "vocabulary-hemd": (1, 0, "2026-12-02"),
+        "vocabulary-mit-karte": (0, 0, None),
+        "vocabulary-music": (1, 1, "2026-12-05"),
+    }
+    pattern = store.get_pattern(brot)
+    assert pattern is not None
+    assert (pattern.description_en, pattern.example_correct) == (
+        "Correct wording: \u201cVollkornbrot\u201d",
+        "Satz mit Vollkornbrot.",
+    )
+    assert store.session_focus(1) == ["vocabulary-music"]
+
+    store.set_mistake_status(3, "rejected")  # the moved use still belongs to its mistake
+    changed = store.get_pattern(brot)
+    assert changed is not None
+    assert (changed.times_wrong, changed.last_seen_at) == (1, "2026-12-01")
+
+
+@pytest.mark.parametrize(
+    ("made_on", "mastered_at"),
+    [("2026-12-09", None), ("2026-12-02", "2026-12-06")],
+)
+def test_migrate_catch_all_mistake_joins_existing_pattern(
+    tmp_path: Path, made_on: str, mastered_at: str | None
+) -> None:
+    path = tmp_path / "data" / "old.db"
+    _database_at_version(path, 4, 1.0)
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "INSERT INTO session (id, level, live_model, status, started_at) VALUES (1, 'A2', 'm', 'reviewed', 'x')"
+        )
+        conn.execute(
+            "INSERT INTO turn (id, session_id, idx, role, text_final, input_mode, created_at) "
+            "VALUES (1, 1, 0, 'learner', 'Hallo', 'typed', 'x')"
+        )
+        for key, seen, mastered in (("other", made_on, None), ("vocabulary-hemd", "2026-12-01", "2026-12-06")):
+            conn.execute(
+                "INSERT INTO pattern VALUES (?, 'vocabulary', 'Rule', 'Satz.', 1, 0, ?, ?)", (key, seen, mastered)
+            )
+        for number, (key, day) in enumerate((("vocabulary-hemd", "2026-12-01"), ("other", made_on)), start=1):
+            conn.execute(
+                "INSERT INTO mistake VALUES (?, 1, 'x', 'Hemd', 'Satz.', 'vocabulary', ?, 'Why.', 0.9, 'accepted', 'x')",
+                (number, key),
+            )
+            conn.execute(
+                "INSERT INTO pattern_use (session_id, pattern_key, correct, mistake_id, created_at) "
+                "VALUES (1, ?, 0, ?, ?)",
+                (key, number, day),
+            )
+        for day in ("2026-12-04", "2026-12-05", "2026-12-06"):
+            conn.execute(
+                "INSERT INTO pattern_use (session_id, pattern_key, correct, created_at) "
+                "VALUES (1, 'vocabulary-hemd', 1, ?)",
+                (day,),
+            )
+
+    (pattern,) = Store(path).list_patterns()
+
+    # Correct uses are not counted as mistakes, and only a mistake made after mastery undoes it.
+    assert (pattern.pattern_key, pattern.description_en) == ("vocabulary-hemd", "Rule")
+    assert (pattern.times_wrong, pattern.last_seen_at, pattern.mastered_at) == (2, made_on, mastered_at)
+
+
+@pytest.mark.parametrize(
+    ("category", "span", "key"),
+    [
+        ("vocabulary", "mit Karte", "vocabulary-mit-karte"),
+        ("perfekt_auxiliary", "müßte", "perfekt-auxiliary-muesste"),
+        ("spelling", ",", "spelling-punctuation"),
+    ],
+)
+def test_wording_pattern_key_names_category_and_wording(category: str, span: str, key: str) -> None:
+    assert store_module.wording_pattern_key(category, span) == key
+
+
 def test_set_voice_stores_name_and_null(tmp_path: Path) -> None:
     store = _store(tmp_path)
     assert store.get_profile().voice is None

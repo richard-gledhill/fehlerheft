@@ -188,8 +188,9 @@ Exist now (the MVP's Phases 0 to 2, and the work since):
   session), `finish_session` (deletes the working folder under `cache_dir`, first moving the learner's
   recordings to the data folder if the learner keeps them) and `clean_orphans` (at app start).
 - **`review`**: `review_turn` analyses one learner turn (with the partner's turn before it as context) into structured
-  `Mistake` records with pattern keys, and may answer "no mistakes"; `review_session` runs every learner turn and
-  returns the mistakes, new patterns and correct uses that `store.record_review` stores.
+  `Mistake` records with pattern keys, and may answer "no mistakes"; a category's name as the key, or a known word's
+  pattern on another word's correction, is replaced by a pattern for the correct wording. `review_session` runs every
+  learner turn and returns the mistakes, new patterns and correct uses that `store.record_review` stores.
 - **`memory`**: `top_focus_patterns`, the focus selection by count and recency; read-only logic over `store` (which
   keeps counts and mastery).
 - **`prompts/`**: versioned prompt text files, not inline strings.

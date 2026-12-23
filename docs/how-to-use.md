@@ -364,7 +364,11 @@ is cleaned up the next time the app starts. Nothing is ever uploaded: recordings
 ### See your patterns
 
 "Patterns" in the sidebar opens your patterns: the recurring kinds of mistake, such as "uses *haben* instead of
-*sein* in the Perfekt". Only mistakes you accepted count, and they are listed most often wrong first.
+*sein* in the Perfekt". Only mistakes you accepted count, and they are listed most often wrong first. A vocabulary
+pattern is about one word or phrase; "Correct wording: …" means the review named no rule, only what to say.
+
+The first start after an update may tidy this list: earlier versions could collect unrelated mistakes in one pattern,
+and each of them now moves to a pattern for its own correct wording. Your accept and reject decisions stay.
 
 - **Filter and search.** The category chips ("All" and one per category, each with its number of accepted mistakes)
   and the "Search patterns or words" box work together. Search looks in the pattern, its category and your latest
