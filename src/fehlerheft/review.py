@@ -463,7 +463,7 @@ def _resolve_pattern(
         return None
     if key in catch_all:
         _logger.info("The pattern key %r names no rule: using the correct wording instead", key)
-        return _match_or_create(_by_wording(mistake), known)
+        return _by_wording(mistake, known)
     category = mistake.category_key
     for other, patterns in known.items():
         if other != category and any(p.pattern_key == key for p in patterns):
@@ -479,7 +479,7 @@ def _resolve_pattern(
         pattern = next(p for p in known[category] if p.pattern_key == resolved.pattern_key)
         if not _wording_fits(pattern, mistake):
             _logger.info("The pattern %r is about another word: using the correct wording instead", pattern.pattern_key)
-            return _match_or_create(_by_wording(mistake), known)
+            return _by_wording(mistake, known)
     return resolved, new_pattern
 
 
@@ -501,33 +501,37 @@ def _match_or_create(
     )
 
 
-def _by_wording(mistake: Mistake) -> Mistake:
-    """The mistake with the pattern for its own correct wording, whatever pattern the model named."""
-    return mistake.model_copy(
-        update={
-            "pattern_key": wording_pattern_key(mistake.category_key, mistake.corrected_span),
-            "pattern_description": wording_pattern_description(mistake.corrected_span),
-            "example_correct": "",
-        }
+def _by_wording(mistake: Mistake, known: Mapping[str, Sequence[KnownPattern]]) -> tuple[Mistake, NewPattern | None]:
+    """Give the mistake the pattern for its own correct wording, whatever pattern the model named.
+
+    Only the exact key matches: the same words in another order are another wording (``ich habe``, ``habe ich``).
+    """
+    key = wording_pattern_key(mistake.category_key, mistake.corrected_span)
+    for category, patterns in known.items():
+        if any(p.pattern_key == key for p in patterns):
+            return mistake.model_copy(update={"pattern_key": key, "category_key": category}), None
+    return mistake.model_copy(update={"pattern_key": key}), NewPattern(
+        pattern_key=key,
+        category_key=mistake.category_key,
+        description_en=wording_pattern_description(mistake.corrected_span),
+        example_correct=mistake.corrected_sentence,
     )
 
 
 def _wording_fits(pattern: KnownPattern, mistake: Mistake) -> bool:
     """Whether a pattern about one word or phrase is about this correction; a pattern about a rule always fits.
 
-    The pattern's words are those of its key after the category. All must be in the corrected sentence, and one in the
-    part that was corrected. A longer form of a word counts (``vollkornbrote``).
+    The pattern's words are those of its key after the category. They must be in the corrected sentence, in that order,
+    and one of them in the part that was corrected. A longer form of the last word counts (``vollkornbrote``).
     """
     prefix = f"{pattern_slug(pattern.category_key)}-"
     about_words = pattern.category_key == _VOCABULARY or is_wording_pattern(pattern.description_en)
     if not (about_words and pattern.pattern_key.startswith(prefix)):
         return True
-    wanted = pattern.pattern_key.removeprefix(prefix).split("-")
-    in_sentence = pattern_slug(mistake.corrected_sentence, max_length=None).split("-")
-    in_span = pattern_slug(mistake.corrected_span, max_length=None).split("-")
-    return all(any(w.startswith(word) for w in in_sentence) for word in wanted) and any(
-        w.startswith(word) for word in wanted for w in in_span
-    )
+    wording = pattern.pattern_key.removeprefix(prefix)
+    sentence = pattern_slug(mistake.corrected_sentence, max_length=None)
+    span = pattern_slug(mistake.corrected_span, max_length=None)
+    return f"-{wording}" in f"-{sentence}" and any(f"-{word}" in f"-{span}" for word in wording.split("-"))
 
 
 def _closest(key: str, description: str, candidates: Sequence[KnownPattern]) -> str | None:

@@ -499,6 +499,8 @@ _CHOCOLATE = "Hast du einmal Schokolade?"
             "Hättest du mal",
             "vocabulary-haettest-du-mal",
         ),
+        # only part of the phrase
+        (_known_word("vocabulary-noch-kuchen", "Say 'noch Kuchen'."), "Hast du noch", "vocabulary-hast-du-noch"),
         # about this word, also in a longer form
         (_known_word("vocabulary-noch", "Correct wording: \u201cnoch\u201d"), "Hast du noch", "vocabulary-noch"),
         (_known_word("vocabulary-noch-schokolade", "Say 'noch'."), "Hast du noch", "vocabulary-noch-schokolade"),
@@ -525,6 +527,49 @@ def test_review_turn_known_word_pattern_kept_only_for_its_word(
     )
 
     assert _review_turn(fake, known, text=_CHOCOLATE).mistakes[0].pattern_key == expected
+
+
+@pytest.mark.parametrize("key", ["other", "word-order-ich-habe"])
+def test_review_turn_wording_in_other_order_not_merged(key: str) -> None:
+    known = _known_word("word-order-ich-habe", "Correct wording: \u201cich habe\u201d", "word_order")
+    fake = FakeChatModel()
+    item = {"original_span": "ich habe", "corrected_span": "habe ich", "corrected_sentence": "Heute habe ich Zeit."}
+    fake.queue(_reply(_item(**item, category_key="word_order", pattern_key=key, pattern_description="")))
+
+    assert _review_turn(fake, known, text="Heute ich habe Zeit.").mistakes[0].pattern_key == "word-order-habe-ich"
+
+
+def test_review_turn_wording_with_other_number_not_merged() -> None:
+    known = _known_word("vocabulary-um-10", "Correct wording: \u201cum 10\u201d")
+    fake = FakeChatModel()
+    item = {"original_span": "am 11", "corrected_span": "um 11", "corrected_sentence": "Es beginnt um 11."}
+    fake.queue(_reply(_item(**item, category_key="vocabulary", pattern_key="other")))
+
+    assert _review_turn(fake, known, text="Es beginnt am 11.").mistakes[0].pattern_key == "vocabulary-um-11"
+
+
+def test_review_turn_wording_key_of_other_category_uses_stored_category() -> None:
+    known = _known_word("vocabulary-bin", "Say 'bin'.", "spelling")
+    fake = FakeChatModel()
+    fake.queue(_reply(_item(category_key="vocabulary", pattern_key="other")))
+
+    result = _review_turn(fake, known)
+
+    assert (result.mistakes[0].pattern_key, result.mistakes[0].category_key) == ("vocabulary-bin", "spelling")
+    assert result.new_patterns == []
+
+
+def test_review_turn_known_word_late_in_long_sentence_kept() -> None:
+    start = "Gestern Nachmittag habe ich mit meiner Schwester im Supermarkt an der Ecke"
+    known = _known_word("vocabulary-vollkornbrot", "Say 'Vollkornbrot'.")
+    fake = FakeChatModel()
+    item = {"original_span": "Wolkenbrot", "corrected_span": "Vollkornbrot"}
+    item["corrected_sentence"] = f"{start} Vollkornbrot gekauft."
+    fake.queue(_reply(_item(**item, category_key="vocabulary", pattern_key="vocabulary-vollkornbrot")))
+
+    (mistake,) = _review_turn(fake, known, text=f"{start} Wolkenbrot gekauft.").mistakes
+
+    assert mistake.pattern_key == "vocabulary-vollkornbrot"
 
 
 def test_review_turn_known_rule_with_category_prefix_kept() -> None:

@@ -403,6 +403,51 @@ def test_migrate_catch_all_pattern_split_by_correct_wording(tmp_path: Path) -> N
 
 
 @pytest.mark.parametrize(
+    ("made_on", "mastered_at"),
+    [("2026-12-09", None), ("2026-12-02", "2026-12-06")],
+)
+def test_migrate_catch_all_mistake_joins_existing_pattern(
+    tmp_path: Path, made_on: str, mastered_at: str | None
+) -> None:
+    path = tmp_path / "data" / "old.db"
+    _database_at_version(path, 4, 1.0)
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "INSERT INTO session (id, level, live_model, status, started_at) VALUES (1, 'A2', 'm', 'reviewed', 'x')"
+        )
+        conn.execute(
+            "INSERT INTO turn (id, session_id, idx, role, text_final, input_mode, created_at) "
+            "VALUES (1, 1, 0, 'learner', 'Hallo', 'typed', 'x')"
+        )
+        for key, seen, mastered in (("other", made_on, None), ("vocabulary-hemd", "2026-12-01", "2026-12-06")):
+            conn.execute(
+                "INSERT INTO pattern VALUES (?, 'vocabulary', 'Rule', 'Satz.', 1, 0, ?, ?)", (key, seen, mastered)
+            )
+        for number, (key, day) in enumerate((("vocabulary-hemd", "2026-12-01"), ("other", made_on)), start=1):
+            conn.execute(
+                "INSERT INTO mistake VALUES (?, 1, 'x', 'Hemd', 'Satz.', 'vocabulary', ?, 'Why.', 0.9, 'accepted', 'x')",
+                (number, key),
+            )
+            conn.execute(
+                "INSERT INTO pattern_use (session_id, pattern_key, correct, mistake_id, created_at) "
+                "VALUES (1, ?, 0, ?, ?)",
+                (key, number, day),
+            )
+        for day in ("2026-12-04", "2026-12-05", "2026-12-06"):
+            conn.execute(
+                "INSERT INTO pattern_use (session_id, pattern_key, correct, created_at) "
+                "VALUES (1, 'vocabulary-hemd', 1, ?)",
+                (day,),
+            )
+
+    (pattern,) = Store(path).list_patterns()
+
+    # Correct uses are not counted as mistakes, and only a mistake made after mastery undoes it.
+    assert (pattern.pattern_key, pattern.description_en) == ("vocabulary-hemd", "Rule")
+    assert (pattern.times_wrong, pattern.last_seen_at, pattern.mastered_at) == (2, made_on, mastered_at)
+
+
+@pytest.mark.parametrize(
     ("category", "span", "key"),
     [
         ("vocabulary", "mit Karte", "vocabulary-mit-karte"),

@@ -195,12 +195,11 @@ _MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "DELETE FROM session_focus WHERE is_catch_all(pattern_key)",
         "DELETE FROM pattern WHERE is_catch_all(pattern_key)",
         """
-        UPDATE pattern SET
-            times_wrong = (SELECT COUNT(*) FROM pattern_use u WHERE u.pattern_key = pattern.pattern_key),
-            last_seen_at = (SELECT MAX(u.created_at) FROM pattern_use u WHERE u.pattern_key = pattern.pattern_key)
-        WHERE times_wrong = 0 AND EXISTS
-            (SELECT 1 FROM pattern_use u WHERE u.pattern_key = pattern.pattern_key AND u.correct = 0)
+        UPDATE pattern SET (times_wrong, last_seen_at) =
+            (SELECT COUNT(*), MAX(u.created_at) FROM pattern_use u
+             WHERE u.pattern_key = pattern.pattern_key AND u.correct = 0)
         """,
+        "UPDATE pattern SET mastered_at = NULL WHERE last_seen_at > mastered_at",  # a moved mistake came after mastery
     ),
 )
 
