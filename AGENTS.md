@@ -12,14 +12,15 @@ it runs natively on Windows 11 (NFR7); the code is MIT-licensed, so no GPL packa
 The requirements are in
 [docs/development/requirements/speaking-tutor-prd.md](docs/development/requirements/speaking-tutor-prd.md) and the
 build plan for the first release (the MVP, shipped 2026-12-21) is archived at [docs/development/plan/archive/2026-12-mvp/SPEC.md](docs/development/plan/archive/2026-12-mvp/SPEC.md).
-New work starts with a fresh `docs/development/plan/SPEC.md`.
-The current one covers the desktop UI redesign (Home, Conversation, Review, Patterns, dark mode), **Redo last turn**
-and a choice of partner voice, which are built on top of the MVP.
+The desktop UI redesign (Home, Conversation, Review, Patterns, dark mode), **Redo last turn** and a choice of partner
+voice, built on top of the MVP and shipped 2026-12-23, are archived at
+[docs/development/plan/archive/2026-12-ui-redesign/SPEC.md](docs/development/plan/archive/2026-12-ui-redesign/SPEC.md).
+There is no current plan: new work starts with a fresh `docs/development/plan/SPEC.md`.
 Full design rationale: [docs/development/architecture/](docs/development/architecture/README.md).
 Domain language (turn, session, mistake, pattern, focus pattern, recast, review) is defined in [CONTEXT.md](CONTEXT.md) — use those terms.
 
-**Before assuming a described feature is fully wired, check the current `docs/development/plan/todo.md`** (the MVP's
-is [docs/development/plan/archive/2026-12-mvp/todo.md](docs/development/plan/archive/2026-12-mvp/todo.md)) and [docs/development/backlog.md](docs/development/backlog.md) — they track
+**Before assuming a described feature is fully wired, check the current `docs/development/plan/todo.md`** (if there is
+one; finished ones are in [docs/development/plan/archive/](docs/development/plan/archive/README.md)) and [docs/development/backlog.md](docs/development/backlog.md) — they track
 what's actually implemented vs. still partial or deferred. See
 [docs/development/README.md](docs/development/README.md) for the full doc index.
 

@@ -1,9 +1,9 @@
 ---
 title: Desktop UI redesign, redo and partner voice
-status: Accepted            # Draft | Accepted | Done | Superseded
+status: Done                # Draft | Accepted | Done | Superseded
 owner: Richard Gledhill
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-24
 links:
   issue: "#30, #24, #22, #23"
   prd: requirements/speaking-tutor-prd.md
@@ -15,11 +15,11 @@ links:
 
 # SPEC: Desktop UI redesign, redo and partner voice
 
-Builds [RFC-001](../rfcs/RFC-001-desktop-ui-redesign.md) (#30, which resolves #24), **Redo last turn** (#22) and a
+Builds [RFC-001](../../../rfcs/RFC-001-desktop-ui-redesign.md) (#30, which resolves #24), **Redo last turn** (#22) and a
 choice of partner voice (#23). RFC-001 is the design source: this spec does not restate it, and records only what the
 RFC leaves open. Where the two differ, this spec wins. Requirements are cited as `FR…`/`NFR…` from
-[`speaking-tutor-prd.md`](../requirements/speaking-tutor-prd.md). Style, gates and tests:
-[`conventions.md`](../conventions.md), [`constraints.md`](../constraints.md).
+[`speaking-tutor-prd.md`](../../../requirements/speaking-tutor-prd.md). Style, gates and tests:
+[`conventions.md`](../../../conventions.md), [`constraints.md`](../../../constraints.md).
 
 Abbreviations: user interface (UI), text-to-speech (TTS), out-of-band (OOB, an HTMX swap of a second element).
 

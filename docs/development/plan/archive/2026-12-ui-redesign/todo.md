@@ -43,4 +43,4 @@ Task list for [`plan.md`](plan.md). Tick a task when its check passes and its pu
 
 - [x] Task 1: User docs, `AGENTS.md`, `README.md`, `CONTEXT.md`, `architecture/README.md`, backlog. Check: `make docs-test`.
 - [x] Task 2: `acceptance-verifier` over SPEC §6. Check: READY FOR OWNER.
-- [ ] Task 3: **NEEDS YOU** — download the second voice (command in the final pull request), then hold one voice session in Edge and one in Firefox: speak, replay, redo a turn, end, edit, review, finish. Pass: every step works and both themes read well.
+- [x] Task 3: **NEEDS YOU** — download the second voice (command in the final pull request), then hold one voice session in Edge and one in Firefox: speak, replay, redo a turn, end, edit, review, finish. Pass: every step works and both themes read well. The owner confirmed the Edge and Firefox sessions on 2026-12-24, after #41 was merged.

@@ -1,9 +1,9 @@
 ---
 title: RFC-002 Delete a session
-status: Accepted         # Draft | In review | Accepted | Rejected | Withdrawn | Implemented
+status: Implemented      # Draft | In review | Accepted | Rejected | Withdrawn | Implemented
 owner: Richard Gledhill
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-24
 links:                   # leave blank any that don't apply
   issue:
   prd: requirements/speaking-tutor-prd.md
