@@ -1,5 +1,15 @@
 {% extends "base.html" %}
 {% block title %}Session {{ session.id }} - Fehlerheft{% endblock %}
+{# The conversation has its own focused layout, without the sidebar. #}
+{% block sidebar %}
+{% from "_icons.html" import icon %}
+<nav class="focus-nav" aria-label="Main">
+  <a href="{{ url_for('start_page') }}">Fehlerheft</a>
+  <a href="{{ url_for('show_patterns') }}">Patterns</a>
+  <button type="button" class="btn btn-icon theme-button" data-theme-toggle data-theme-control hidden
+          aria-label="Dark mode" aria-pressed="false">{{ icon('moon', 'theme-icon-moon') }}{{ icon('sun', 'theme-icon-sun') }}</button>
+</nav>
+{% endblock %}
 {% block content %}
 <h1>{{ scenario.title }}</h1>
 <p>Level {{ session.level }}. {{ session.started_at[:16] | replace('T', ' ') }}.</p>

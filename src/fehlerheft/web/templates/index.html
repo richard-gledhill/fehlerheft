@@ -12,7 +12,7 @@
 {% endif %}
 
 <form method="post" action="{{ url_for('start_session') }}" hx-post="{{ url_for('start_session') }}"
-      hx-target="main" hx-select="main" hx-swap="outerHTML" hx-sync="this:drop" hx-disabled-elt="find button">
+      hx-target="#shell" hx-select="#shell" hx-swap="outerHTML" hx-sync="this:drop" hx-disabled-elt="find button">
   <h2>New session</h2>
   <p>
     <label for="level">Your level</label>

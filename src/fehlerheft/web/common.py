@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 from typing import Any
 
 from fastapi import Request, Response
@@ -49,6 +50,15 @@ def render(
     *,
     headers: dict[str, str] | None = None,
 ) -> Response:
-    """Render a template with the app's Jinja environment."""
+    """Render a template with the app's Jinja environment.
+
+    The context gets ``to_review_count``, which the sidebar calls for the Home badge. It is a function so that the store
+    is queried only when a sidebar is drawn, not for fragments. Error pages do not come through here.
+    """
     templates: Jinja2Templates = request.app.state.templates
+    context = {**context, "to_review_count": partial(_to_review_count, request)}
     return templates.TemplateResponse(request, name, context, status_code=status, headers=headers)
+
+
+def _to_review_count(request: Request) -> int:
+    return sum(counts.review_state == "to_review" for counts in store_of(request).session_counts().values())

@@ -1,6 +1,6 @@
 """Tests for the files the web app serves: vendored fonts and nothing loaded from the network.
 
-Covers: NFR1, NFR2
+Covers: NFR1, NFR2, NFR7, FR9
 """
 
 from __future__ import annotations
@@ -39,6 +39,49 @@ def client(tmp_path: Path) -> TestClient:
 
 # endregion
 
+
+def _css() -> str:
+    return re.sub(r"/\*.*?\*/", "", (WEB / "static" / "style.css").read_text(encoding="utf-8"), flags=re.DOTALL)
+
+
+def _tokens(selector: str) -> dict[str, str]:
+    """The colour tokens of the one rule with ``selector``."""
+    (body,) = [
+        body
+        for found, body in re.findall(r"([^{}]+)\{([^{}]*)\}", _css())
+        if found.strip() == selector and "--ground" in body
+    ]
+    return dict(re.findall(r"--([\w-]+):\s*(#[0-9A-Fa-f]{6})\b", body))
+
+
+THEMES = {"light": ":root", "dark": ':root[data-theme="dark"]'}
+SURFACES = ("ground", "surface", "surface-2", "fill", "fill-2", "accent-soft")
+
+
+def _used_pairs() -> set[tuple[str, str]]:
+    """Text and background token pairs: the ones inherited from a container, and every rule that sets both."""
+    pairs = {(text, background) for text in ("text", "text-2", "text-3") for background in SURFACES}
+    pairs |= {("accent-text", background) for background in ("ground", "surface", "surface-2", "accent-soft")}
+    pairs |= {("warn-text", background) for background in ("ground", "surface", "surface-2", "warn-soft")}
+    for body in re.findall(r"\{([^{}]*)\}", _css()):
+        text = re.search(r"(?<![\w-])color:\s*var\(--([\w-]+)\)", body)
+        background = re.search(r"(?<![\w-])background(?:-color)?:\s*var\(--([\w-]+)\)", body)
+        if text and background:
+            pairs.add((text[1], background[1]))
+    return pairs
+
+
+def _luminance(colour: str) -> float:
+    channels = (int(colour[i : i + 2], 16) / 255 for i in (1, 3, 5))
+    r, g, b = (c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def _contrast(first: str, second: str) -> float:
+    low, high = sorted((_luminance(first), _luminance(second)))
+    return (high + 0.05) / (low + 0.05)
+
+
 # region Fonts
 
 
@@ -74,6 +117,46 @@ def test_templates_styles_and_scripts_name_no_external_url() -> None:
 @pytest.mark.parametrize("text", ['src="https://cdn.example.com/x.js"', "url(//fonts.example.com/a.woff2)"])
 def test_external_url_pattern_finds_network_loads(text: str) -> None:
     assert EXTERNAL_URL.search(text)
+
+
+# endregion
+
+# region Theme
+
+
+@pytest.mark.parametrize("theme", THEMES)
+def test_tokens_text_pairs_meet_contrast_of_4_5(theme: str) -> None:
+    tokens = _tokens(THEMES[theme])
+
+    low = {
+        f"{text} on {background}": round(ratio, 2)
+        for text, background in sorted(_used_pairs())
+        if (ratio := _contrast(tokens[text], tokens[background])) < 4.5
+    }
+
+    assert low == {}
+
+
+def test_tokens_used_pairs_include_component_rules() -> None:
+    assert {("on-accent", "accent"), ("surface", "text"), ("surface", "warn-text")} <= _used_pairs()
+
+
+def test_tokens_dark_for_system_and_switch_are_the_same() -> None:
+    assert _tokens(':root:not([data-theme="light"])') == _tokens(THEMES["dark"])
+    assert _tokens(THEMES["dark"]).keys() == _tokens(THEMES["light"]).keys()
+
+
+def test_contrast_of_black_on_white_is_21() -> None:
+    assert round(_contrast("#000000", "#FFFFFF"), 1) == 21.0
+
+
+def test_theme_head_script_runs_before_stylesheet_with_same_key(client: TestClient) -> None:
+    page = client.get("/").text
+    script = client.get("/static/theme.js").text
+
+    assert page.index('localStorage.getItem("fehlerheft.theme")') < page.index('rel="stylesheet"')
+    assert 'KEY = "fehlerheft.theme"' in script
+    assert "/static/theme.js" in page
 
 
 # endregion
