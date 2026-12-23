@@ -507,14 +507,22 @@ def test_write_results_writes_dated_markdown_and_json(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        (r"Audio file not found: C:\Users\Some One\data\01.wav", "Audio file not found: 01.wav"),
+        (r"Audio file not found: C:\Users\Someone\data\01.wav", "Audio file not found: 01.wav"),
         ("cannot open /opt/models/x/model.bin now", "cannot open model.bin now"),
         ("GET http://127.0.0.1:11434/api/tags failed", "GET http://127.0.0.1:11434/api/tags failed"),
         (r"'D:\\cache\\hub\\m.bin'", "'m.bin'"),
     ],
 )
 def test_without_folders_reduces_paths_to_file_names(text: str, expected: str) -> None:
-    assert benchmark._without_folders(text, [Path(r"C:\Users\Some One\data")]) == expected
+    assert benchmark._without_folders(text, []) == expected
+
+
+def test_without_folders_known_folder_with_space(tmp_path: Path) -> None:
+    folder = tmp_path / "Some One" / "data"  # a path of this platform: only those are recognised by folder
+
+    text = f"Audio file not found: {folder / 'eval' / '01.wav'}"
+
+    assert benchmark._without_folders(text, [folder]) == "Audio file not found: 01.wav"
 
 
 def test_display_absolute_whisper_path_is_reduced(tmp_path: Path) -> None:
