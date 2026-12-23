@@ -169,7 +169,7 @@ treated as stale only when the `serve` that started it has ended.
 
 ### Install Piper and the Thorsten voice
 
-The partner's voice is [Piper](https://github.com/OHF-Voice/piper1-gpl) with the German Thorsten voice (CC0). Piper is
+The partner's voice is [Piper](https://github.com/OHF-Voice/piper1-gpl) with the German Thorsten voice. Piper is
 GPL-licensed, so Fehlerheft never imports it; it runs as its own server process and Fehlerheft talks to it over HTTP
 on `127.0.0.1`. Install it as a uv tool, then download the voice into `voice_dir` (by default the `voices` folder in
 the user data folder; `fehlerheft config` shows it):
@@ -184,15 +184,18 @@ file is missing.
 
 ### Choose the partner's voice
 
-The start page offers two German voices, both CC0: Thorsten (male, `de_DE-thorsten-high`, the default) and Kerstin
-(female, `de_DE-kerstin-medium`, which needs Piper 1.5 or newer; upgrade with `uv tool upgrade piper-tts`). A voice is
+The start page offers two German voices: Thorsten (male, `de_DE-thorsten-high`, the default) and Kerstin
+(female, `de_DE-kerstin-medium`, which needs Piper 1.5 or newer). Both German datasets are CC0, and both voices were
+finetuned from an English voice (details in `voices.toml`); Kerstin's base uses the Hi-Fi Multi-Speaker English TTS
+Dataset by NVIDIA Corporation (<https://www.openslr.org/109/>, CC BY 4.0, voice of Cori Samuel). A voice is
 offered when its two files, `<voice>.onnx` and `<voice>.onnx.json`, are in `voice_dir`. To add Kerstin:
 
 ```bash
 uv tool run --from "piper-tts[http]" python -m piper_tts.download_voices de_DE-kerstin-medium --download-dir "<voice_dir>"
 ```
 
-Reload the start page; you do not need to restart. With one voice installed the page shows its name and, under "Add
+Reload the start page; a new voice needs no restart. A Piper upgrade does: stop Fehlerheft, run
+`uv tool upgrade piper-tts`, then start it again. With one voice installed the page shows its name and, under "Add
 another voice", the download command. Your choice is saved when you start a session and used for everything the partner
 says, including "Repeat more slowly" and "Say it more simply". Choosing the voice named by `tts_voice` means "follow
 the setting", and so does a voice you have since removed. If you set `tts_command` or run your own Piper server, it

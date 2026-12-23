@@ -301,9 +301,14 @@ def test_load_voices_de_offers_cc0_male_and_female_with_sources() -> None:
     voices = load_voices("de")
 
     assert [(v.name, v.label, v.gender, v.licence, v.min_piper) for v in voices] == [
-        ("de_DE-thorsten-high", "Thorsten", "male", "CC0", None),
-        ("de_DE-kerstin-medium", "Kerstin", "female", "CC0", "1.5"),
+        ("de_DE-thorsten-high", "Thorsten", "male", "CC0 (German dataset)", None),
+        ("de_DE-kerstin-medium", "Kerstin", "female", "CC0 (German dataset)", "1.5"),
     ]
+    thorsten, kerstin = (v.base or "" for v in voices)
+    assert "lessac" in thorsten
+    assert "blizzard/2013/lessac_blizzard2013/license.html" in thorsten
+    for fact in ("hifi_tts_92", "CC BY 4.0", "NVIDIA Corporation", "openslr.org/109", "Cori Samuel"):
+        assert fact in kerstin
     assert all(v.source.startswith("https://huggingface.co/rhasspy/piper-voices/") for v in voices)
     assert all(v.name.split("-")[1] in v.source for v in voices)  # each card is the voice's own
 
@@ -321,9 +326,21 @@ def test_load_voices_override_folder_without_file_uses_packaged(tmp_path: Path) 
     assert load_voices("de", tmp_path) == load_voices("de")
 
 
-def test_load_voices_unknown_language_raises() -> None:
-    with pytest.raises(VoiceError, match="No voices"):
-        load_voices("xx")
+def test_load_voices_language_without_file_is_empty(tmp_path: Path) -> None:
+    assert load_voices("xx") == []
+    assert load_voices("xx", tmp_path) == []
+
+
+def test_load_voices_bad_language_code_raises() -> None:
+    with pytest.raises(VoiceError, match="Language code"):
+        load_voices("../de")
+
+
+def test_load_voices_invalid_file_raises(tmp_path: Path) -> None:
+    (tmp_path / "voices.toml").write_text("nonsense", encoding="utf-8")
+
+    with pytest.raises(VoiceError, match=r"voices\.toml"):
+        load_voices("xx", tmp_path)
 
 
 # endregion

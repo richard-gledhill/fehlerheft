@@ -14,7 +14,7 @@ import pytest
 from fakes import FakeChatModel
 from fastapi.testclient import TestClient
 
-from fehlerheft import config, web
+from fehlerheft import config, languages, services, web
 from fehlerheft.languages import LEVELS, load_scenarios
 from fehlerheft.store import NewPattern, ProposedMistake, ReviewResult, Store
 
@@ -286,6 +286,66 @@ def test_voice_hint_names_old_piper(tmp_path: Path, piper: str | None, told: boo
     page = _voice_rig(tmp_path, THORSTEN, piper=piper).page()
 
     assert ("needs Piper 1.5 or newer and 1.4.2 is installed" in page) is told
+
+
+@pytest.mark.parametrize(
+    ("installed", "tts_voice"),
+    [((THORSTEN, KERSTIN), THORSTEN), ((THORSTEN,), THORSTEN), ((KERSTIN,), KERSTIN), ((), KERSTIN)],
+)
+def test_voice_old_piper_said_installed_or_not(tmp_path: Path, installed: tuple[str, ...], tts_voice: str) -> None:
+    page = _voice_rig(tmp_path, *installed, piper="1.4.2", tts_voice=tts_voice).page()
+
+    assert page.count("needs Piper 1.5 or newer and 1.4.2 is installed") == 1
+    assert "Stop Fehlerheft, run <code>uv tool upgrade piper-tts</code>, then start it again." in page
+
+
+def test_voice_old_piper_upgrade_comes_before_download(tmp_path: Path) -> None:
+    page = _voice_rig(tmp_path, THORSTEN, piper="1.4.2").page()
+
+    assert page.index("uv tool upgrade piper-tts") < page.index(f"download_voices {KERSTIN}")
+    assert "after the Piper upgrade above" in page
+    assert "then reload this page" not in page
+
+
+def test_voice_hint_reads_installed_piper_version(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Nothing on app.state is replaced: the app itself has to ask services for the version.
+    monkeypatch.setattr(services, "installed_piper_version", lambda settings: "1.4.2")
+
+    page = _rig(tmp_path).page()
+
+    assert "needs Piper 1.5 or newer and 1.4.2 is installed" in page
+
+
+def _other_language_rig(tmp_path: Path, voices: str | None) -> Rig:
+    """A language that exists only in the override folder."""
+    folder = tmp_path / "config" / "languages" / "xx"
+    folder.mkdir(parents=True)
+    packaged = Path(languages.__file__).parent / "de"
+    for name in ("categories.toml", "scenarios.toml"):
+        (folder / name).write_text((packaged / name).read_text(encoding="utf-8"), encoding="utf-8")
+    if voices is not None:
+        (folder / "voices.toml").write_text(voices, encoding="utf-8")
+    settings = config.Settings(port=PORT, config_dir=tmp_path / "config", data_dir=tmp_path / "data", language="xx")
+    store = Store(tmp_path / "data" / "test.db")
+    app = web.create_app(settings, store, FakeChatModel())
+    return Rig(TestClient(app, base_url=LOCAL, raise_server_exceptions=False), store)
+
+
+def test_voice_language_without_voices_file_offers_tts_voice(tmp_path: Path) -> None:
+    rig = _other_language_rig(tmp_path, None)
+    rig.store.set_voice(KERSTIN)
+
+    page = rig.page()
+
+    assert f"Partner voice: {THORSTEN}" in page
+    assert "Add another voice" not in page
+
+
+def test_voice_language_with_invalid_voices_file_is_500(tmp_path: Path) -> None:
+    response = _other_language_rig(tmp_path, "nonsense").client.get("/")
+
+    assert response.status_code == 500
+    assert "The voice list could not be read" in response.text
 
 
 # endregion

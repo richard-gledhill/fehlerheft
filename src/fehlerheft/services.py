@@ -242,10 +242,17 @@ def voice_installed(voice_dir: Path, name: str) -> bool:
 
 
 def voice_download_command(name: str, voice_dir: Path) -> str:
-    """The command that downloads a Piper voice into ``voice_dir``, for the learner to run."""
-    return (
-        f'uv tool run --from "piper-tts[http]" python -m piper_tts.download_voices {name} --download-dir "{voice_dir}"'
-    )
+    """The command that downloads a Piper voice into ``voice_dir``, for the learner to run.
+
+    A folder ending in a backslash (a drive root) gets a ``.``, so the backslash does not escape the closing quote.
+    A folder holding ``$`` or a backtick is single-quoted, which PowerShell and POSIX shells take literally.
+    """
+    folder = str(voice_dir)
+    if folder.endswith("\\"):
+        folder += "."
+    literal = "$" in folder or "`" in folder
+    quoted = "'" + folder.replace("'", "''") + "'" if literal else f'"{folder}"'
+    return f'uv tool run --from "piper-tts[http]" python -m piper_tts.download_voices {name} --download-dir {quoted}'
 
 
 def installed_piper_version(settings: Settings, *, tool_dir: Callable[[], Path] | None = None) -> str | None:
@@ -275,7 +282,8 @@ def piper_too_old(version: str | None, minimum: str | None) -> bool:
     if version is None or minimum is None:
         return False
     found, needed = ([int(part) for part in re.findall(r"\d+", v)] for v in (version, minimum))
-    return found < needed
+    length = max(len(found), len(needed))  # 1.5 and 1.5.0 are the same version
+    return found + [0] * (length - len(found)) < needed + [0] * (length - len(needed))
 
 
 class TtsServer:

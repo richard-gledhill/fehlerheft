@@ -142,7 +142,7 @@ uv tool install "piper-tts[http]"
 uv tool run --from "piper-tts[http]" python -m piper_tts.download_voices de_DE-thorsten-high --download-dir "<voice_dir>"
 ```
 
-A second voice, Kerstin (female, CC0, needs Piper 1.5 or newer), can be downloaded the same way with
+A second voice, Kerstin (female, needs Piper 1.5 or newer), can be downloaded the same way with
 `de_DE-kerstin-medium`; the start page then lets you choose.
 
 `fehlerheft doctor` prints the exact download command for your `voice_dir` when a voice file is missing. The
@@ -239,4 +239,6 @@ discussed before it is built).
 
 Released under the MIT License. See [LICENSE](https://github.com/richard-gledhill/fehlerheft/blob/main/LICENSE) for
 the full text. Every model and voice Fehlerheft uses by default or offers must allow use in an open-source project;
-the German Thorsten and Kerstin voices are CC0.
+the German datasets of the Thorsten and Kerstin voices are CC0 (see
+[how-to-use](https://github.com/richard-gledhill/fehlerheft/blob/main/docs/how-to-use.md#choose-the-partners-voice) for
+what the voices were finetuned from).

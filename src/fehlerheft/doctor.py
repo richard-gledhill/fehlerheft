@@ -291,35 +291,38 @@ def check_whisper_model(cache_dir: Path | None = None) -> CheckResult:
 
 
 def check_voice_file(path: Path) -> CheckResult:
-    """Check that the Piper voice file exists (FR1).
+    """Check that the Piper voice file and its ``.json`` config exist (FR1, FR7).
 
     Args:
         path: The voice file, ``voice_dir/<tts_voice>.onnx`` unless ``--voice-file`` says otherwise.
 
     Returns:
-        OK when the file exists, FAIL with the download command otherwise.
+        OK when both files exist, FAIL naming the missing one, with the download command, otherwise.
     """
     name = "Piper voice file"
-    if path.is_file():
+    missing = [file for file in (path, path.with_name(f"{path.name}.json")) if not file.is_file()]
+    if not missing:
         return CheckResult(name, Status.OK, str(path))
     download = voice_download_command(path.stem, path.parent)
-    return CheckResult(name, Status.FAIL, f"not found: {path}", f"Download it with: {download}")
+    return CheckResult(name, Status.FAIL, f"not found: {missing[0]}", f"Download it with: {download}")
 
 
 def check_offered_voices(
     settings: Settings, piper_version: Callable[[], str | None] | None = None
 ) -> list[CheckResult]:
-    """Report which of the other voices offered on Home are installed (FR7). Never a failure: they are optional.
+    """Report the voices offered on Home: which are installed and whether Piper is new enough for them (FR7).
 
-    ``tts_voice`` is left to :func:`check_voice_file`.
+    Never a failure. Whether ``tts_voice`` is installed is left to :func:`check_voice_file`; it is listed here only
+    when the installed Piper is too old for it, as a WARN.
 
     Args:
         settings: The settings, for the voice folder, the language and ``tts_voice``.
         piper_version: Returns the installed Piper version; defaults to :func:`installed_piper_version`.
 
     Returns:
-        One result per voice: OK when installed, INFO with the download command when not, or INFO naming the Piper
-        version it needs; one WARN when the voices file cannot be read.
+        One result per other voice: OK when installed, INFO with the download command when not, or INFO naming the
+        Piper version it needs; one WARN for a ``tts_voice`` that needs a newer Piper, or when the voices file cannot
+        be read.
     """
     try:
         offered = load_voices(settings.language, settings.language_override_dir)
@@ -328,17 +331,22 @@ def check_offered_voices(
     voice_dir = default_voice_file(settings).parent
     version = (piper_version or (lambda: installed_piper_version(settings)))()
     results = []
+    upgrade = "Stop Fehlerheft, run `uv tool upgrade piper-tts`, then start it again."
     for voice in offered:
-        if voice.name == settings.tts_voice:
-            continue
         name = f"Voice {voice.name}"
+        too_old = piper_too_old(version, voice.min_piper)
+        needs = f"needs Piper {voice.min_piper} or newer, {version} is installed"
+        if voice.name == settings.tts_voice:
+            if too_old:
+                results.append(CheckResult(name, Status.WARN, f"tts_voice {needs}", upgrade))
+            continue
         installed = voice_installed(voice_dir, voice.name)
         status, detail = (Status.OK, "installed") if installed else (Status.INFO, "optional, not installed")
         fixes = [] if installed else [f"Download it with: {voice_download_command(voice.name, voice_dir)}"]
-        if piper_too_old(version, voice.min_piper):
+        if too_old:
             status = Status.INFO
-            detail += f"; needs Piper {voice.min_piper} or newer, {version} is installed"
-            fixes.insert(0, "Upgrade Piper with: uv tool upgrade piper-tts")
+            detail += f"; {needs}"
+            fixes.insert(0, upgrade)
         results.append(CheckResult(name, status, detail, " ".join(fixes)))
     return results
 

@@ -104,6 +104,7 @@ class Voice:
         gender: ``male`` or ``female``.
         licence: Licence of the voice.
         source: Where the licence was read.
+        base: What the voice was finetuned from, with that base's recorded licence facts.
         min_piper: Oldest ``piper-tts`` version that can load the voice; ``None`` when any can.
     """
 
@@ -113,6 +114,7 @@ class Voice:
     licence: str
     source: str
     min_piper: str | None = None
+    base: str | None = None
 
 
 # endregion
@@ -191,15 +193,19 @@ def load_voices(language: str = DEFAULT_LANGUAGE, override_dir: Path | None = No
         override_dir: Folder whose ``voices.toml``, if present, replaces the packaged one.
 
     Returns:
-        The voices in file order.
+        The voices in file order; none when the language has no voices file, so only ``tts_voice`` is offered.
 
     Raises:
-        VoiceError: The language code is invalid, there is no voices file, or the file is invalid.
+        VoiceError: The language code is invalid or the file is invalid.
 
     Example:
         >>> [v.name for v in load_voices("de")]
         ['de_DE-thorsten-high', 'de_DE-kerstin-medium']
     """
+    overridden = override_dir is not None and (override_dir / VOICES_FILE).is_file()
+    valid = _LANGUAGE_PATTERN.fullmatch(language) is not None  # an invalid code is left for _read to refuse
+    if valid and not overridden and not resources.files(__name__).joinpath(language, VOICES_FILE).is_file():
+        return []
     text, source = _read(language, VOICES_FILE, override_dir, VoiceError, "voices")
     return parse_voices(text, source=source)
 
@@ -270,7 +276,7 @@ def parse_voices(text: str, *, source: str) -> list[Voice]:
 
     Args:
         text: TOML with a ``[[voices]]`` array whose entries have ``name``, ``label``, ``gender``, ``licence``,
-            ``source`` and optionally ``min_piper``.
+            ``source`` and optionally ``min_piper`` and ``base``.
         source: Where the text came from, used in error messages.
 
     Returns:
@@ -383,9 +389,11 @@ def _parse_scenario(entry: object, fields: tuple[str, ...], where: str) -> Scena
 
 def _parse_voice(entry: object, where: str) -> Voice:
     rest = dict(entry) if isinstance(entry, dict) else entry
-    optional = {"min_piper": rest.pop("min_piper")} if isinstance(rest, dict) and "min_piper" in rest else {}
+    names = ("min_piper", "base")
+    optional = {name: rest.pop(name) for name in names if name in rest} if isinstance(rest, dict) else {}
     text = _strings(_fields(rest, _VOICE_FIELDS, where, VoiceError), where, VoiceError)
-    minimum = _strings(optional, where, VoiceError).get("min_piper")
+    extra = _strings(optional, where, VoiceError)
+    minimum = extra.get("min_piper")
     if not _VOICE_NAME_PATTERN.fullmatch(text["name"]):
         msg = f"{where}: name {text['name']!r} must be letters, digits, underscores and hyphens."
         raise VoiceError(msg)
@@ -395,7 +403,9 @@ def _parse_voice(entry: object, where: str) -> Voice:
     if minimum is not None and not _VERSION_PATTERN.fullmatch(minimum):
         msg = f"{where}: min_piper must be a version such as 1.5, not {minimum!r}."
         raise VoiceError(msg)
-    return Voice(text["name"], text["label"], text["gender"], text["licence"], text["source"], minimum)
+    return Voice(
+        text["name"], text["label"], text["gender"], text["licence"], text["source"], minimum, extra.get("base")
+    )
 
 
 def _check_levels(value: object, where: str) -> tuple[str, ...]:

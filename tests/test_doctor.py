@@ -399,7 +399,19 @@ def test_check_whisper_model_default_cache_follows_environment(tmp_path: Path, m
 def test_check_voice_file_present_ok(tmp_path: Path) -> None:
     voice = tmp_path / "de.onnx"
     voice.write_bytes(b"x")
+    (tmp_path / "de.onnx.json").write_bytes(b"x")
     assert doctor.check_voice_file(voice).status is Status.OK
+
+
+def test_check_voice_file_without_json_fails(tmp_path: Path) -> None:
+    voice = tmp_path / "de_DE-x.onnx"
+    voice.write_bytes(b"x")
+
+    result = doctor.check_voice_file(voice)
+
+    assert result.status is Status.FAIL
+    assert result.detail == f"not found: {voice}.json"
+    assert "piper_tts.download_voices de_DE-x" in result.fix
 
 
 def test_check_voice_file_missing_fails_with_download_fix(tmp_path: Path) -> None:
@@ -471,6 +483,21 @@ def test_check_offered_voices_leaves_tts_voice_to_voice_file_check(tmp_path: Pat
     results = doctor.check_offered_voices(_voice_settings(tmp_path, tts_voice=_KERSTIN), lambda: None)
 
     assert [r.name for r in results] == ["Voice de_DE-thorsten-high"]
+
+
+def test_check_offered_voices_old_piper_for_tts_voice_warns(tmp_path: Path) -> None:
+    results = doctor.check_offered_voices(_voice_settings(tmp_path, tts_voice=_KERSTIN), lambda: "1.4.2")
+
+    result = next(r for r in results if r.name == f"Voice {_KERSTIN}")
+    assert result.status is Status.WARN
+    assert "needs Piper 1.5 or newer, 1.4.2 is installed" in result.detail
+    assert result.fix == "Stop Fehlerheft, run `uv tool upgrade piper-tts`, then start it again."
+
+
+def test_check_offered_voices_language_without_file_is_silent(tmp_path: Path) -> None:
+    settings = _voice_settings(tmp_path, language="xx")
+
+    assert doctor.check_offered_voices(settings, lambda: None) == []
 
 
 def test_check_offered_voices_bad_file_warns(tmp_path: Path) -> None:

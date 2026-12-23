@@ -124,25 +124,23 @@ def _picker(request: Request, level: str, wanted: str | None) -> dict[str, objec
 
 
 def _voices(request: Request, wanted: str | None) -> dict[str, object]:
-    """The voice choices, the selected one, and how to add each offered voice that is not installed."""
+    """The voice choices, the selected one, how to add each missing voice, and which need a newer Piper."""
     settings = settings_of(request)
     choices = voice_choices(request)
     selected = wanted if wanted in choices else session_voice(request) or settings.tts_voice
     voice_dir = settings.voice_dir or settings.data_dir / "voices"
-    addable = []
+    addable, outdated = [], []
     for voice in voices_of(request):
-        if voice.name in choices and services.voice_installed(voice_dir, voice.name):
-            continue
-        if voice.name == settings.tts_voice:  # doctor reports this one
-            continue
+        label = f"{voice.label} ({voice.gender})"
         version = request.app.state.piper_version() if voice.min_piper else None
-        addable.append({
-            "label": f"{voice.label} ({voice.gender})",
-            "command": services.voice_download_command(voice.name, voice_dir),
-            "needs_piper": voice.min_piper if services.piper_too_old(version, voice.min_piper) else None,
-            "piper": version,
-        })
-    return {"voices": choices, "selected_voice": selected, "addable_voices": addable}
+        too_old = services.piper_too_old(version, voice.min_piper)
+        if too_old:  # installed or not: Piper cannot load it either way
+            outdated.append({"label": label, "needs": voice.min_piper, "piper": version})
+        if voice.name == settings.tts_voice or services.voice_installed(voice_dir, voice.name):
+            continue
+        command = services.voice_download_command(voice.name, voice_dir)
+        addable.append({"label": label, "command": command, "after_upgrade": too_old})
+    return {"voices": choices, "selected_voice": selected, "addable_voices": addable, "outdated_voices": outdated}
 
 
 def _greeting(hour: int) -> str:

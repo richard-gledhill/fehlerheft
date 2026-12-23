@@ -72,15 +72,15 @@
         {% else %}
         <p class="field-label">Partner voice: {{ voices[selected_voice] }}</p>
         {% endif %}
+        {% for voice in outdated_voices %}
+        <p class="notice">{{ voice.label }} needs Piper {{ voice.needs }} or newer and {{ voice.piper }} is installed. Stop Fehlerheft, run <code>uv tool upgrade piper-tts</code>, then start it again.</p>
+        {% endfor %}
         {% if addable_voices %}
         <details>
           <summary>Add another voice</summary>
           {% for voice in addable_voices %}
-          <p>{{ voice.label }}: run this in a terminal, then reload this page.</p>
+          <p>{{ voice.label }}: {% if voice.after_upgrade %}after the Piper upgrade above, run this in a terminal.{% else %}run this in a terminal, then reload this page.{% endif %}</p>
           <p><code>{{ voice.command }}</code></p>
-          {% if voice.needs_piper %}
-          <p>This voice needs Piper {{ voice.needs_piper }} or newer and {{ voice.piper }} is installed: run <code>uv tool upgrade piper-tts</code> first.</p>
-          {% endif %}
           {% endfor %}
         </details>
         {% endif %}

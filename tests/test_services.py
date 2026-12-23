@@ -20,7 +20,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -339,6 +339,22 @@ def test_voice_download_command_names_voice_and_folder(tmp_path: Path) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("folder", "quoted"),
+    [
+        ("D:\\", '"D:\\."'),
+        ("C:\\a$b\\voices", "'C:\\a$b\\voices'"),
+        ("C:\\it's $x\\", "'C:\\it''s $x\\.'"),
+        ("C:\\a`b", "'C:\\a`b'"),
+    ],
+)
+def test_voice_download_command_quotes_folder(folder: str, quoted: str) -> None:
+    # A string, not a Path: a Windows path keeps its backslashes on Linux too.
+    command = services.voice_download_command("v", cast("Path", folder))
+
+    assert command.endswith(f" v --download-dir {quoted}")
+
+
 @pytest.mark.parametrize("site", ["Lib/site-packages", "lib/python3.12/site-packages"])
 def test_installed_piper_version_reads_tool_folder(tmp_path: Path, site: str) -> None:
     (tmp_path / "piper-tts" / site / "piper_tts-1.4.2.dist-info").mkdir(parents=True)
@@ -366,6 +382,9 @@ def test_installed_piper_version_unknown_is_none(tmp_path: Path) -> None:
         ("1.5.0", "1.5", False),
         ("1.9.2", "1.5", False),
         ("1.10.0", "1.5", False),
+        ("1.5", "1.5.0", False),
+        ("1.5", "1.5.1", True),
+        ("1.5.1", "1.5", False),
         (None, "1.5", False),
         ("1.4.2", None, False),
     ],
