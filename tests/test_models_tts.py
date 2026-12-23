@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-import numpy as np
 import pytest
 from fakes import silent_wav
 
@@ -38,6 +37,7 @@ def _wav_response(request: httpx.Request) -> httpx.Response:
 
 def _pitch_hz(audio: bytes) -> float:
     """The median fundamental frequency of the voiced parts of a mono 16-bit WAV, by autocorrelation."""
+    np = pytest.importorskip("numpy", reason="numpy comes with faster-whisper, which Python 3.15 does not have yet")
     with wave.open(io.BytesIO(audio)) as wav:
         rate = wav.getframerate()
         samples = np.frombuffer(wav.readframes(wav.getnframes()), dtype=np.int16).astype(np.float64)
