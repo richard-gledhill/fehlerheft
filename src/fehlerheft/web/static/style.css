@@ -383,4 +383,45 @@
 
 /* ==== review ================================================================================================ */
 
+.breadcrumb { display: flex; gap: 0.6rem; margin-bottom: 0.75rem; color: var(--text-3); font-size: 0.875rem; }
+.breadcrumb a { color: inherit; }
+.page-head .duration { font-size: 0.875rem; }
+.review-actions { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: flex-end; gap: 0.75rem; }
+.review-finish { display: flex; flex-direction: column; align-items: flex-end; gap: 0.35rem; }
+.review-finish p { font-size: 0.875rem; }
+#review h2 { margin-top: 0; }
+#review mark { padding: 0.05rem 0.25rem; border-radius: 4px; background: var(--warn-soft); color: var(--warn-text);
+  text-decoration: line-through; }
+#review mark.fix { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; text-decoration: none; }
+.review-groups, .mistakes, .next-patterns { list-style: none; padding: 0; }
+.review-groups { display: grid; gap: 1.25rem; margin: 0; }
+.review-group { min-width: 0; overflow-wrap: anywhere; }
+.mistakes { display: grid; gap: 1rem; margin: 1rem 0 0; }
+.line { display: grid; grid-template-columns: 6rem minmax(0, 1fr); align-items: baseline; margin: 0.5rem 0;
+  font-size: 1.15rem; line-height: 1.8; }
+.line-label { color: var(--text-3); font-size: 0.85rem; font-weight: 600; }
+.said { margin: 0; }
+.card-quiet .line { margin-inline: 0; }
+.mistake-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+.mistake-head h3 { flex: 1; min-width: 10rem; margin: 0; }
+.explanation { color: var(--text-2); }
+.decide { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding-top: 1rem;
+  border-top: 1px solid var(--line); }
+.decide form { margin: 0; }
+.choice-accepted[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent);
+  color: var(--accent-text); }
+.choice-rejected[aria-pressed="true"] { background: var(--text); border-color: var(--text); color: var(--surface); }
+.decision { margin-left: auto; font-size: 0.875rem; }
+.review-side { display: grid; gap: 1.25rem; }
+.review-side h3 { margin-top: 0; }
+.next-patterns li { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;
+  margin: 0.6rem 0; font-weight: 600; }
+.recordings-note { display: flex; gap: 0.6rem; margin: 0; font-size: 0.85rem; }
+@media (max-width: 500px) {
+  .line { grid-template-columns: minmax(0, 1fr); }
+  .review-group.card { padding: 1rem; }
+  .review-actions { justify-content: flex-start; }
+  .review-finish { align-items: flex-start; }
+}
+
 /* ==== patterns ============================================================================================== */

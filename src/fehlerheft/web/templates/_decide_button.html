@@ -1,0 +1,7 @@
+{# Accept or Reject. Both stay, with the same ids, so that HTMX puts the focus back after swapping one. #}
+{% from "_icons.html" import icon %}
+<button type="submit" id="decide-{{ item.mistake.id }}-{{ choice }}" class="btn choice-{{ choice }}"
+        aria-pressed="{{ 'true' if item.mistake.status == choice else 'false' }}"
+        aria-describedby="pattern-{{ item.mistake.id }}"{% if state_oob %} hx-swap-oob="true"{% endif %}>
+  {{ icon('check' if choice == 'accepted' else 'close') }}{{ 'Accept' if choice == 'accepted' else 'Reject' }}
+</button>

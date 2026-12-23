@@ -1,0 +1,15 @@
+<section id="next-conversation" class="card"{% if oob %} hx-swap-oob="true"{% endif %}>
+  <h3>Your next conversation</h3>
+  {% if focus %}
+  <p class="muted">With the mistakes accepted so far, the partner will steer toward:</p>
+  <ul class="next-patterns">
+    {% for pattern, new in focus %}
+    <li><span>{{ pattern.description_en }}</span>
+      <span class="chip{% if new %} chip-accent{% endif %}">{{ 'New' if new else 'Focus' }}</span></li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">No focus patterns yet. Accept a mistake and its pattern can appear here.</p>
+  {% endif %}
+  <a href="{{ url_for('show_patterns') }}">Manage patterns</a>
+</section>
