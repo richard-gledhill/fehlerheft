@@ -45,6 +45,10 @@ def wheel_names(tmp_path_factory: pytest.TempPathFactory) -> set[str]:
         "fehlerheft/web/static/style.css",
         "fehlerheft/web/static/ptt.js",
         "fehlerheft/web/static/README.md",
+        "fehlerheft/web/static/fonts/inter-latin-wght-normal.woff2",
+        "fehlerheft/web/static/fonts/inter-LICENSE",
+        "fehlerheft/web/static/fonts/space-grotesk-latin-wght-normal.woff2",
+        "fehlerheft/web/static/fonts/space-grotesk-LICENSE",
     ],
 )
 def test_wheel_contains_package_data(wheel_names: set[str], data_file: str) -> None:
