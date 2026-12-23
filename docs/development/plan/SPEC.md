@@ -72,7 +72,7 @@ All in `store`, each one query, not one per row:
 |---|---|
 | Accepted and proposed mistake counts for every session | Home table, review state, badge |
 | Latest accepted mistake for each of several pattern keys | Home, Conversation, Patterns |
-| Accepted mistakes per pattern in each of the last five reviewed sessions | Patterns bar chart |
+| Accepted mistakes per pattern in each of the last five reviewed sessions with every mistake decided | Patterns bar chart |
 | Pattern keys with an accepted mistake in a session started before a given one | "Recurring" chip |
 | A pattern's accepted mistakes with session id and the turn's final text, newest first | Pattern detail |
 
@@ -108,8 +108,9 @@ All in `store`, each one query, not one per row:
   prompt is unchanged (FR4.1).
 
 ### Redo last turn (#22)
-- Shown while the session is active and has a learner turn. It deletes the last learner turn and every turn after
-  it. The learner then records or types again; a typed turn's text returns as the draft.
+- Shown while the session is active and has a learner turn (hidden without JavaScript, which it needs to ask first).
+  It deletes the last learner turn and every turn after it. The learner then records or types again; a typed turn's
+  text returns as the draft.
 - It asks for confirmation in the browser, because the deletion cannot be undone.
 - One store transaction, allowed only while `active`; a session with no learner turn answers 409.
 - **Turn ids can be reused** by SQLite after a delete, and reply files are named by turn id. So Redo also deletes the
@@ -147,12 +148,13 @@ All in `store`, each one query, not one per row:
 ## 5. Partner voice (#23)
 
 - **Offered voices are data:** `languages/de/voices.toml` with voice name, label and `male` or `female`, loaded like
-  the other language files with the same override folder. At least one of each. Only voices whose licence suits an
-  MIT project (ADR-003, PRD Constraints); the licence and its source are recorded in the file. Checked on 2026-12-23: the two offered are `de_DE-thorsten-high` (male) and `de_DE-kerstin-medium` (female).
-  Each model card gives CC0 for its German dataset, and each voice was finetuned from an English base voice whose
-  terms are recorded in the file (Fehlerheft ships neither voice). `pavoque` is non-commercial, and the M-AILABS
-  voices state no licence on their cards. `kerstin-medium` needs
-  Piper 1.5 or newer, so `doctor` and the Home hint say so when the installed Piper is older.
+  the other language files with the same override folder. At least one of each. Only voices whose licence suits an MIT
+  project (ADR-003, PRD Constraints); the licence and its source are recorded in the file. Checked on 2026-12-23: the
+  two offered are `de_DE-thorsten-high` (male) and `de_DE-kerstin-medium` (female). Each model card gives CC0 for its
+  German dataset, and each voice was finetuned from an English base voice whose terms are recorded in the file
+  (Fehlerheft ships neither voice). `pavoque` is non-commercial, and the M-AILABS voices state no licence on their
+  cards. `kerstin-medium` needs Piper 1.5 or newer, so `doctor` and the Home hint say so when the installed Piper is
+  older.
 - **Installed** means `<voice>.onnx` and `<voice>.onnx.json` exist in `voice_dir`. Home shows the installed voices
   plus `tts_voice`, and says how to add another. With one voice there is no choice to show.
 - The choice is a nullable `voice` column on `learner_profile` (one migration), saved at session start like the
