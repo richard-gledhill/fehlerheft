@@ -1,9 +1,9 @@
-"""Language data: the mistake categories, conversation scenarios and partner voices (FR1.3, FR3.1, FR7, FR7.3).
+"""Language data: mistake categories, conversation scenarios, partner voices and visual cues.
 
-Categories, scenarios and voices are data, not code: ``languages/<language>/categories.toml``, ``scenarios.toml`` and
-``voices.toml`` ship in the package, so another language is a new folder rather than new code. Each loader takes an optional override folder
-(``Settings.language_override_dir``, the config folder's ``languages/<language>/``); a same-named file there replaces
-the packaged one, which is how the learner edits the category, scenario or voice list.
+Covers FR1.3, FR1.6, FR3.1, FR7 and FR7.3. All of it is data, not code: ``languages/<language>/categories.toml``,
+``scenarios.toml``, ``voices.toml`` and ``cues.toml`` ship in the package, so another language is a new folder rather
+than new code. Each loader takes an optional override folder (``Settings.language_override_dir``, the config folder's
+``languages/<language>/``); a same-named file there replaces the packaged one, which is how the learner edits a list.
 
 Free chat is not a scenario with a key: a free-chat session stores ``scenario_key = NULL`` (SPEC.md §4). The
 scenarios file still describes it, in a ``[free_chat]`` table, so the partner has a setting and role for it and the
@@ -22,15 +22,19 @@ __all__ = [
     "LEVELS",
     "Category",
     "CategoryError",
+    "Cue",
+    "CueError",
     "LanguageDataError",
     "Scenario",
     "ScenarioError",
     "Voice",
     "VoiceError",
     "load_categories",
+    "load_cues",
     "load_scenarios",
     "load_voices",
     "parse_categories",
+    "parse_cues",
     "parse_scenarios",
     "parse_voices",
 ]
@@ -41,6 +45,7 @@ DEFAULT_LANGUAGE = "de"
 CATEGORIES_FILE = "categories.toml"
 SCENARIOS_FILE = "scenarios.toml"
 VOICES_FILE = "voices.toml"
+CUES_FILE = "cues.toml"
 GENDERS = ("male", "female")
 LEVELS = ("A1", "A2", "B1")
 """The learner levels, lowest first; the one list the review, store and scenarios share."""
@@ -50,6 +55,7 @@ _CATEGORY_FIELDS = ("key", "name", "description")
 _FREE_CHAT_FIELDS = ("title", "setting", "role", "levels")
 _SCENARIO_FIELDS = ("key", *_FREE_CHAT_FIELDS)
 _VOICE_FIELDS = ("name", "label", "gender", "licence", "source")
+_CUE_FIELDS = ("emoji", "words")
 # A voice name becomes a file name, so it may hold no dot or path separator.
 _VOICE_NAME_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
 _VERSION_PATTERN = re.compile(r"\d+(\.\d+)*")
@@ -117,6 +123,19 @@ class Voice:
     base: str | None = None
 
 
+@dataclass(frozen=True)
+class Cue:
+    """A picture shown after a noun.
+
+    Attributes:
+        emoji: The emoji.
+        words: Every written form of the noun that gets it.
+    """
+
+    emoji: str
+    words: tuple[str, ...]
+
+
 # endregion
 
 # region Errors
@@ -136,6 +155,10 @@ class ScenarioError(LanguageDataError):
 
 class VoiceError(LanguageDataError):
     """A voices file is missing or invalid."""
+
+
+class CueError(LanguageDataError):
+    """A cues file is invalid."""
 
 
 # endregion
@@ -202,12 +225,33 @@ def load_voices(language: str = DEFAULT_LANGUAGE, override_dir: Path | None = No
         >>> [v.name for v in load_voices("de")]
         ['de_DE-thorsten-high', 'de_DE-kerstin-medium']
     """
-    overridden = override_dir is not None and (override_dir / VOICES_FILE).is_file()
-    valid = _LANGUAGE_PATTERN.fullmatch(language) is not None  # an invalid code is left for _read to refuse
-    if valid and not overridden and not resources.files(__name__).joinpath(language, VOICES_FILE).is_file():
+    if _has_none(language, VOICES_FILE, override_dir):
         return []
     text, source = _read(language, VOICES_FILE, override_dir, VoiceError, "voices")
     return parse_voices(text, source=source)
+
+
+def load_cues(language: str = DEFAULT_LANGUAGE, override_dir: Path | None = None) -> list[Cue]:
+    """Load the visual cues for a language, from the override folder if it has a cues file.
+
+    Args:
+        language: Language code, the name of a folder under ``fehlerheft/languages/``.
+        override_dir: Folder whose ``cues.toml``, if present, replaces the packaged one.
+
+    Returns:
+        The cues in file order; none when the language has no cues file.
+
+    Raises:
+        CueError: The language code is invalid or the file is invalid.
+
+    Example:
+        >>> load_cues("de")[0].words[:2]
+        ('Apfel', 'Apfels')
+    """
+    if _has_none(language, CUES_FILE, override_dir):
+        return []
+    text, source = _read(language, CUES_FILE, override_dir, CueError, "cues")
+    return parse_cues(text, source=source)
 
 
 def parse_categories(text: str, *, source: str) -> list[Category]:
@@ -304,6 +348,36 @@ def parse_voices(text: str, *, source: str) -> list[Voice]:
     return voices
 
 
+def parse_cues(text: str, *, source: str) -> list[Cue]:
+    """Parse and check the text of a cues file.
+
+    Args:
+        text: TOML with a ``[[cues]]`` array whose entries have exactly ``emoji`` and ``words``.
+        source: Where the text came from, used in error messages.
+
+    Returns:
+        The cues in file order.
+
+    Raises:
+        CueError: The TOML is invalid, the array is missing or empty, an entry has missing or extra fields, an emoji is
+            empty or holds letters or digits, ``words`` is not a non-empty list of distinct words made of letters and
+            hyphens, or a word is in two entries.
+    """
+    data = _load_toml(text, source, CueError)
+    cues: list[Cue] = []
+    seen: set[str] = set()
+    for position, entry in enumerate(_entries(data, "cues", source, CueError), start=1):
+        where = f"{source}, cue {position}"
+        cue = _parse_cue(entry, where)
+        for word in cue.words:
+            if word in seen:
+                msg = f"{where}: word {word!r} is already listed."
+                raise CueError(msg)
+            seen.add(word)
+        cues.append(cue)
+    return cues
+
+
 # endregion
 
 # region Helpers
@@ -328,6 +402,15 @@ def _read(
         msg = f"No {what} for language {language!r}: {source} does not exist."
         raise error(msg)
     return resource.read_text(encoding="utf-8"), source
+
+
+def _has_none(language: str, filename: str, override_dir: Path | None) -> bool:
+    """Whether an optional language file exists nowhere; an invalid code is left for :func:`_read` to refuse."""
+    if not _LANGUAGE_PATTERN.fullmatch(language):
+        return False
+    if override_dir is not None and (override_dir / filename).is_file():
+        return False
+    return not resources.files(__name__).joinpath(language, filename).is_file()
 
 
 def _load_toml(text: str, source: str, error: type[LanguageDataError]) -> dict[str, object]:
@@ -406,6 +489,25 @@ def _parse_voice(entry: object, where: str) -> Voice:
     return Voice(
         text["name"], text["label"], text["gender"], text["licence"], text["source"], minimum, extra.get("base")
     )
+
+
+def _parse_cue(entry: object, where: str) -> Cue:
+    values = _fields(entry, _CUE_FIELDS, where, CueError)
+    emoji, words = values["emoji"], values["words"]
+    if not isinstance(emoji, str) or not emoji.strip() or any(char.isalnum() for char in emoji):
+        msg = f"{where}: emoji must be an emoji, without letters or digits."
+        raise CueError(msg)
+    if not isinstance(words, list) or not words or not all(_is_word(word) for word in words):
+        msg = f"{where}: words must be a non-empty list of words made of letters and hyphens."
+        raise CueError(msg)
+    if len(set(words)) != len(words):
+        msg = f"{where}: words lists a word more than once."
+        raise CueError(msg)
+    return Cue(emoji, tuple(words))
+
+
+def _is_word(value: object) -> bool:
+    return isinstance(value, str) and all(part.isalpha() for part in value.split("-"))
 
 
 def _check_levels(value: object, where: str) -> tuple[str, ...]:

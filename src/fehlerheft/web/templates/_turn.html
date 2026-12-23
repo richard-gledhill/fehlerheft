@@ -7,6 +7,8 @@
 {% set learner = turn.role == 'learner' %}
 {# SQLite reuses the id of a turn removed with Redo, and a browser replays what it has for an unchanged URL. #}
 {% set audio_src = url_for('turn_audio', turn_id=turn.id) | string + '?v=' + turn.stamp %}
+{# On one line: any space here would show in the bubble. #}
+{% macro cued(text) %}{% for piece, emoji in with_cues(text) %}{{ piece }}{% if emoji %}<span class="cue" aria-hidden="true">{{ emoji }}</span>{% endif %}{% endfor %}{% endmacro %}
 {% macro edit_form() %}
 <form class="edit-form" hx-patch="{{ url_for('edit_turn', turn_id=turn.id) }}" hx-target="#turn-{{ turn.id }}" hx-swap="outerHTML">
   <input type="hidden" name="created" value="{{ turn.stamp }}">
@@ -27,9 +29,9 @@
       {% if learner and editable and not active %}
       {{ edit_form() }}
       {% elif learner %}
-      <span lang="de">{{ turn.text_final }}</span>
+      <span lang="de">{{ cued(turn.text_final) }}</span>
       {% else %}
-      <span class="partner-text" lang="de">{{ turn.text_final }}</span>
+      <span class="partner-text" lang="de">{{ cued(turn.text_final) }}</span>
       <span class="hidden-note">Text hidden</span>
       {% if turn.audio_path %}{{ progress('audio-turn-%d' % turn.id) }}{% endif %}
       {% endif %}

@@ -1,13 +1,13 @@
 ---
 title: RFC-004 Visual cues beside nouns
-status: Accepted
+status: Implemented
 owner: Richard Gledhill
 created: 2026-12-24
 updated: 2026-12-24
 links:                   # leave blank any that don't apply
   issue: https://github.com/richard-gledhill/fehlerheft/issues/17
   prd: requirements/speaking-tutor-prd.md
-  rfcs: 
+  rfcs:
   adrs: ADR-009
   supersedes:
   superseded-by:

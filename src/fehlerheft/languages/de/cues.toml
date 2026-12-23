@@ -1,0 +1,820 @@
+# Visual cues (FR1.6): an emoji shown after a concrete noun in the conversation.
+#
+# Each [[cues]] entry has one "emoji" and its "words": every written form that should get it (singular, plural and other
+# case forms). Words match whole and case-sensitively, so compounds need their own entry. No word may be listed twice.
+# Words with several common meanings (Bank, Schloss, Birne) are left out: add them if you want them.
+# `fehlerheft config --init --languages` copies this file so you can edit it.
+
+# Food
+[[cues]]
+emoji = "🍎"
+words = ["Apfel", "Apfels", "Äpfel", "Äpfeln"]
+[[cues]]
+emoji = "🍌"
+words = ["Banane", "Bananen"]
+[[cues]]
+emoji = "🍋"
+words = ["Zitrone", "Zitronen"]
+[[cues]]
+emoji = "🍊"
+words = ["Orange", "Orangen"]
+[[cues]]
+emoji = "🍓"
+words = ["Erdbeere", "Erdbeeren"]
+[[cues]]
+emoji = "🍇"
+words = ["Traube", "Trauben", "Weintraube", "Weintrauben"]
+[[cues]]
+emoji = "🍒"
+words = ["Kirsche", "Kirschen"]
+[[cues]]
+emoji = "🍑"
+words = ["Pfirsich", "Pfirsichs", "Pfirsiche", "Pfirsichen"]
+[[cues]]
+emoji = "🍍"
+words = ["Ananas", "Ananasse", "Ananassen"]
+[[cues]]
+emoji = "🍉"
+words = ["Wassermelone", "Wassermelonen"]
+[[cues]]
+emoji = "🥝"
+words = ["Kiwi", "Kiwis"]
+[[cues]]
+emoji = "🥭"
+words = ["Mango", "Mangos"]
+[[cues]]
+emoji = "🍅"
+words = ["Tomate", "Tomaten"]
+[[cues]]
+emoji = "🥔"
+words = ["Kartoffel", "Kartoffeln"]
+[[cues]]
+emoji = "🥕"
+words = ["Karotte", "Karotten", "Möhre", "Möhren"]
+[[cues]]
+emoji = "🥒"
+words = ["Gurke", "Gurken"]
+[[cues]]
+emoji = "🥗"
+words = ["Salat", "Salats", "Salates", "Salate", "Salaten"]
+[[cues]]
+emoji = "🧅"
+words = ["Zwiebel", "Zwiebeln"]
+[[cues]]
+emoji = "🧄"
+words = ["Knoblauch", "Knoblauchs"]
+[[cues]]
+emoji = "🫑"
+words = ["Paprika", "Paprikas"]
+[[cues]]
+emoji = "🍄"
+words = ["Pilz", "Pilzes", "Pilze", "Pilzen"]
+[[cues]]
+emoji = "🥦"
+words = ["Brokkoli", "Brokkolis"]
+[[cues]]
+emoji = "🌽"
+words = ["Mais", "Maises"]
+[[cues]]
+emoji = "🍞"
+words = ["Brot", "Brots", "Brotes", "Brote", "Broten"]
+[[cues]]
+emoji = "🍞"
+words = ["Brötchen", "Brötchens"]
+[[cues]]
+emoji = "🥐"
+words = ["Croissant", "Croissants"]
+[[cues]]
+emoji = "🥨"
+words = ["Brezel", "Brezeln"]
+[[cues]]
+emoji = "🧀"
+words = ["Käse", "Käses"]
+[[cues]]
+emoji = "🧈"
+words = ["Butter"]
+# The genitive "Eis" is left out: it is the word for ice.
+[[cues]]
+emoji = "🥚"
+words = ["Ei", "Eies", "Eier", "Eiern"]
+[[cues]]
+emoji = "🥩"
+words = ["Fleisch", "Fleischs", "Fleisches"]
+[[cues]]
+emoji = "🍗"
+words = ["Hähnchen", "Hähnchens"]
+[[cues]]
+emoji = "🌭"
+words = ["Würstchen", "Würstchens"]
+[[cues]]
+emoji = "🐟"
+words = ["Fisch", "Fischs", "Fisches", "Fische", "Fischen"]
+[[cues]]
+emoji = "🍲"
+words = ["Suppe", "Suppen"]
+[[cues]]
+emoji = "🍕"
+words = ["Pizza", "Pizzas", "Pizzen"]
+[[cues]]
+emoji = "🍔"
+words = ["Burger", "Burgers", "Burgern"]
+[[cues]]
+emoji = "🍟"
+words = ["Pommes"]
+[[cues]]
+emoji = "🍝"
+words = ["Nudel", "Nudeln", "Spaghetti"]
+[[cues]]
+emoji = "🍚"
+words = ["Reis", "Reises"]
+[[cues]]
+emoji = "🥪"
+words = ["Sandwich", "Sandwichs", "Sandwiches"]
+[[cues]]
+emoji = "🥞"
+words = ["Pfannkuchen", "Pfannkuchens"]
+[[cues]]
+emoji = "🍰"
+words = ["Kuchen", "Kuchens"]
+[[cues]]
+emoji = "🎂"
+words = ["Torte", "Torten"]
+[[cues]]
+emoji = "🍪"
+words = ["Keks", "Kekses", "Kekse", "Keksen"]
+[[cues]]
+emoji = "🍫"
+words = ["Schokolade", "Schokoladen"]
+[[cues]]
+emoji = "🍬"
+words = ["Bonbon", "Bonbons"]
+[[cues]]
+emoji = "🍯"
+words = ["Honig", "Honigs"]
+[[cues]]
+emoji = "🧂"
+words = ["Salz", "Salzes"]
+[[cues]]
+emoji = "🥜"
+words = ["Erdnuss", "Erdnüsse", "Erdnüssen"]
+
+# Drink and tableware
+[[cues]]
+emoji = "☕"
+words = ["Kaffee", "Kaffees"]
+[[cues]]
+emoji = "🍵"
+words = ["Tee", "Tees"]
+[[cues]]
+emoji = "🥛"
+words = ["Milch"]
+[[cues]]
+emoji = "🧃"
+words = ["Saft", "Safts", "Saftes", "Säfte", "Säften"]
+[[cues]]
+emoji = "💧"
+words = ["Wasser", "Wassers"]
+[[cues]]
+emoji = "🥤"
+words = ["Limonade", "Limonaden"]
+[[cues]]
+emoji = "🍺"
+words = ["Bier", "Biers", "Bieres", "Biere", "Bieren"]
+# The dative plural "Weinen" is left out: it also means crying.
+[[cues]]
+emoji = "🍷"
+words = ["Wein", "Weins", "Weines", "Weine"]
+[[cues]]
+emoji = "🥂"
+words = ["Sekt", "Sekts", "Sektes"]
+[[cues]]
+emoji = "🍸"
+words = ["Cocktail", "Cocktails"]
+[[cues]]
+emoji = "🫖"
+words = ["Teekanne", "Teekannen"]
+[[cues]]
+emoji = "☕"
+words = ["Tasse", "Tassen"]
+[[cues]]
+emoji = "🍴"
+words = ["Gabel", "Gabeln"]
+[[cues]]
+emoji = "🔪"
+words = ["Messer", "Messers", "Messern"]
+[[cues]]
+emoji = "🥄"
+words = ["Löffel", "Löffels", "Löffeln"]
+[[cues]]
+emoji = "🍽️"
+words = ["Teller", "Tellers", "Tellern"]
+
+# Animals
+[[cues]]
+emoji = "🐕"
+words = ["Hund", "Hunds", "Hundes", "Hunde", "Hunden"]
+[[cues]]
+emoji = "🐈"
+words = ["Katze", "Katzen"]
+[[cues]]
+emoji = "🐁"
+words = ["Maus", "Mäuse", "Mäusen"]
+[[cues]]
+emoji = "🐎"
+words = ["Pferd", "Pferds", "Pferdes", "Pferde", "Pferden"]
+[[cues]]
+emoji = "🐄"
+words = ["Kuh", "Kühe", "Kühen"]
+[[cues]]
+emoji = "🐖"
+words = ["Schwein", "Schweins", "Schweines", "Schweine", "Schweinen"]
+[[cues]]
+emoji = "🐑"
+words = ["Schaf", "Schafs", "Schafes", "Schafe", "Schafen"]
+[[cues]]
+emoji = "🐐"
+words = ["Ziege", "Ziegen"]
+[[cues]]
+emoji = "🐔"
+words = ["Huhn", "Huhns", "Huhnes", "Hühner", "Hühnern"]
+[[cues]]
+emoji = "🦆"
+words = ["Ente", "Enten"]
+[[cues]]
+emoji = "🐦"
+words = ["Vogel", "Vogels", "Vögel", "Vögeln"]
+[[cues]]
+emoji = "🐘"
+words = ["Elefant", "Elefanten"]
+[[cues]]
+emoji = "🦁"
+words = ["Löwe", "Löwen"]
+[[cues]]
+emoji = "🐅"
+words = ["Tiger", "Tigers", "Tigern"]
+[[cues]]
+emoji = "🐻"
+words = ["Bär", "Bären"]
+[[cues]]
+emoji = "🐒"
+words = ["Affe", "Affen"]
+[[cues]]
+emoji = "🦒"
+words = ["Giraffe", "Giraffen"]
+[[cues]]
+emoji = "🦓"
+words = ["Zebra", "Zebras"]
+[[cues]]
+emoji = "🐺"
+words = ["Wolf", "Wolfs", "Wolfes", "Wölfe", "Wölfen"]
+[[cues]]
+emoji = "🦊"
+words = ["Fuchs", "Fuchses", "Füchse", "Füchsen"]
+[[cues]]
+emoji = "🐇"
+words = ["Hase", "Hasen"]
+[[cues]]
+emoji = "🐇"
+words = ["Kaninchen", "Kaninchens"]
+[[cues]]
+emoji = "🐸"
+words = ["Frosch", "Froschs", "Frosches", "Frösche", "Fröschen"]
+[[cues]]
+emoji = "🐢"
+words = ["Schildkröte", "Schildkröten"]
+[[cues]]
+emoji = "🐝"
+words = ["Biene", "Bienen"]
+[[cues]]
+emoji = "🦋"
+words = ["Schmetterling", "Schmetterlings", "Schmetterlinge", "Schmetterlingen"]
+[[cues]]
+emoji = "🕷️"
+words = ["Spinne", "Spinnen"]
+[[cues]]
+emoji = "🐬"
+words = ["Delfin", "Delfins", "Delfine", "Delfinen"]
+# The genitive "Wales" is left out: it is also the country.
+[[cues]]
+emoji = "🐳"
+words = ["Wal", "Wals", "Wale", "Walen"]
+[[cues]]
+emoji = "🦈"
+words = ["Hai", "Hais", "Haie", "Haien"]
+[[cues]]
+emoji = "🐧"
+words = ["Pinguin", "Pinguins", "Pinguine", "Pinguinen"]
+[[cues]]
+emoji = "🦉"
+words = ["Eule", "Eulen"]
+[[cues]]
+emoji = "🦔"
+words = ["Igel", "Igels", "Igeln"]
+[[cues]]
+emoji = "🐿️"
+words = ["Eichhörnchen", "Eichhörnchens"]
+[[cues]]
+emoji = "🐫"
+words = ["Kamel", "Kamels", "Kameles", "Kamele", "Kamelen"]
+[[cues]]
+emoji = "🐊"
+words = ["Krokodil", "Krokodils", "Krokodile", "Krokodilen"]
+[[cues]]
+emoji = "🐌"
+words = ["Schnecke", "Schnecken"]
+[[cues]]
+emoji = "🐜"
+words = ["Ameise", "Ameisen"]
+
+# Clothes and things to wear
+[[cues]]
+emoji = "👖"
+words = ["Hose", "Hosen"]
+[[cues]]
+emoji = "👖"
+words = ["Jeans"]
+[[cues]]
+emoji = "👔"
+words = ["Hemd", "Hemds", "Hemdes", "Hemden"]
+[[cues]]
+emoji = "👕"
+words = ["T-Shirt", "T-Shirts"]
+[[cues]]
+emoji = "👔"
+words = ["Krawatte", "Krawatten"]
+[[cues]]
+emoji = "👗"
+words = ["Kleid", "Kleids", "Kleides", "Kleider", "Kleidern"]
+[[cues]]
+emoji = "👞"
+words = ["Schuh", "Schuhs", "Schuhes", "Schuhe", "Schuhen"]
+[[cues]]
+emoji = "👟"
+words = ["Turnschuh", "Turnschuhs", "Turnschuhes", "Turnschuhe", "Turnschuhen"]
+[[cues]]
+emoji = "👢"
+words = ["Stiefel", "Stiefels", "Stiefeln"]
+[[cues]]
+emoji = "👡"
+words = ["Sandale", "Sandalen"]
+[[cues]]
+emoji = "🧦"
+words = ["Socke", "Socken"]
+[[cues]]
+emoji = "🧥"
+words = ["Jacke", "Jacken"]
+[[cues]]
+emoji = "🧥"
+words = ["Mantel", "Mantels", "Mäntel", "Mänteln"]
+[[cues]]
+emoji = "🎩"
+words = ["Hut", "Huts", "Hutes", "Hüte", "Hüten"]
+[[cues]]
+emoji = "🧢"
+words = ["Mütze", "Mützen"]
+[[cues]]
+emoji = "🧣"
+words = ["Schal", "Schals"]
+[[cues]]
+emoji = "🧤"
+words = ["Handschuh", "Handschuhs", "Handschuhes", "Handschuhe", "Handschuhen"]
+[[cues]]
+emoji = "👓"
+words = ["Brille", "Brillen"]
+[[cues]]
+emoji = "🕶️"
+words = ["Sonnenbrille", "Sonnenbrillen"]
+[[cues]]
+emoji = "🩱"
+words = ["Badeanzug", "Badeanzugs", "Badeanzuges", "Badeanzüge", "Badeanzügen"]
+[[cues]]
+emoji = "👜"
+words = ["Handtasche", "Handtaschen"]
+[[cues]]
+emoji = "🎒"
+words = ["Rucksack", "Rucksacks", "Rucksackes", "Rucksäcke", "Rucksäcken"]
+[[cues]]
+emoji = "🧳"
+words = ["Koffer", "Koffers", "Koffern"]
+[[cues]]
+emoji = "☂️"
+words = ["Regenschirm", "Regenschirms", "Regenschirmes", "Regenschirme", "Regenschirmen"]
+# The dative plural "Ringen" is left out: it also means wrestling.
+[[cues]]
+emoji = "💍"
+words = ["Ring", "Rings", "Ringes", "Ringe"]
+[[cues]]
+emoji = "⌚"
+words = ["Armbanduhr", "Armbanduhren"]
+[[cues]]
+emoji = "⏰"
+words = ["Wecker", "Weckers", "Weckern"]
+
+# Home
+[[cues]]
+emoji = "🏠"
+words = ["Haus", "Hauses", "Hause", "Häuser", "Häusern"]
+[[cues]]
+emoji = "🛏️"
+words = ["Bett", "Betts", "Bettes", "Betten"]
+[[cues]]
+emoji = "🛋️"
+words = ["Sofa", "Sofas"]
+[[cues]]
+emoji = "🪑"
+words = ["Stuhl", "Stuhls", "Stuhles", "Stühle", "Stühlen"]
+[[cues]]
+emoji = "🚪"
+words = ["Tür", "Türen"]
+[[cues]]
+emoji = "🪟"
+words = ["Fenster", "Fensters", "Fenstern"]
+[[cues]]
+emoji = "💡"
+words = ["Lampe", "Lampen"]
+[[cues]]
+emoji = "🪞"
+words = ["Spiegel", "Spiegels", "Spiegeln"]
+[[cues]]
+emoji = "🚿"
+words = ["Dusche", "Duschen"]
+[[cues]]
+emoji = "🛁"
+words = ["Badewanne", "Badewannen"]
+[[cues]]
+emoji = "🚽"
+words = ["Toilette", "Toiletten"]
+[[cues]]
+emoji = "🔑"
+words = ["Schlüssel", "Schlüssels", "Schlüsseln"]
+[[cues]]
+emoji = "🕯️"
+words = ["Kerze", "Kerzen"]
+[[cues]]
+emoji = "🧼"
+words = ["Seife", "Seifen"]
+[[cues]]
+emoji = "🪥"
+words = ["Zahnbürste", "Zahnbürsten"]
+[[cues]]
+emoji = "🧹"
+words = ["Besen", "Besens"]
+[[cues]]
+emoji = "🪣"
+words = ["Eimer", "Eimers", "Eimern"]
+[[cues]]
+emoji = "🧺"
+words = ["Korb", "Korbs", "Korbes", "Körbe", "Körben"]
+[[cues]]
+emoji = "📺"
+words = ["Fernseher", "Fernsehers", "Fernsehern"]
+[[cues]]
+emoji = "💻"
+words = ["Computer", "Computers", "Computern"]
+[[cues]]
+emoji = "💻"
+words = ["Laptop", "Laptops"]
+[[cues]]
+emoji = "📱"
+words = ["Handy", "Handys"]
+[[cues]]
+emoji = "📱"
+words = ["Smartphone", "Smartphones"]
+[[cues]]
+emoji = "☎️"
+words = ["Telefon", "Telefons", "Telefone", "Telefonen"]
+[[cues]]
+emoji = "📷"
+words = ["Kamera", "Kameras"]
+[[cues]]
+emoji = "📻"
+words = ["Radio", "Radios"]
+
+# Body
+[[cues]]
+emoji = "👁️"
+words = ["Auge", "Auges", "Augen"]
+[[cues]]
+emoji = "👂"
+words = ["Ohr", "Ohrs", "Ohres", "Ohren"]
+[[cues]]
+emoji = "👃"
+words = ["Nase", "Nasen"]
+[[cues]]
+emoji = "👄"
+words = ["Mund", "Munds", "Mundes", "Münder", "Mündern"]
+[[cues]]
+emoji = "👅"
+words = ["Zunge", "Zungen"]
+[[cues]]
+emoji = "🦷"
+words = ["Zahn", "Zahns", "Zahnes", "Zähne", "Zähnen"]
+[[cues]]
+emoji = "✋"
+words = ["Hand", "Hände", "Händen"]
+[[cues]]
+emoji = "☝️"
+words = ["Finger", "Fingers", "Fingern"]
+[[cues]]
+emoji = "👍"
+words = ["Daumen", "Daumens"]
+[[cues]]
+emoji = "🦶"
+words = ["Fuß", "Fußes", "Füße", "Füßen"]
+[[cues]]
+emoji = "🦵"
+words = ["Bein", "Beins", "Beines", "Beine", "Beinen"]
+[[cues]]
+emoji = "❤️"
+words = ["Herz", "Herzens", "Herzen"]
+[[cues]]
+emoji = "🧠"
+words = ["Gehirn", "Gehirns", "Gehirnes", "Gehirne", "Gehirnen"]
+
+# Nature
+[[cues]]
+emoji = "🌳"
+words = ["Baum", "Baums", "Baumes", "Bäume", "Bäumen"]
+[[cues]]
+emoji = "🌲"
+words = ["Tanne", "Tannen"]
+[[cues]]
+emoji = "🌲"
+words = ["Wald", "Walds", "Waldes", "Wälder", "Wäldern"]
+[[cues]]
+emoji = "🌴"
+words = ["Palme", "Palmen"]
+[[cues]]
+emoji = "🌼"
+words = ["Blume", "Blumen"]
+[[cues]]
+emoji = "🌹"
+words = ["Rose", "Rosen"]
+[[cues]]
+emoji = "🌷"
+words = ["Tulpe", "Tulpen"]
+[[cues]]
+emoji = "🌻"
+words = ["Sonnenblume", "Sonnenblumen"]
+[[cues]]
+emoji = "🌵"
+words = ["Kaktus", "Kakteen"]
+[[cues]]
+emoji = "⛰️"
+words = ["Berg", "Bergs", "Berges", "Berge", "Bergen"]
+[[cues]]
+emoji = "🌋"
+words = ["Vulkan", "Vulkans", "Vulkane", "Vulkanen"]
+[[cues]]
+emoji = "🏖️"
+words = ["Strand", "Strands", "Strandes", "Strände", "Stränden"]
+[[cues]]
+emoji = "🌊"
+words = ["Meer", "Meers", "Meeres", "Meere", "Meeren"]
+[[cues]]
+emoji = "🏝️"
+words = ["Insel", "Inseln"]
+[[cues]]
+emoji = "🏜️"
+words = ["Wüste", "Wüsten"]
+[[cues]]
+emoji = "☀️"
+words = ["Sonne", "Sonnen"]
+[[cues]]
+emoji = "🌙"
+words = ["Mond", "Monds", "Mondes", "Monde", "Monden"]
+[[cues]]
+emoji = "⭐"
+words = ["Stern", "Sterns", "Sternes", "Sterne", "Sternen"]
+[[cues]]
+emoji = "🔥"
+words = ["Feuer", "Feuers", "Feuern"]
+
+# Weather
+[[cues]]
+emoji = "🌧️"
+words = ["Regen", "Regens"]
+[[cues]]
+emoji = "❄️"
+words = ["Schnee", "Schnees"]
+[[cues]]
+emoji = "⛄"
+words = ["Schneemann", "Schneemanns", "Schneemannes", "Schneemänner", "Schneemännern"]
+[[cues]]
+emoji = "☁️"
+words = ["Wolke", "Wolken"]
+[[cues]]
+emoji = "🌬️"
+words = ["Wind", "Winds", "Windes", "Winde", "Winden"]
+[[cues]]
+emoji = "⛈️"
+words = ["Gewitter", "Gewitters", "Gewittern"]
+[[cues]]
+emoji = "⚡"
+words = ["Blitz", "Blitzes", "Blitze", "Blitzen"]
+[[cues]]
+emoji = "🌈"
+words = ["Regenbogen", "Regenbogens", "Regenbögen"]
+[[cues]]
+emoji = "🌫️"
+words = ["Nebel", "Nebels"]
+
+# Objects
+[[cues]]
+emoji = "📖"
+words = ["Buch", "Buchs", "Buches", "Bücher", "Büchern"]
+[[cues]]
+emoji = "📰"
+words = ["Zeitung", "Zeitungen"]
+[[cues]]
+emoji = "✉️"
+words = ["Brief", "Briefs", "Briefes", "Briefe", "Briefen"]
+[[cues]]
+emoji = "✏️"
+words = ["Bleistift", "Bleistifts", "Bleistiftes", "Bleistifte", "Bleistiften"]
+[[cues]]
+emoji = "🖊️"
+words = ["Kugelschreiber", "Kugelschreibers", "Kugelschreibern"]
+[[cues]]
+emoji = "✂️"
+words = ["Schere", "Scheren"]
+[[cues]]
+emoji = "🎁"
+words = ["Geschenk", "Geschenks", "Geschenkes", "Geschenke", "Geschenken"]
+[[cues]]
+emoji = "🎈"
+words = ["Luftballon", "Luftballons", "Luftballone", "Luftballonen"]
+[[cues]]
+emoji = "🎸"
+words = ["Gitarre", "Gitarren"]
+[[cues]]
+emoji = "🎹"
+words = ["Klavier", "Klaviers", "Klaviere", "Klavieren"]
+[[cues]]
+emoji = "🎻"
+words = ["Geige", "Geigen"]
+[[cues]]
+emoji = "🎺"
+words = ["Trompete", "Trompeten"]
+[[cues]]
+emoji = "🥁"
+words = ["Trommel", "Trommeln"]
+[[cues]]
+emoji = "⚽"
+words = ["Fußball", "Fußballs", "Fußbälle", "Fußbällen"]
+[[cues]]
+emoji = "🔨"
+words = ["Hammer", "Hammers", "Hämmer", "Hämmern"]
+[[cues]]
+emoji = "💶"
+words = ["Geld", "Gelds", "Geldes", "Gelder", "Geldern"]
+[[cues]]
+emoji = "🪙"
+words = ["Münze", "Münzen"]
+[[cues]]
+emoji = "🎫"
+words = ["Fahrkarte", "Fahrkarten"]
+[[cues]]
+emoji = "📦"
+words = ["Paket", "Pakets", "Paketes", "Pakete", "Paketen"]
+[[cues]]
+emoji = "📅"
+words = ["Kalender", "Kalenders", "Kalendern"]
+[[cues]]
+emoji = "🗺️"
+words = ["Landkarte", "Landkarten"]
+[[cues]]
+emoji = "⛺"
+words = ["Zelt", "Zelts", "Zeltes", "Zelte", "Zelten"]
+
+# Places
+[[cues]]
+emoji = "🏫"
+words = ["Schule", "Schulen"]
+[[cues]]
+emoji = "🏥"
+words = ["Krankenhaus", "Krankenhauses", "Krankenhäuser", "Krankenhäusern"]
+[[cues]]
+emoji = "⛪"
+words = ["Kirche", "Kirchen"]
+[[cues]]
+emoji = "🚉"
+words = ["Bahnhof", "Bahnhofs", "Bahnhofes", "Bahnhöfe", "Bahnhöfen"]
+[[cues]]
+emoji = "🛫"
+words = ["Flughafen", "Flughafens", "Flughäfen"]
+[[cues]]
+emoji = "🏨"
+words = ["Hotel", "Hotels"]
+[[cues]]
+emoji = "🛒"
+words = ["Supermarkt", "Supermarkts", "Supermarktes", "Supermärkte", "Supermärkten"]
+[[cues]]
+emoji = "🏛️"
+words = ["Museum", "Museums", "Museen"]
+[[cues]]
+emoji = "🏭"
+words = ["Fabrik", "Fabriken"]
+[[cues]]
+emoji = "🥖"
+words = ["Bäckerei", "Bäckereien"]
+[[cues]]
+emoji = "🏟️"
+words = ["Stadion", "Stadions", "Stadien"]
+[[cues]]
+emoji = "🌉"
+words = ["Brücke", "Brücken"]
+[[cues]]
+emoji = "🏰"
+words = ["Burg", "Burgen"]
+
+# People
+[[cues]]
+emoji = "👶"
+words = ["Baby", "Babys"]
+[[cues]]
+emoji = "🧒"
+words = ["Kind", "Kinds", "Kindes", "Kinder", "Kindern"]
+[[cues]]
+emoji = "👧"
+words = ["Mädchen", "Mädchens"]
+[[cues]]
+emoji = "👩"
+words = ["Frau", "Frauen"]
+[[cues]]
+emoji = "👨"
+words = ["Mann", "Manns", "Mannes", "Männer", "Männern"]
+[[cues]]
+emoji = "👵"
+words = ["Oma", "Omas"]
+[[cues]]
+emoji = "👴"
+words = ["Opa", "Opas"]
+[[cues]]
+emoji = "👮"
+words = ["Polizist", "Polizisten"]
+[[cues]]
+emoji = "👮"
+words = ["Polizistin", "Polizistinnen"]
+[[cues]]
+emoji = "👸"
+words = ["Prinzessin", "Prinzessinnen"]
+[[cues]]
+emoji = "🤴"
+words = ["König", "Königs", "Königes", "Könige", "Königen"]
+[[cues]]
+emoji = "👪"
+words = ["Familie", "Familien"]
+
+# Transport
+[[cues]]
+emoji = "🚗"
+words = ["Auto", "Autos"]
+[[cues]]
+emoji = "🚌"
+words = ["Bus", "Busses", "Busse", "Bussen"]
+[[cues]]
+emoji = "🚕"
+words = ["Taxi", "Taxis"]
+[[cues]]
+emoji = "🚆"
+words = ["Zug", "Zugs", "Zuges", "Züge", "Zügen"]
+[[cues]]
+emoji = "🚋"
+words = ["Straßenbahn", "Straßenbahnen"]
+[[cues]]
+emoji = "🚇"
+words = ["U-Bahn", "U-Bahnen"]
+[[cues]]
+emoji = "🚲"
+words = ["Fahrrad", "Fahrrads", "Fahrrades", "Fahrräder", "Fahrrädern"]
+[[cues]]
+emoji = "🏍️"
+words = ["Motorrad", "Motorrads", "Motorrades", "Motorräder", "Motorrädern"]
+[[cues]]
+emoji = "🚚"
+words = ["Lastwagen", "Lastwagens"]
+[[cues]]
+emoji = "🚜"
+words = ["Traktor", "Traktors", "Traktoren"]
+[[cues]]
+emoji = "🚑"
+words = ["Krankenwagen", "Krankenwagens"]
+[[cues]]
+emoji = "✈️"
+words = ["Flugzeug", "Flugzeugs", "Flugzeuges", "Flugzeuge", "Flugzeugen"]
+[[cues]]
+emoji = "🚁"
+words = ["Hubschrauber", "Hubschraubers", "Hubschraubern"]
+[[cues]]
+emoji = "🚢"
+words = ["Schiff", "Schiffs", "Schiffes", "Schiffe", "Schiffen"]
+[[cues]]
+emoji = "⛵"
+words = ["Boot", "Boots", "Bootes", "Boote", "Booten"]
+[[cues]]
+emoji = "🚀"
+words = ["Rakete", "Raketen"]
+[[cues]]
+emoji = "🚦"
+words = ["Ampel", "Ampeln"]

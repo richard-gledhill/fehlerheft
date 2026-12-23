@@ -488,6 +488,8 @@ html:has(.dock) { scroll-padding: 5.5rem 0 16rem; }
 
 /* Listening practice: "Show partner text" off hides the words; each reply has its own "Show text" button. */
 .show-text, .hidden-note { display: none; }
+.cue { display: none; margin-left: 0.2em; user-select: none; }
+.show-cues .cue { display: inline; }
 .hide-partner-text .turn.partner .partner-text { display: none; }
 .hide-partner-text .turn.partner .hidden-note { display: inline; color: var(--text-3); font-style: italic; }
 .hide-partner-text .turn.partner .show-text { display: inline-flex; }

@@ -70,13 +70,13 @@ To run the tests across every supported Python version (3.12 to 3.15), run `uv r
 ```bash
 uv run fehlerheft config                         # show the effective settings and where the files are
 uv run fehlerheft config --init                  # write a commented config.toml to edit
-uv run fehlerheft config --init --languages      # also copy the category, scenario and voice files to edit
+uv run fehlerheft config --init --languages      # also copy the category, scenario, voice and cue files to edit
 ```
 
 `fehlerheft config` prints the config file path (and whether it exists), the language override folder, the data
 folder, and every effective setting. `--init` writes a `config.toml` in which every setting is commented out at its
 default; it never overwrites a file that exists, and says so when there is nothing to write. `--languages` (only with
-`--init`) also copies the packaged `categories.toml`, `scenarios.toml` and `voices.toml` for editing.
+`--init`) also copies the packaged `categories.toml`, `scenarios.toml`, `voices.toml` and `cues.toml` for editing.
 
 The config file is `config.toml` in the user config folder (on Windows
 `%LOCALAPPDATA%\fehlerheft\config.toml`, found with `platformdirs`; `fehlerheft config` prints the exact path). A
@@ -115,11 +115,11 @@ measurements ([ADR-005](https://github.com/richard-gledhill/fehlerheft/blob/main
 `doctor`, `eval-stt`, `eval-live` and `eval-corrections` use these settings for any option you leave out
 (`eval-stt` and `eval-live` build their speech-to-text model from the `whisper_*` settings).
 
-### Edit the mistake categories, conversation scenarios and voices
+### Edit the mistake categories, conversation scenarios, voices and word pictures
 
-The categories (what kinds of mistake the review files), the scenarios (what the partner role-plays) and the voices
-(what Home offers) are TOML data, not code. Run `fehlerheft config --init --languages` to copy the packaged
-`categories.toml`, `scenarios.toml` and `voices.toml` into
+The categories (what kinds of mistake the review files), the scenarios (what the partner role-plays), the voices
+(what Home offers) and the word pictures (the "Word pictures" switch) are TOML data, not code. Run `fehlerheft config --init --languages` to copy the packaged
+`categories.toml`, `scenarios.toml`, `voices.toml` and `cues.toml` into
 `languages/<language>/` in the config folder (for German, `languages/de/`), then edit the copies. A file there
 replaces the packaged file of the same name; delete it to go back to the packaged one. A copy does not follow later
 updates to the packaged file.
@@ -133,6 +133,10 @@ updates to the packaged file.
 - `voices.toml`: one `[[voices]]` table each with `name` (the Piper voice name), `label`, `gender` (`"male"` or
   `"female"`), `licence`, `source` (where you read the licence) and, if the voice needs a newer Piper, `min_piper`.
   Keep at least one male and one female voice.
+- `cues.toml`: one `[[cues]]` table each with `emoji` and `words`, every written form of a noun that should get the
+  picture (`["Apfel", "Apfels", "Äpfel", "Äpfeln"]`). Words match whole and case-sensitively, so a compound such as
+  "Apfelsaft" needs its own entry, and no word may be listed twice. If this file is invalid, the conversation is shown
+  without pictures and the problem is logged.
 
 A file that is not valid TOML, or has a missing field, an unknown level or a repeated key, is reported with its path
 and the problem.
@@ -284,7 +288,9 @@ holds the listening settings.
    If the voice fails, the text is kept and a message says so.
 5. **Set up your listening.** "Playback speed" (0.5 to 1.5 times, default 0.8) changes only how fast the audio plays
    and is remembered. Turn "Show partner text" off to practise listening: each reply then has a "Show text" button.
-   "Recasts" turns recasts on or off from the partner's next reply.
+   "Recasts" turns recasts on or off from the partner's next reply. Turn "Word pictures" on to see a small picture
+   after some common nouns in the conversation (for example ☕ after "Kaffee"). It is off until you turn it on, is
+   remembered by the browser, and takes its words from [a list you can edit](#edit-the-mistake-categories-conversation-scenarios-voices-and-word-pictures).
 6. **Ask for help.** "Repeat more slowly" says the partner's last reply again, slower (no model call). "Say it more
    simply" restates it in easier German, shown and spoken. "Explain in English" gives a short explanation, text only.
    The answer appears under the conversation. It is not a turn, so it is not stored or reviewed. The help buttons are

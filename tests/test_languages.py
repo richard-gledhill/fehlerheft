@@ -1,6 +1,6 @@
 """Tests for the language data loaders, the user-folder overrides and the shipped German categories and scenarios.
 
-Covers: FR1.3 (scenario data), FR3.1 (editable categories), FR7 and FR7.3 (offered partner voices)
+Covers: FR1.3 (scenario data), FR1.6 (visual cues), FR3.1 (editable categories), FR7 and FR7.3 (offered partner voices)
 """
 
 from __future__ import annotations
@@ -13,15 +13,19 @@ import pytest
 from fehlerheft.languages import (
     Category,
     CategoryError,
+    Cue,
+    CueError,
     LanguageDataError,
     Scenario,
     ScenarioError,
     Voice,
     VoiceError,
     load_categories,
+    load_cues,
     load_scenarios,
     load_voices,
     parse_categories,
+    parse_cues,
     parse_scenarios,
     parse_voices,
 )
@@ -49,6 +53,13 @@ def _voices(*entries: str) -> str:
     return "".join(f"[[voices]]\n{entry}\n" for entry in entries)
 
 
+_COFFEE = 'emoji = "☕"\nwords = ["Kaffee", "Kaffees"]\n'
+
+
+def _cues(*entries: str) -> str:
+    return "".join(f"[[cues]]\n{entry}\n" for entry in entries)
+
+
 # endregion
 
 # region Errors
@@ -58,6 +69,7 @@ def test_language_errors_share_base_class() -> None:
     assert issubclass(CategoryError, LanguageDataError)
     assert issubclass(ScenarioError, LanguageDataError)
     assert issubclass(VoiceError, LanguageDataError)
+    assert issubclass(CueError, LanguageDataError)
 
 
 # endregion
@@ -369,6 +381,82 @@ def test_load_voices_invalid_file_raises(tmp_path: Path) -> None:
 def test_parse_voices_invalid_file_raises(text: str, problem: str) -> None:
     with pytest.raises(VoiceError, match=problem):
         parse_voices(text, source="voices.toml")
+
+
+# endregion
+
+# region load_cues
+
+
+def test_load_cues_de_lists_about_200_nouns_with_their_forms() -> None:
+    cues = load_cues("de")
+    words = [word for cue in cues for word in cue.words]
+    by_word = {word: cue.emoji for cue in cues for word in cue.words}
+
+    assert len(cues) >= 200
+    assert len(words) == len(set(words))
+    assert all(word[0].isupper() for word in words)  # nouns only
+    assert {by_word[form] for form in ("Apfel", "Apfels", "Äpfel", "Äpfeln")} == {"🍎"}
+    # Words with several common senses stay out, as do forms that double as another word.
+    for ambiguous in ("Bank", "Schloss", "Birne", "Gericht", "Erde", "Eis", "Weinen", "Ringen", "Wales", "Junge"):
+        assert ambiguous not in by_word
+
+
+def test_load_cues_override_file_replaces_packaged(tmp_path: Path) -> None:
+    (tmp_path / "cues.toml").write_text(_cues(_COFFEE), encoding="utf-8")
+
+    assert load_cues("de", tmp_path) == [Cue("☕", ("Kaffee", "Kaffees"))]
+
+
+def test_load_cues_override_folder_without_file_uses_packaged(tmp_path: Path) -> None:
+    assert load_cues("de", tmp_path) == load_cues("de")
+
+
+def test_load_cues_language_without_file_is_empty(tmp_path: Path) -> None:
+    assert load_cues("xx") == []
+    assert load_cues("xx", tmp_path) == []
+
+
+def test_load_cues_bad_language_code_raises() -> None:
+    with pytest.raises(CueError, match="Language code"):
+        load_cues("../de")
+
+
+# endregion
+
+# region parse_cues
+
+
+def test_parse_cues_hyphenated_word_is_accepted() -> None:
+    assert parse_cues(_cues('emoji = "🚇"\nwords = ["U-Bahn"]\n'), source="c.toml") == [Cue("🚇", ("U-Bahn",))]
+
+
+@pytest.mark.parametrize(
+    ("text", "problem"),
+    [
+        ("nonsense", "not valid TOML"),
+        ("", "non-empty"),
+        (_cues(_COFFEE + 'note = "x"\n'), "cue 1: unknown note"),
+        (_cues('words = ["Tee"]\n'), "missing emoji"),
+        (_cues(_COFFEE.replace("☕", "")), "emoji must be"),
+        (_cues(_COFFEE.replace("☕", "  ")), "emoji must be"),
+        (_cues(_COFFEE.replace("☕", "cup")), "emoji must be"),
+        (_cues(_COFFEE.replace("☕", "1")), "emoji must be"),
+        (_cues(_COFFEE.replace('"☕"', "1")), "emoji must be"),
+        (_cues('emoji = "☕"\nwords = []\n'), "words must be"),
+        (_cues('emoji = "☕"\nwords = "Kaffee"\n'), "words must be"),
+        (_cues('emoji = "☕"\nwords = [""]\n'), "words must be"),
+        (_cues('emoji = "☕"\nwords = [1]\n'), "words must be"),
+        (_cues('emoji = "☕"\nwords = ["der Kaffee"]\n'), "words must be"),
+        (_cues('emoji = "☕"\nwords = ["Kaffee-"]\n'), "words must be"),
+        (_cues('emoji = "☕"\nwords = ["Kaffee", "Kaffee"]\n'), "cue 1: words lists a word more than once"),
+        (_cues(_COFFEE, 'emoji = "🍵"\nwords = ["Kaffees"]\n'), "cue 2: word 'Kaffees' is already listed"),
+    ],
+)
+def test_parse_cues_invalid_file_raises(text: str, problem: str) -> None:
+    with pytest.raises(CueError, match=problem) as raised:
+        parse_cues(text, source="cues.toml")
+    assert "cues.toml" in str(raised.value)
 
 
 # endregion

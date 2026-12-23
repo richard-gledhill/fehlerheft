@@ -96,7 +96,7 @@ editing the categories and scenarios):
 ```bash
 uv run fehlerheft config                      # the effective settings and where the files are
 uv run fehlerheft config --init [--languages] # write a commented config.toml; --languages also copies the
-                                              # category, scenario and voice files so you can edit them
+                                              # category, scenario, voice and cue files so you can edit them
 ```
 
 Settings come from `config.toml` in your user config folder (`fehlerheft config` prints the path), overridden by
@@ -163,7 +163,8 @@ default command that starts the server) and `tts_start_timeout_s` settings are i
 Once the voice is running, each partner reply is spoken (the opening line starts by itself a moment after
 "Start speaking"; "Replay" plays a reply again and stops other audio). The conversation page has a "Playback speed"
 slider (0.5 to 1.5, remembered; 0.8 until you change it), "Repeat more slowly", "Say it more simply" (spoken as well
-as shown), "Explain in English" (text only) and a "Show partner text" switch to turn off for listening practice.
+as shown), "Explain in English" (text only), a "Show partner text" switch to turn off for listening practice and a
+"Word pictures" switch (off at first) that shows an emoji after common nouns.
 
 Check your local setup:
 

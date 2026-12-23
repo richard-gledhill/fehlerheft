@@ -34,6 +34,10 @@
       <span>Show partner text</span>
       <input type="checkbox" class="switch" role="switch" id="toggle-partner-text" checked autocomplete="off">
     </label>
+    <label class="switch-row" for="toggle-cues">
+      <span>Word pictures<span class="hint">A small picture after some nouns.</span></span>
+      <input type="checkbox" class="switch" role="switch" id="toggle-cues" autocomplete="off">
+    </label>
     {% if session.status == 'active' %}
     <label class="switch-row" for="recasts-switch">
       <span>Recasts<span class="hint">The partner repeats your sentence back correctly.</span></span>

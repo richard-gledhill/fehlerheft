@@ -211,6 +211,15 @@ def test_init_config_languages_copies_voices_file(tmp_path: Path) -> None:
     assert copy.read_text(encoding="utf-8") == packaged.read_text(encoding="utf-8")
 
 
+def test_init_config_languages_copies_cues_file(tmp_path: Path) -> None:
+    written = init_config(load_settings(tmp_path), languages=True)
+
+    copy = tmp_path / "languages" / "de" / "cues.toml"
+    packaged = Path(config.__file__).parent / "languages" / "de" / "cues.toml"
+    assert copy in written
+    assert copy.read_text(encoding="utf-8") == packaged.read_text(encoding="utf-8")
+
+
 def test_init_config_template_ignores_environment_variables(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FEHLERHEFT_LIVE_MODEL", "from-env")
     monkeypatch.setenv("FEHLERHEFT_OLLAMA_URL", "http://127.0.0.1:9")
