@@ -1,7 +1,7 @@
 {# Everything that changes with a turn. ptt.js replaces this whole element with the server's fragment, so composer
    state, retry, Timing, notices and help all live in here; the header and the side panel do not. #}
 {% from "_icons.html" import icon %}
-{% from "_player.html" import player, progress %}
+{% from "_player.html" import player, progress, fallback %}
 {% set active = session.status == 'active' %}
 {% macro messages() %}
 {% if error %}<p role="alert" class="error">{{ error }}</p>{% endif %}
@@ -71,6 +71,7 @@
            src="{{ url_for('turn_audio', turn_id=help_audio[0]) }}?variant={{ help_audio[1] }}"></audio>
     {{ progress('audio-help') }}
     {{ player('audio-help', 'Replay') }}
+    {% if request.headers.get('hx-request') != 'true' %}{{ fallback(url_for('turn_audio', turn_id=help_audio[0]) ~ '?variant=' ~ help_audio[1]) }}{% endif %}
     {% endif %}
   </div>
   {% endif %}

@@ -1259,7 +1259,7 @@ def test_session_page_audio_buttons_name_their_audio(rig: Rig) -> None:
     assert len(ids) == 3
     assert re.findall(r'class="replay" data-audio="([\w-]+)"', page) == ids
     assert "My recording" in page
-    assert " controls" not in page
+    assert " controls" not in re.sub(r"<noscript>.*?</noscript>", "", page)  # the players ptt.js drives
 
 
 def test_conversation_fragment_keeps_side_panel_out(rig: Rig) -> None:
@@ -1282,6 +1282,208 @@ def test_edit_turn_while_active_keeps_form_open(rig: Rig, text: str, shown: str)
 
     assert '<details class="fix" open>' in response.text
     assert shown in response.text
+
+
+# endregion
+
+# region Turn errors
+
+
+@pytest.mark.parametrize("failure", ["too long", "not heard", "model", "help"])
+def test_conversation_error_shows_once_outside_turns(rig: Rig, failure: str) -> None:
+    session_id = _start(rig)
+    for text in ("Hallo", "Ein Kaffee"):
+        rig.model.queue(ANSWER)
+        rig.client.post(f"/sessions/{session_id}/turns", data={"text": text}, headers=HTMX)
+    url = f"/sessions/{session_id}"
+    if failure == "too long":
+        response = rig.client.post(f"{url}/turns", data={"text": "x" * (MAX_TURN_CHARS + 1)}, headers=HTMX)
+        message = "That is too long"
+    elif failure == "not heard":
+        rig.transcriber.replies.append("")
+        response = _speak(rig, session_id)
+        message = "Nothing was heard"
+    elif failure == "model":
+        rig.model.queue(ModelError("down"))
+        response = rig.client.post(f"{url}/turns", data={"text": "Noch einer"}, headers=HTMX)
+        message = "The partner could not answer"
+    else:
+        rig.model.queue(ModelError("down"))
+        response = rig.client.post(f"{url}/help/explain", headers=HTMX)
+        message = "The help could not be written"
+
+    assert response.text.count(message) == 1
+    assert response.text.count('role="alert"') == 1
+    assert '<details class="fix">' in response.text
+    assert '<details class="fix" open>' not in response.text
+
+
+def test_edit_turn_error_stays_in_its_own_turn(rig: Rig) -> None:
+    session_id = _start(rig)
+    turn = rig.store.add_turn(session_id, role="learner", text="Hallo")
+
+    response = rig.client.patch(f"/turns/{turn.id}", data={"text": ""}, headers=HTMX)
+
+    assert response.text.lstrip().startswith(f'<li id="turn-{turn.id}"')
+    assert response.text.count("Write something first.") == 1
+
+
+# endregion
+
+# region Page hooks
+
+
+def test_session_page_audio_carries_script_hooks(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.transcriber.replies.append(HEARD)
+    rig.model.queue(ANSWER)
+    page = _speak(rig, session_id).text
+    opening, learner, reply = rig.store.list_turns(session_id)
+
+    assert f'<li id="turn-{reply.id}" class="turn partner' in page
+    assert f'data-audio="audio-turn-{learner.id}" data-label="My recording"' in page
+    assert page.count('data-label="Replay"') == 2
+    assert page.count('<span class="replay-label">') == 3
+    for partner in (opening, reply):
+        assert f'data-progress="audio-turn-{partner.id}"' in page
+        assert f'<audio id="audio-turn-{partner.id}" class="reply"' in page
+    assert f'data-progress="audio-turn-{learner.id}"' not in page
+    for hook in ('class="progress-now"', "<progress", 'class="progress-total"'):
+        assert page.count(hook) == 2, hook
+    assert f'data-autoplay="true" data-timing-url="{LOCAL}/turns/{reply.id}/timing"' in page
+    assert page.count("data-timing-url") == 1
+
+
+def test_help_audio_carries_script_hooks(rig: Rig) -> None:
+    session_id = _start(rig)
+
+    page = rig.client.post(f"/sessions/{session_id}/help/slower", headers=HTMX).text
+
+    assert '<audio id="audio-help" class="reply"' in page
+    assert 'data-progress="audio-help"' in page
+    assert 'data-audio="audio-help" data-label="Replay"' in page
+
+
+def test_session_page_carries_composer_and_panel_hooks(rig: Rig) -> None:
+    session_id = _start(rig)
+
+    page = rig.client.get(f"/sessions/{session_id}").text
+
+    for hook in ("ptt-indicator", "ptt-sending", "playback-speed-value", "conversation-end"):
+        assert f'id="{hook}"' in page, hook
+    assert '<div id="conversation-end" data-scroll-on-load>' in page
+    assert f'data-url="{LOCAL}/profile/playback-speed"' in page
+    assert f'data-url="{LOCAL}/profile/recasts"' in page
+
+
+def _recasts_tag(page: str) -> str:
+    return page.split('id="recasts-switch"')[1].split(">")[0]
+
+
+def test_recasts_switch_shows_saved_setting(rig: Rig) -> None:
+    session_id = _start(rig)
+    assert " checked" in _recasts_tag(rig.client.get(f"/sessions/{session_id}").text)
+
+    rig.client.post("/profile/recasts", data={"recasts": "false"}, headers=ORIGIN)
+
+    assert " checked" not in _recasts_tag(rig.client.get(f"/sessions/{session_id}").text)
+
+
+@pytest.mark.parametrize("status", ["active", "ended", "review_failed", "reviewing", "reviewed"])
+def test_session_page_status_links_matching_actions(rig: Rig, status: str) -> None:
+    session_id = _start(rig)
+    _status(rig, session_id, status)
+    url = f"{LOCAL}/sessions/{session_id}"
+
+    page = rig.client.get(f"/sessions/{session_id}").text
+
+    assert (f'action="{url}/end"' in page) is (status == "active")
+    assert (f'action="{url}/review"' in page) is (status in ("ended", "review_failed"))
+    assert (f'hx-post="{url}/review"' in page) is (status in ("ended", "review_failed"))
+    assert (f'href="{url}/review">See the review' in page) is (status in ("reviewing", "reviewed"))
+
+
+@pytest.mark.parametrize("status", ["active", "ended"])
+def test_session_page_edit_form_holds_text_and_target(rig: Rig, status: str) -> None:
+    session_id = _start(rig)
+    turn = rig.store.add_turn(session_id, role="learner", text="Ich bin da")
+    _status(rig, session_id, status)
+
+    page = rig.client.get(f"/sessions/{session_id}").text
+
+    assert f'hx-target="#turn-{turn.id}"' in page
+    assert re.search(rf'<textarea id="edit-{turn.id}"[^>]*>Ich bin da</textarea>', page)
+    assert ('<span lang="de">Ich bin da</span>' in page) is (status == "active")
+
+
+def test_add_turn_rejected_draft_returns_in_field(rig: Rig) -> None:
+    session_id = _start(rig)
+    draft = "y" * (MAX_TURN_CHARS + 1)
+
+    response = rig.client.post(f"/sessions/{session_id}/turns", data={"text": draft}, headers=HTMX)
+
+    assert f'name="text" value="{draft}"' in response.text
+
+
+def test_ended_conversation_shows_error_and_notice(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.synthesizer.queue(ModelError("voice down"))
+    rig.synthesizer.on_call = lambda _text, _scale: rig.store.end_session(session_id)
+    rig.model.queue(ANSWER)
+
+    notice = rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Hallo"}, headers=HTMX)
+
+    assert "Start review" in notice.text
+    assert "The voice is not available: voice down" in notice.text
+
+    rig.synthesizer.on_call = None
+    other = _start(rig)
+    rig.model.queue(ANSWER)
+    rig.model.before_reply = lambda: rig.store.end_session(other)
+
+    error = rig.client.post(f"/sessions/{other}/turns", data={"text": "Hallo"}, headers=HTMX)
+
+    assert "Start review" in error.text
+    assert "takes no new turns" in error.text
+
+
+@pytest.mark.parametrize(
+    ("keep", "sentence"),
+    [(True, "Your recordings are kept on it."), (False, "Your recordings are deleted when the review starts.")],
+)
+def test_side_panel_privacy_note_follows_keep_setting(rig: Rig, keep: bool, sentence: str) -> None:
+    session_id = _start(rig)
+    rig.store.update_profile(keep_audio=keep)
+
+    assert sentence in rig.client.get(f"/sessions/{session_id}").text
+
+
+# endregion
+
+# region Without JavaScript
+
+
+def test_session_page_without_script_can_play_audio(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.transcriber.replies.append(HEARD)
+    rig.model.queue(ANSWER)
+    fragment = _speak(rig, session_id).text
+    turns = rig.store.list_turns(session_id)
+
+    page = rig.client.get(f"/sessions/{session_id}").text
+
+    for turn in turns:
+        source = f"{LOCAL}/turns/{turn.id}/audio"
+        assert f'<noscript><audio controls preload="none" src="{source}"></audio></noscript>' in page
+    assert "<noscript" not in fragment  # HTMX parses a fragment as if scripts were off, which would add players
+
+
+def test_help_audio_without_script_can_play(rig: Rig) -> None:
+    session_id = _start(rig)
+
+    page = rig.client.post(f"/sessions/{session_id}/help/slower", headers=ORIGIN).text
+
+    assert re.search(r'<noscript><audio controls preload="none" src="[^"]+variant=slow"></audio></noscript>', page)
 
 
 # endregion

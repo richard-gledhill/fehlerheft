@@ -161,7 +161,7 @@ def edit_turn(request: Request, turn_id: int, text: Annotated[str, Form()] = "")
         return render(
             request,
             "_turn.html",
-            {"turn": turn, "editable": editable, "active": active, "error": problem},
+            {"turn": turn, "editable": editable, "active": active, "turn_error": problem},
             422,
             headers=FRAGMENT_HEADER,
         )
@@ -169,7 +169,11 @@ def edit_turn(request: Request, turn_id: int, text: Annotated[str, Form()] = "")
         updated = store.edit_turn_text(turn_id, cleaned)
     except ConflictError as error:
         return render(
-            request, "_turn.html", {"turn": turn, "editable": False, "error": str(error)}, 409, headers=FRAGMENT_HEADER
+            request,
+            "_turn.html",
+            {"turn": turn, "editable": False, "turn_error": str(error)},
+            409,
+            headers=FRAGMENT_HEADER,
         )
     return render(request, "_turn.html", {"turn": updated, "editable": True, "active": active, "saved": True})
 

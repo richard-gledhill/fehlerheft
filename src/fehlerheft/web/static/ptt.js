@@ -38,20 +38,23 @@
     return "";
   }
 
-  function setRecording(on) {
+  // Recording and sending are states of this script, not of the elements: a swap brings new ones, which get them again.
+  function showComposerState() {
+    var recording = state !== null;
     var b = button();
-    if (!b) { return; }
-    b.setAttribute("aria-pressed", on ? "true" : "false");
+    if (b) {
+      b.setAttribute("aria-pressed", recording ? "true" : "false");
+      b.disabled = uploading;
+    }
     var indicator = document.getElementById("ptt-indicator");
-    if (indicator) { indicator.hidden = !on; }
+    if (indicator) { indicator.hidden = !recording; }
+    var sending = document.getElementById("ptt-sending");
+    if (sending) { sending.hidden = !uploading; }
   }
 
   function setBusy(on) {
     uploading = on;
-    var b = button();
-    if (b) { b.disabled = on; }
-    var sending = document.getElementById("ptt-sending");
-    if (sending) { sending.hidden = !on; }
+    showComposerState();
   }
 
   function start() {
@@ -69,7 +72,7 @@
     clearMessage();
     var pending = { cancelled: false, startedAt: performance.now() };
     state = pending;
-    setRecording(true);
+    showComposerState();
     navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
       if (pending.cancelled) { stopTracks(stream); return; }
       var recorder = mimeType ? new MediaRecorder(stream, { mimeType: mimeType }) : new MediaRecorder(stream);
@@ -87,7 +90,7 @@
       pending.timer = window.setTimeout(stop, seconds * 1000);
     }).catch(function (error) {
       if (state === pending) { state = null; }
-      setRecording(false);
+      showComposerState();
       if (error && (error.name === "NotAllowedError" || error.name === "SecurityError")) {
         say("The microphone is blocked. Allow it for this page in the browser, or type your turn.");
       } else {
@@ -103,12 +106,12 @@
     if (!pending.recorder) { // the microphone prompt is still open: cancel when it answers
       pending.cancelled = true;
       state = null;
-      setRecording(false);
+      showComposerState();
       return;
     }
     window.clearTimeout(pending.timer);
     state = null;
-    setRecording(false);
+    showComposerState();
     if (pending.recorder.state !== "inactive") { pending.recorder.stop(); }
   }
 
@@ -166,7 +169,7 @@
     if (retarget) {
       target.innerHTML = html;
     } else {
-      target.outerHTML = html; // the new fragment has a fresh, enabled button
+      target.outerHTML = html; // the new fragment has a fresh button
     }
     var fresh = retarget ? target : document.getElementById("conversation");
     if (window.htmx && fresh) { window.htmx.process(fresh); }
@@ -191,11 +194,26 @@
     return function () { element.removeEventListener("playing", listener); };
   }
 
+  // The speed slider does nothing with Space, so Space keeps recording while it has the focus.
+  function isSlider(element) {
+    return !!element && element.tagName === "INPUT" && element.type === "range";
+  }
+
   function isTextField(element) {
-    if (!element) { return false; }
+    if (!element || isSlider(element)) { return false; }
     var tag = element.tagName;
     return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || element.isContentEditable === true;
   }
+
+  // A control clicked with the pointer gives the focus back, so that Space records again. One reached with the keyboard
+  // keeps it: Space then belongs to that control.
+  var byPointer = false;
+  document.addEventListener("pointerdown", function () { byPointer = true; }, true);
+  document.addEventListener("keydown", function () { byPointer = false; }, true);
+  document.addEventListener("focusin", function (event) { // a click on the switch or on its row's label
+    var control = event.target;
+    if (byPointer && control && control.getAttribute && control.getAttribute("role") === "switch") { control.blur(); }
+  });
 
   document.addEventListener("pointerdown", function (event) {
     var b = button();
@@ -212,7 +230,7 @@
     var b = button();
     if (!b) { return; }
     var active = document.activeElement;
-    if (active && active !== document.body && active !== b) { return; } // Space belongs to the focused control
+    if (active && active !== document.body && active !== b && !isSlider(active)) { return; } // Space is that control's
     event.preventDefault();
     start();
   });
@@ -299,9 +317,14 @@
     buttonsFor(element).forEach(function (b) { b.querySelector(".replay-label").textContent = label; });
   }
 
+  // An element that failed to load is not playing, though the browser may not call it paused.
+  function isPlaying(element) {
+    return !element.paused && !element.ended && !element.error;
+  }
+
   // While an element plays, its button pauses it; otherwise the button plays it from the start again.
   function showPlayback(element) {
-    var playing = !element.paused && !element.ended;
+    var playing = isPlaying(element);
     buttonsFor(element).forEach(function (b) {
       b.classList.toggle("is-playing", playing);
       b.querySelector(".replay-label").textContent = playing ? "Pause" : b.dataset.label;
@@ -323,9 +346,10 @@
   function showProgress(element) {
     var box = document.querySelector('[data-progress="' + element.id + '"]');
     if (!box) { return; }
-    var appears = box.hidden && !(element.ended || (element.paused && !element.currentTime));
+    var idle = element.ended || !!element.error || (element.paused && !element.currentTime);
+    var appears = box.hidden && !idle;
     var following = appears && atNewest(); // the bar makes the bubble taller: stay with the newest turn
-    box.hidden = element.ended || (element.paused && !element.currentTime);
+    box.hidden = idle;
     var known = isFinite(element.duration) && element.duration > 0;
     var bar = box.querySelector("progress");
     var total = box.querySelector(".progress-total");
@@ -344,10 +368,12 @@
     if (!target) { return; }
     var element = document.getElementById(target.dataset.audio);
     if (!element) { return; }
-    if (!element.paused && !element.ended) {
+    if (event.detail > 0) { target.blur(); } // a click, not the keyboard
+    if (isPlaying(element)) {
       element.pause();
     } else {
-      restart(element);
+      if (element.error) { clearMessage(); }
+      restart(element); // loads a failed element again
     }
   });
   ["play", "pause", "ended", "emptied"].forEach(function (name) { // media events do not bubble, so: capture
@@ -355,6 +381,13 @@
       if (event.target && event.target.tagName === "AUDIO") { showPlayback(event.target); }
     }, true);
   });
+  document.addEventListener("error", function (event) {
+    var element = event.target;
+    if (!element || element.tagName !== "AUDIO") { return; }
+    var wanted = !element.paused; // a file that fails while it is only preloaded waits until someone asks for it
+    showPlayback(element);
+    if (wanted) { say("That audio could not be played. Is Fehlerheft still running?"); }
+  }, true);
   ["timeupdate", "durationchange"].forEach(function (name) {
     document.addEventListener(name, function (event) {
       if (event.target && event.target.tagName === "AUDIO") { showProgress(event.target); }
@@ -376,15 +409,22 @@
   document.addEventListener("change", function (event) {
     var toggle = event.target;
     if (!toggle || toggle.id !== "recasts-switch") { return; }
+    var sent = toggle.checked;
+    var keyboard = !byPointer && document.activeElement === toggle;
     var body = new URLSearchParams();
-    body.append("recasts", toggle.checked ? "true" : "false");
-    var failed = function () {
-      toggle.checked = !toggle.checked;
-      say("The recasts setting could not be saved.");
+    body.append("recasts", sent ? "true" : "false");
+    var done = function (saved) {
+      toggle.disabled = false;
+      if (keyboard && document.activeElement === document.body) { toggle.focus(); } // disabling it took the focus
+      if (!saved) {
+        toggle.checked = !sent;
+        say("The recasts setting could not be saved.");
+      }
     };
+    toggle.disabled = true; // one save at a time, or an older answer could undo a newer choice
     fetch(toggle.dataset.url, { method: "POST", body: body, credentials: "same-origin" }).then(function (response) {
-      if (!response.ok) { failed(); }
-    }).catch(failed);
+      done(response.ok);
+    }).catch(function () { done(false); });
   });
   document.addEventListener("change", function (event) {
     var slider = event.target;
@@ -432,6 +472,7 @@
     if (turn) { turn.classList.add("text-shown"); }
   });
   document.addEventListener("htmx:afterSwap", applyTextToggle);
+  document.addEventListener("htmx:afterSwap", showComposerState);
   document.addEventListener("DOMContentLoaded", applyTextToggle);
   if (document.readyState !== "loading") { applyTextToggle(); }
   document.addEventListener("htmx:afterSwap", prepareReplies);

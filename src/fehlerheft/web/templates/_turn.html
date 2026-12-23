@@ -1,7 +1,9 @@
 {# One turn as a chat bubble. ``editable``: the text may still be corrected (FR2); ``active``: the session is still
-   running, so the edit form waits behind "Fix transcript" instead of being the bubble itself. #}
+   running, so the edit form waits behind "Fix transcript" instead of being the bubble itself. ``turn_error``: why an edit
+   of this turn was refused; not ``error``, which the conversation around it uses for its own message. #}
 {% from "_icons.html" import icon %}
-{% from "_player.html" import player, progress %}
+{% from "_player.html" import player, progress, fallback %}
+{% set scriptless = request.headers.get('hx-request') != 'true' %}
 {% set learner = turn.role == 'learner' %}
 {% macro edit_form() %}
 <form class="edit-form" hx-patch="{{ url_for('edit_turn', turn_id=turn.id) }}" hx-target="#turn-{{ turn.id }}" hx-swap="outerHTML">
@@ -10,7 +12,7 @@
   <div class="edit-actions">
     <button type="submit" class="btn">Save</button>
     {% if saved %}<span role="status">Saved.</span>{% endif %}
-    {% if error %}<span role="alert" class="error">{{ error }}</span>{% endif %}
+    {% if turn_error %}<span role="alert" class="error">{{ turn_error }}</span>{% endif %}
   </div>
 </form>
 {% endmacro %}
@@ -36,21 +38,23 @@
       {% if learner and turn.input_mode == 'voice' and turn.audio_path %}
       <audio id="audio-turn-{{ turn.id }}" preload="none" src="{{ url_for('turn_audio', turn_id=turn.id) }}"></audio>
       {{ player('audio-turn-%d' % turn.id, 'My recording') }}
+      {% if scriptless %}{{ fallback(url_for('turn_audio', turn_id=turn.id)) }}{% endif %}
       {% endif %}
       {% if not learner %}
       {% if turn.audio_path %}
       <audio id="audio-turn-{{ turn.id }}" class="reply" preload="auto" src="{{ url_for('turn_audio', turn_id=turn.id) }}"{% if autoplay_turn == turn.id %} data-autoplay="true" data-timing-url="{{ url_for('turn_timing', turn_id=turn.id) }}"{% if turn.idx == 0 %} data-autoplay-delay="700"{% endif %}{% endif %}></audio>
       {{ player('audio-turn-%d' % turn.id, 'Replay') }}
+      {% if scriptless %}{{ fallback(url_for('turn_audio', turn_id=turn.id)) }}{% endif %}
       {% endif %}
       <button type="button" class="show-text">Show text</button>
       {% endif %}
       {% if learner and editable and active %}
-      <details class="fix"{% if error or saved %} open{% endif %}>
+      <details class="fix"{% if turn_error or saved %} open{% endif %}>
         <summary>{{ icon('pencil') }}Fix transcript</summary>
         {{ edit_form() }}
       </details>
       {% endif %}
     </div>
-    {% if error and not (learner and editable) %}<p role="alert" class="error">{{ error }}</p>{% endif %}
+    {% if turn_error and not (learner and editable) %}<p role="alert" class="error">{{ turn_error }}</p>{% endif %}
   </div>
 </li>
