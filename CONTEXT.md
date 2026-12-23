@@ -81,7 +81,7 @@ A broad kind of error, such as word order, case, article and gender, verb conjug
 _Avoid_: Type, tag, topic
 
 **Pattern**:
-A recurring kind of mistake within a category (for example choosing `haben` instead of `sein` for movement verbs in the Perfekt), counted across sessions and marked mastered when the learner gets it right often enough.
+A recurring kind of mistake within a category (for example choosing `haben` instead of `sein` for movement verbs in the Perfekt), counted across sessions and marked mastered when the learner gets it right often enough. A vocabulary pattern is about one word or phrase; a whole category is never a pattern.
 _Avoid_: Rule, weakness, error type
 
 **Recurring**:
