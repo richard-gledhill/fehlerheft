@@ -30,6 +30,8 @@ def wheel_names(tmp_path_factory: pytest.TempPathFactory) -> set[str]:
 @pytest.mark.parametrize(
     "data_file",
     [
+        "fehlerheft/languages/de/corrections.toml",
+        "fehlerheft/languages/de/benchmark_baseline.toml",
         "fehlerheft/languages/de/categories.toml",
         "fehlerheft/languages/de/scenarios.toml",
         "fehlerheft/languages/de/voices.toml",

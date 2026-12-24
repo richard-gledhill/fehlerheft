@@ -1,6 +1,6 @@
 """Tests for the doctor checks.
 
-Covers: FR1, FR7, NFR2, NFR4, NFR7
+Covers: FR1, FR7, FR7.4, NFR2, NFR4, NFR7
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ _GPU_NAMES = [
     "CUDA devices",
     "CUDA runtime DLLs",
     f"Whisper model {DEFAULT_WHISPER_MODEL}",
+    "Benchmark recordings",
     "Piper voice file",
 ]
 _PIPER_NAMES = ["Piper tool"]
@@ -513,6 +514,29 @@ def test_check_offered_voices_bad_file_warns(tmp_path: Path) -> None:
 
 # endregion
 
+# region check_benchmark_recordings
+
+
+def test_check_benchmark_recordings_none_says_where(tmp_path: Path) -> None:
+    result = doctor.check_benchmark_recordings(tmp_path / "recordings")
+
+    assert result.status is Status.OK
+    assert str(tmp_path / "recordings") in result.detail
+    assert result.detail.startswith("none")
+
+
+def test_check_benchmark_recordings_present_counts_them(tmp_path: Path) -> None:
+    (tmp_path / "01.wav").write_bytes(b"")
+    (tmp_path / "01.txt").write_text("Ich [habe] Hunger.", encoding="utf-8")
+
+    result = doctor.check_benchmark_recordings(tmp_path)
+
+    assert result.status is Status.OK
+    assert "1 private recording" in result.detail
+
+
+# endregion
+
 # region run_checks
 
 
@@ -636,6 +660,7 @@ def test_doctor_tts_options_default_from_settings(monkeypatch: pytest.MonkeyPatc
     assert seen[0][3] == tmp_path / "vx" / "v1.onnx"
     assert isinstance(seen[0][5], config.Settings)  # the offered voices are reported for these settings
     assert seen[0][5].tts_voice == "v1"
+    assert seen[0][6] == seen[0][5].data_dir / "eval" / "recordings"
 
 
 # endregion

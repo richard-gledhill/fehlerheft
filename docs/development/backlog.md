@@ -23,25 +23,10 @@ gets a requirement and a plan only when the owner picks it up.
 
 ## Repeatable model benchmark
 
-**Source:** owner (2026-12-20). **Tracked in:** [#21](https://github.com/richard-gledhill/fehlerheft/issues/21) (`rfc`).
+**Source:** owner (2026-12-20). `fehlerheft benchmark` is built ([RFC-005](rfcs/RFC-005-model-benchmark.md)). Left out:
 
-Make the Phase 0 model evaluation repeatable, so a new LLM or Whisper model can be compared like for like with
-today's choice (ADR-005). Keep the evaluation recordings in a private `eval/` folder in the user data folder (not in
-git: the repo is public and the recordings are the owner's voice), and add a `fehlerheft benchmark --model …`
-command that runs the existing eval commands on that set and shows each candidate beside the ADR-005 baseline, with
-pass or fail against NFR3 to NFR6.
-
-**What it touches:**
-
-- **Scope:** no PRD requirement covers re-evaluation after release; it needs a new one, or an addition to FR7.1.
-  Open question: a learner-facing command, or a documented developer workflow.
-- **Data:** the 23-mistake recordings exist only in an ad hoc folder on the owner's PC; Phase 0 and Phase 1 figures
-  are prose in `plan/archive/2026-12-mvp/todo.md` and raw output in `.temp/`. A baseline needs a machine-readable results file.
-- **Reuse:** a thin layer over `eval_stt`, `eval_live` and `eval_corrections`. By the deletion test it earns its
-  place only through the kept set, the baseline and the NFR verdict. Kept learner recordings (audio plus the
-  corrected final text) could grow the set.
-- **Privacy (NFR1):** recordings and results stay on the learner's machine.
-- **Judgement:** matched precision from `eval-corrections` still needs a human read of the unmatched rows.
+- an **export of kept learner turns** (audio plus the corrected final text) into the private recordings folder, with
+  the brackets added by hand.
 
 ## Deferred from the desktop UI redesign
 

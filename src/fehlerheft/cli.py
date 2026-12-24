@@ -11,8 +11,9 @@ import logging
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import TextIO
 
-from fehlerheft import config, doctor, eval_corrections, eval_live, eval_stt, services, store, web
+from fehlerheft import benchmark, config, doctor, eval_corrections, eval_live, eval_stt, services, store, web
 from fehlerheft.models import FasterWhisperTranscriber, Think
 
 _THINK_CHOICES = ("off", "on", "low", "medium", "high")
@@ -106,6 +107,7 @@ def _run_doctor(args: argparse.Namespace) -> int:
             args.voice_file or doctor.default_voice_file(settings),
             lambda: services.tts_command(settings, services.uv_tool_dir()),
             settings,
+            benchmark.recordings_dir(settings),
         )
     print(doctor.format_report(results))
     return 1 if doctor.has_failure(results) else 0
@@ -164,7 +166,7 @@ def _add_eval_corrections(sub: argparse._SubParsersAction[argparse.ArgumentParse
         "--data",
         type=Path,
         default=eval_corrections.DEFAULT_DATA_PATH,
-        help="evaluation set, resolved from the current directory (default: %(default)s)",
+        help="evaluation set (default: the one in the package)",
     )
     p.add_argument(
         "--model", action="append", default=[], help="Ollama model to test (repeatable; default: the review model)"
@@ -188,7 +190,7 @@ def _run_eval_corrections(args: argparse.Namespace) -> int:
     try:
         data = eval_corrections.load_eval_sentences(args.data)
     except eval_corrections.EvalDataError as exc:
-        print(f"{exc} Run from the repository root or pass --data PATH.", file=sys.stderr)
+        print(f"{exc} Check the --data PATH.", file=sys.stderr)
         return 2
     settings = _settings()
     report = eval_corrections.evaluate(
@@ -204,6 +206,65 @@ def _run_eval_corrections(args: argparse.Namespace) -> int:
     if args.json is not None:
         args.json.write_text(eval_corrections.to_json(report), encoding="utf-8")
     return 0 if report.has_results else 1
+
+
+def _add_benchmark(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    p = sub.add_parser("benchmark", help="compare local models with the default ones on the same inputs")
+    p.add_argument(
+        "--model",
+        action="append",
+        default=[],
+        help="Ollama model to test (repeatable; default: the configured live and review models)",
+    )
+    p.add_argument(
+        "--whisper-model",
+        action="append",
+        default=[],
+        help="Whisper model to test (repeatable; default: from config)",
+    )
+    p.add_argument("--role", choices=benchmark.ROLES, default="both", help="which models (default: %(default)s)")
+    p.add_argument(
+        "--recordings",
+        type=Path,
+        default=None,
+        metavar="FOLDER",
+        help="your own NN.<audio> and NN.txt pairs (default: eval/recordings in the data folder, if any)",
+    )
+    p.add_argument(
+        "--ollama-url", default=None, type=_local_url, help="Ollama base URL on this computer (default: from config)"
+    )
+    _add_think(p)
+    p.set_defaults(func=_run_benchmark)
+
+
+def _run_benchmark(args: argparse.Namespace) -> int:
+    settings = _settings()
+    options = benchmark.Options(args.model, args.whisper_model, args.role, args.recordings)
+    try:
+        report = benchmark.run(
+            settings,
+            options,
+            ollama_url=args.ollama_url or settings.ollama_url,
+            think=_think_value(args.think, settings.think),
+        )
+    except (benchmark.BenchmarkError, eval_corrections.EvalDataError) as exc:
+        _print(str(exc), file=sys.stderr)
+        return 2
+    _print(benchmark.format_markdown(report, unmatched=False))
+    try:
+        markdown, data = benchmark.write_results(report, benchmark.results_dir(settings))
+    except OSError as exc:
+        _print(f"Could not write the results: {exc}", file=sys.stderr)
+        return 1
+    _print(f"Results written to {markdown} and {data.name}")
+    return 0 if report.complete else 1
+
+
+def _print(text: str, file: TextIO | None = None) -> None:
+    """Print, replacing what the console's code page cannot show (a redirected Windows console may not do umlauts)."""
+    stream = file or sys.stdout
+    encoding = stream.encoding or "utf-8"
+    print(text.encode(encoding, "replace").decode(encoding), file=stream)
 
 
 def _add_config(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -257,6 +318,7 @@ _COMMANDS: list[Callable[[argparse._SubParsersAction[argparse.ArgumentParser]], 
     _add_eval_stt,
     _add_eval_live,
     _add_eval_corrections,
+    _add_benchmark,
     _add_config,
     _add_serve,
 ]

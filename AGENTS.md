@@ -112,6 +112,7 @@ make docs       # mkdocs serve
 make docs-test  # mkdocs build -s (fails on any warning)
 make build      # build the sdist and wheel into dist/
 uv run fehlerheft doctor   # check the local setup (Ollama, TTS server, disk); see README Usage
+uv run fehlerheft benchmark   # compare local models with the default ones (needs Ollama and a GPU; see README Usage)
 ```
 
 Single test / narrower run:
@@ -214,6 +215,9 @@ Exist now (the MVP's Phases 0 to 2, and the work since):
   `web.in_flight` (keeps Redo and deletion apart from unfinished requests). Scripts in `static/`:
   `ptt.js` (push-to-talk and playback), `patterns.js` (filter and search) and `theme.js`.
 - **`eval_stt`, `eval_corrections`, `eval_live`**: the Phase 0 spike commands.
+- **`benchmark`**: `fehlerheft benchmark` (FR7.4, RFC-005): runs those three `evaluate` functions on synthetic speech
+  made by Piper from `languages/de/corrections.toml` and on the learner's private recordings, adds the figures of
+  `languages/de/benchmark_baseline.toml` and verdicts against NFR3 to NFR6, and writes `eval/results/` in the data folder.
 
 - **`services`**: starts, checks and stops the Piper server process tree (`tts_command`, `start_tts`, `TtsServer`: a
   Windows job object and a pid file for stale servers), and `Handover` unloads and loads Ollama models and Whisper so

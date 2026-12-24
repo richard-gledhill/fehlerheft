@@ -443,6 +443,8 @@ Python version and platform (NFR7), Ollama reachable and each `--model` pulled, 
 `uv tool install "piper-tts[http]"`), the TTS server reachable (a warning only, since `serve` will start it), free
 disk space in the user data folder, CUDA and its DLLs, the Whisper model, and the Piper voice file of `tts_voice` (the
 fix is the download command into `voice_dir`, see [Install Piper and the Thorsten voice](#install-piper-and-the-thorsten-voice)).
+It also says whether there are [private benchmark recordings](#compare-models-with-benchmark), and where they would go
+(information only).
 The other [offered voices](#choose-the-partners-voice) are listed too: a missing one, or one that needs a newer Piper,
 is shown as `[INFO]` with what to run, and never fails the check.
 `--model` may be repeated; `--ollama-url` defaults to the configured `ollama_url` (normally
@@ -505,9 +507,8 @@ uv run fehlerheft eval-corrections --model NAME [--model NAME2 ...] [--data PATH
 ```
 
 Runs the review over the German evaluation set and reports how good the corrections are and how long they take. The
-set is not part of the installed package, so `--data` defaults to `tests/data/corrections_de.toml` **resolved from the
-current directory**: run the command from the repository root, or pass `--data`. If the file is missing the command
-says so and exits with code 2.
+set ships in the package (`languages/de/corrections.toml`), so the command works from any folder; `--data PATH` uses
+another file instead. If the file cannot be read the command says so and exits with code 2.
 
 A suggestion counts as *matched* when its corrected span equals an accepted corrected span of an expected mistake in
 that sentence (case, extra spaces and trailing punctuation are ignored), or when its corrected sentence equals an
@@ -525,6 +526,63 @@ measurement). Each model is unloaded before the next one starts.
 to corrected, category, explanation) and a blank "Right? (y/n)" column for you to fill in; the right ones raise the real
 precision. `--json PATH` writes the same numbers as JSON. The exit code is non-zero only when no model reviewed a
 single sentence. `--think` is as for `eval-live`.
+
+### Compare models with `benchmark`
+
+```bash
+uv run fehlerheft benchmark [--model NAME]... [--whisper-model NAME]... [--role live|review|both] [--recordings FOLDER] [--ollama-url URL] [--think off|on|low|medium|high]
+```
+
+Measures language and Whisper models on your computer with the same inputs each time, and shows them beside the default
+models as measured on the reference computer. **Close Fehlerheft first**: a running app shares the GPU and spoils the
+memory and time figures. A run takes several minutes; a line per stage shows where it is.
+
+```bash
+uv run fehlerheft benchmark                                             # the configured models
+uv run fehlerheft benchmark --role live --model gemma4:12b --model qwen3.5:9b
+uv run fehlerheft benchmark --role review --model gemma4:26b
+uv run fehlerheft benchmark --whisper-model large-v3-turbo --whisper-model small --role live
+```
+
+Without `--model` it measures the configured `live_model` and `review_model`; with `--model`, the named models are used
+for each role that `--role` selects. Pull Ollama models first. A Whisper model that is not on your computer yet is
+downloaded the first time, as usual.
+
+What it measures:
+
+- **Speech-to-text** (as `eval-stt`): how many known mistakes survive transcription, the word error rate and the time.
+- **Live models** (as `eval-live`): speech-to-text plus model time, and GPU memory, with the first Whisper model.
+- **Review models** (as `eval-corrections`): matched precision, recall, false positives and the time for 20 turns, on
+  the German correction evaluation set.
+
+Speech is scored on two sets that are never mixed:
+
+- **Synthetic**: Piper speaks each sentence of the evaluation set with your `tts_voice` (sentences with a spelling
+  mistake are left out, as it cannot be heard). The files are kept in `eval/synthetic/<voice>/` in the data folder and
+  only what changed is spoken again. Synthetic speech is much easier to transcribe than a learner's, so these figures
+  compare models but say nothing about real use. Without Piper this set is skipped.
+- **Private**: your own recordings, if there are any. Put `NN.<audio>` and `NN.txt` pairs, the deliberate mistakes in
+  square brackets (the [`eval-stt` format](#measure-speech-to-text-with-eval-stt)), in `eval/recordings/` in the data
+  folder, or pass `--recordings FOLDER`. Live models are then timed on this set. The files are only read and never
+  copied. They are not part of git, so back the folder up yourself. `fehlerheft config` shows the data folder and
+  `fehlerheft doctor` says whether recordings are present.
+
+The verdicts:
+
+| Verdict | Meaning |
+|---|---|
+| NFR3 `pass` / `fail` | Median speech-to-text plus model time is at most 3 s. The voice is not included. |
+| NFR4 `pass` / `fail` | At most 16 GB of GPU memory in use (`nvidia-smi`, so anything else on the GPU counts). |
+| NFR5 `pass` / `fail` | The estimated review of 20 turns takes at most 2 minutes. |
+| NFR6 `pass` / `check` | Matched precision of at least 90% passes. Below it, judge the listed unmatched suggestions: matched precision is only a lower bound. |
+| `not measured` | There was no figure, for example GPU memory without `nvidia-smi`. |
+
+A baseline figure for speech or latency is only shown beside figures from the same set, and the baseline was measured
+with the reference author's own recordings. Times and memory differ on other hardware.
+
+The summary is printed, and written with the unmatched suggestions to `eval/results/<date-time>.md` and `.json` in the
+data folder; file paths in them are reduced to file names. The exit code is 0 if every selected part gave results, 1
+otherwise, and 2 for a bad argument or a `--recordings` folder without usable pairs.
 
 ### Preview the documentation
 

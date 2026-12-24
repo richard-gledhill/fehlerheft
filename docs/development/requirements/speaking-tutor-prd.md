@@ -90,6 +90,7 @@ processing unit (GPU) and its video memory (VRAM), spaced repetition system (SRS
 | FR7.1 | The live conversation and the post-session review should be able to use different LLMs (a fast model for conversation, a stronger and slower model for review). | Should |
 | FR7.2 | The learner could opt in to a cloud LLM provider for the review step only. | Could |
 | FR7.3 | The target language and its mistake categories could be defined as data, so another language can be added without code changes. | Could |
+| FR7.4 | The learner could benchmark other local models on their own computer with a fixed set of inputs, and compare them with the default models against NFR3 to NFR6. | Could |
 | **FR8** | **Pronunciation feedback.** The system could offer read-aloud exercises with sound-level (phoneme) pronunciation feedback. | Could |
 | **FR9** | **Interface.** The system must be used through a web interface served on the learner's own computer and opened in their browser. | Must |
 | **FR10** | **Current topics.** The learner could opt in to conversation topics based on current information: a topic of the day from news written for German learners, and the local weather. | Could |

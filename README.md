@@ -201,11 +201,18 @@ Compare candidate live models: speech-to-text and model time per turn, and GPU m
 uv run fehlerheft eval-live <folder> --model NAME [--model NAME2 ...] [--turns 5] [--think off|on|low|medium|high] [--ollama-url URL] [--json PATH]
 ```
 
-Score candidate review models on the German correction evaluation set (run from the repository root, or pass `--data`;
-see the same guide):
+Score candidate review models on the German correction evaluation set (it ships in the package; `--data` uses another
+file; see the same guide):
 
 ```bash
 uv run fehlerheft eval-corrections --model NAME [--model NAME2 ...] [--data PATH] [--threshold 0.7] [--think off|on|low|medium|high] [--out PATH] [--json PATH]
+```
+
+Compare local models on your own computer against NFR3 to NFR6, beside the default models' figures (close Fehlerheft
+first; see the [guide](https://github.com/richard-gledhill/fehlerheft/blob/main/docs/how-to-use.md#compare-models-with-benchmark)):
+
+```bash
+uv run fehlerheft benchmark [--model NAME]... [--whisper-model NAME]... [--role live|review|both] [--recordings FOLDER] [--ollama-url URL] [--think off|on|low|medium|high]
 ```
 
 Start the app:
