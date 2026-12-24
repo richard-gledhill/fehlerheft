@@ -39,7 +39,7 @@ LOCAL = f"http://127.0.0.1:{PORT}"
 ORIGIN = {"Origin": LOCAL}
 HTMX = {**ORIGIN, "HX-Request": "true"}
 OPENING = "Hallo! Was möchten Sie trinken?"
-ANSWER = "Gern! Mit Milch?"
+ANSWER = "Gern! Sonst noch etwas?"
 WAV = b"RIFF\x00\x00\x00\x00WAVEfmt " + b"\x00" * 32
 HEARD = "Ich mochte einen Kaffee"
 

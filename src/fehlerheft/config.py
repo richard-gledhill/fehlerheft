@@ -43,7 +43,7 @@ LOCAL_HOST: Literal["127.0.0.1"] = "127.0.0.1"
 DEFAULT_TTS_URL = "http://127.0.0.1:5000"
 DEFAULT_TTS_VOICE = "de_DE-thorsten-high"
 _LOOPBACK_HOSTS = ("127.0.0.1", "localhost")
-_LANGUAGE_FILES = ("categories.toml", "scenarios.toml", "voices.toml")
+_LANGUAGE_FILES = ("categories.toml", "scenarios.toml", "voices.toml", "cues.toml")
 _LANGUAGE_PATTERN = re.compile(r"[a-z]{2,3}")
 _BARE_INTEGER = re.compile(r"-?\d+")
 _DURATION_PATTERN = re.compile(r"\d+[smh]")
@@ -308,8 +308,8 @@ def init_config(settings: Settings, *, languages: bool = False) -> list[Path]:
 
     Args:
         settings: Settings naming the config folder and language.
-        languages: Also copy the packaged ``categories.toml``, ``scenarios.toml`` and ``voices.toml`` (those that
-            exist) to the language override folder. A copy no longer follows package updates.
+        languages: Also copy the packaged ``categories.toml``, ``scenarios.toml``, ``voices.toml`` and ``cues.toml``
+            (those that exist) to the language override folder. A copy no longer follows package updates.
 
     Returns:
         The files written, in order; empty when everything already existed.

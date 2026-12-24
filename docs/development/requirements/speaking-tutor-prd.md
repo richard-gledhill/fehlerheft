@@ -71,6 +71,7 @@ processing unit (GPU) and its video memory (VRAM), spaced repetition system (SRS
 | FR1.3 | The learner should be able to choose a topic or role-play scenario, or chat freely. | Should |
 | FR1.4 | The learner should be able to ask for help mid-conversation: repeat more slowly, explain the last reply in English, or show the reply as text. | Should |
 | FR1.5 | The learner should be able to change the playback speed of the partner's speech. | Should |
+| FR1.6 | The learner could turn on visual cues: an emoji beside common concrete nouns in the conversation, from a local list they can edit. Off by default; a cue never replaces the word. | Could |
 | **FR2** | **Transcript fidelity.** The system must show the learner what it heard for each turn, and let them correct the transcript to match what they actually said, before the turn is analysed for mistakes. | Must |
 | FR2.1 | The learner must be able to type a turn instead of speaking it. | Must |
 | FR2.2 | The system should keep each turn's audio for replay during the session and its last edits, then delete it when the review starts unless the learner has turned on keeping it (QU-2). | Should |

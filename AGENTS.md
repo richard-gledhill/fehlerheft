@@ -179,7 +179,8 @@ Exist now (the MVP's Phases 0 to 2, and the work since):
 - **`store`**: the SQLite schema, migrations and all SQL (`review_state` is the one rule for "to review"); nothing
   else writes SQL.
 - **`languages/de`**: data-driven `categories.toml`, `scenarios.toml` (with a `[free_chat]` table) and `voices.toml`
-  (the offered partner voices and their licences), with loaders that take an override folder in the config folder.
+  (the offered partner voices and their licences) and `cues.toml` (emoji for nouns, FR1.6), with loaders that take an
+  override folder in the config folder.
   `languages.LEVELS` is the one list of learner levels.
 - **`models`**: the `ChatModel` and `Transcriber` seam `Protocol`s with `OllamaChatModel` and
   `FasterWhisperTranscriber`, and the `Synthesizer` seam with `HttpSynthesizer` for the Piper server (`synthesize`
@@ -208,7 +209,8 @@ Exist now (the MVP's Phases 0 to 2, and the work since):
   `turn_reviews` serves the conversation, whose turn review route is in `web.sessions`),
   `web.deletion` (the confirmation page, which asks whether to keep the pattern counts, and deleting a session: audio
   first, then `Store.delete_session`),
-  `web.patterns` (the list and one pattern's detail), `web.marking` (where a mistake is in a sentence) and
+  `web.patterns` (the list and one pattern's detail), `web.marking` (where a mistake is in a sentence),
+  `web.cues` (which words of a bubble get an emoji; `render()` hands it to the templates) and
   `web.in_flight` (keeps Redo and deletion apart from unfinished requests). Scripts in `static/`:
   `ptt.js` (push-to-talk and playback), `patterns.js` (filter and search) and `theme.js`.
 - **`eval_stt`, `eval_corrections`, `eval_live`**: the Phase 0 spike commands.
@@ -233,7 +235,7 @@ list.
 defaults. A bad value raises `ConfigError`, which `cli.main` reports. Commands take their service URLs, model names,
 thinking mode and review threshold from `Settings` when the option is left out. `host` is fixed to `127.0.0.1`
 (NFR1). `fehlerheft config` shows the effective settings; `--init [--languages]` writes a commented `config.toml`
-and, with `--languages`, copies `categories.toml`, `scenarios.toml` and `voices.toml` to `languages/<language>/` in
+and, with `--languages`, copies `categories.toml`, `scenarios.toml`, `voices.toml` and `cues.toml` to `languages/<language>/` in
 the config folder, where a file replaces the packaged one of the same name. Models default to `gemma4:12b` for both
 roles (ADR-005). Learner data lives in one SQLite file in the user data folder (`database_path`).
 

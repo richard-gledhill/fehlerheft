@@ -461,36 +461,45 @@
       if (!response.ok) { say("The playback speed could not be saved."); }
     }).catch(function () { say("The playback speed could not be saved."); });
   });
-  // "Show partner text" off (listening practice): the choice is kept in localStorage and applied to the whole page, so
-  // it survives the conversation being swapped. A "Show text" button reveals one reply.
-  var HIDE_KEY = "fehlerheft.hidePartnerText";
+  // A switch that puts a class on the whole page, off (no class) by default. The choice is kept in localStorage, so it
+  // survives the conversation being swapped. ``checkedMeansClass`` says whether a checked switch is the one that sets it.
+  function pageSwitch(id, key, className, checkedMeansClass, changed) {
+    var inMemory = null; // the fallback when localStorage is blocked: the choice lasts until reload
 
-  var hiddenInMemory = null; // the fallback when localStorage is blocked: the choice lasts until reload
+    function classOn() {
+      try {
+        var stored = window.localStorage.getItem(key);
+        if (stored !== null) { return stored === "1"; }
+      } catch (e) { /* storage blocked: use the in-memory choice */ }
+      return inMemory === true;
+    }
 
-  function textHidden() {
-    try {
-      var stored = window.localStorage.getItem(HIDE_KEY);
-      if (stored !== null) { return stored === "1"; }
-    } catch (e) { /* storage blocked: use the in-memory choice */ }
-    return hiddenInMemory === true;
+    function apply() {
+      var on = classOn();
+      document.documentElement.classList.toggle(className, on);
+      var toggle = document.getElementById(id);
+      if (toggle) { toggle.checked = on === checkedMeansClass; }
+    }
+
+    document.addEventListener("change", function (event) {
+      var toggle = event.target;
+      if (!toggle || toggle.id !== id) { return; }
+      var next = toggle.checked === checkedMeansClass;
+      inMemory = next;
+      try { window.localStorage.setItem(key, next ? "1" : "0"); } catch (e) { /* storage blocked: kept in memory */ }
+      document.documentElement.classList.toggle(className, next);
+      if (changed) { changed(); }
+    });
+    return apply;
   }
 
-  function applyTextToggle() {
-    var hidden = textHidden();
-    document.documentElement.classList.toggle("hide-partner-text", hidden);
-    var toggle = document.getElementById("toggle-partner-text");
-    if (toggle) { toggle.checked = !hidden; }
-  }
-
-  document.addEventListener("change", function (event) {
-    var toggle = event.target;
-    if (!toggle || toggle.id !== "toggle-partner-text") { return; }
-    var next = !toggle.checked;
-    hiddenInMemory = next;
-    try { window.localStorage.setItem(HIDE_KEY, next ? "1" : "0"); } catch (e) { /* storage blocked: kept in memory */ }
-    document.documentElement.classList.toggle("hide-partner-text", next);
+  // "Show partner text" off (listening practice). A "Show text" button reveals one reply.
+  var applyTextToggle = pageSwitch("toggle-partner-text", "fehlerheft.hidePartnerText", "hide-partner-text", false, function () {
     document.querySelectorAll(".turn.text-shown").forEach(function (li) { li.classList.remove("text-shown"); });
   });
+  // "Word pictures" (FR1.6): the cues are always in the page, and this class shows them.
+  var applyCueToggle = pageSwitch("toggle-cues", "fehlerheft.showCues", "show-cues", true);
+
   document.addEventListener("click", function (event) {
     var target = event.target;
     if (!target || !target.classList || !target.classList.contains("show-text")) { return; }
@@ -503,6 +512,9 @@
   if (document.readyState !== "loading") { showComposerState(); }
   document.addEventListener("DOMContentLoaded", applyTextToggle);
   if (document.readyState !== "loading") { applyTextToggle(); }
+  document.addEventListener("htmx:afterSwap", applyCueToggle);
+  document.addEventListener("DOMContentLoaded", applyCueToggle);
+  if (document.readyState !== "loading") { applyCueToggle(); }
   document.addEventListener("htmx:afterSwap", prepareReplies);
   document.addEventListener("DOMContentLoaded", prepareReplies);
   if (document.readyState !== "loading") { prepareReplies(); }

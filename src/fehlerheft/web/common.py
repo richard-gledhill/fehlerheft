@@ -14,6 +14,7 @@ from starlette.exceptions import HTTPException
 from fehlerheft.config import Settings
 from fehlerheft.languages import LanguageDataError, load_categories
 from fehlerheft.store import Store
+from fehlerheft.web.cues import cue_marker
 
 __all__ = [
     "FRAGMENT_HEADER",
@@ -101,10 +102,16 @@ def render(
     """Render a template with the app's Jinja environment.
 
     The context gets ``to_review_count``, which the sidebar calls for the Home badge. It is a function so that the store
-    is queried only when a sidebar is drawn, not for fragments. Error pages do not come through here.
+    is queried only when a sidebar is drawn, not for fragments. It also gets ``with_cues``, which splits a turn's text
+    after the words with a visual cue and reads the cue list only when a turn is drawn, once per response. Error pages
+    do not come through here.
     """
     templates: Jinja2Templates = request.app.state.templates
-    context = {**context, "to_review_count": partial(_to_review_count, request)}
+    context = {
+        **context,
+        "to_review_count": partial(_to_review_count, request),
+        "with_cues": cue_marker(settings_of(request)),
+    }
     return templates.TemplateResponse(request, name, context, status_code=status, headers=headers)
 
 

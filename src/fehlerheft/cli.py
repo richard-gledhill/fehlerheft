@@ -212,7 +212,7 @@ def _add_config(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> Non
     p.add_argument(
         "--languages",
         action="store_true",
-        help="with --init, also copy the category, scenario and voice files for editing (they stop following updates)",
+        help="with --init, also copy the category, scenario, voice and cue files for editing (they stop following updates)",
     )
     p.set_defaults(func=_run_config)
 
