@@ -114,11 +114,15 @@
       <div class="composer-row">
         <form class="typed" method="post" action="{{ url_for('add_turn', session_id=session.id) }}"
               hx-post="{{ url_for('add_turn', session_id=session.id) }}" hx-target="#conversation" hx-swap="outerHTML"
-              hx-sync="this:drop" hx-disabled-elt="find button">
+              hx-sync="this:drop" hx-disabled-elt="find button{% if offer_review %}, find .send-review{% endif %}">
           <label for="text" class="visually-hidden">Your turn</label>
           <input type="text" id="text" name="text" value="{{ draft }}" placeholder="Type instead of speaking&hellip;"
                  autocomplete="off" enterkeyhint="send" required>
           <button type="submit" class="btn btn-icon" aria-label="Send">{{ icon('send') }}</button>
+          {% if offer_review %}
+          {# After Send, so that Enter still means Send. ptt.js shows it: the review needs HTMX. #}
+          <button type="submit" class="btn send-review" name="review" value="1" hidden>Send and review</button>
+          {% endif %}
         </form>
         <button type="button" id="ptt-button" class="btn" aria-label="Hold to talk" aria-pressed="false"
                 data-ptt-url="{{ url_for('add_turn', session_id=session.id) }}"

@@ -1,10 +1,11 @@
 """Tests for the session routes: start, converse, edit, help, end.
 
-Covers: FR1, FR1.1, FR1.5, FR1.2, FR1.3, FR1.4, FR2, FR2.1, FR2.2, FR3.3, FR7, FR7.1, FR9, NFR1, NFR3, NFR4
+Covers: FR1, FR1.1, FR1.5, FR1.2, FR1.3, FR1.4, FR2, FR2.1, FR2.2, FR3.3, FR3.4, FR7, FR7.1, FR9, NFR1, NFR3, NFR4
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -1978,6 +1979,8 @@ def test_redo_button_carries_script_hooks(rig: Rig) -> None:
     assert "clearMessage();" in stopping
     assert "pauseOthers(null);" in stopping
     assert '".redo-button, .theme-button, .fix summary"' in script
+    assert 'querySelector(".send-review")' in composer  # shown only with the script, like Redo
+    assert "sendReview.hidden = false" in composer
 
 
 def test_redo_reused_turn_ids_get_new_audio_urls(rig: Rig) -> None:
@@ -2247,10 +2250,10 @@ def test_edit_turn_redone_between_check_and_update_is_409(rig: Rig, monkeypatch:
     old = rig.store.list_turns(session_id)[1]
     real = rig.store.edit_turn_text
 
-    def redone_first(turn_id: int, text: str, *, stamp: str | None = None) -> Turn:
+    def redone_first(turn_id: int, text: str, **kwargs: Any) -> Turn:
         rig.store.delete_last_exchange(session_id)
         rig.store.add_turn(session_id, role="learner", text="Neu")
-        return real(turn_id, text, stamp=stamp)
+        return real(turn_id, text, **kwargs)
 
     monkeypatch.setattr(rig.store, "edit_turn_text", redone_first)
 
@@ -2279,6 +2282,315 @@ def test_edit_turn_from_page_before_redo_is_409(rig: Rig) -> None:
     saved = rig.client.patch(f"/turns/{new.id}", data={"text": "Besser", "created": new.stamp}, headers=HTMX)
     assert saved.status_code == 200
     assert rig.store.get_turn(new.id).text_final == "Besser"
+
+
+# endregion
+
+# region Review a turn during the session
+
+_SAID = "Gestern ich habe Kaffee getrunken."
+_KEY = "perfekt-sein-movement"
+
+
+def _verdict(*mistakes: str) -> str:
+    """The review model's reply, with one mistake per given ``original_span`` of ``_SAID``."""
+    return json.dumps({
+        "mistakes": [
+            {
+                "original_span": span,
+                "corrected_span": "x",
+                "corrected_sentence": "Gestern habe ich Kaffee getrunken.",
+                "category_key": "word_order",
+                "pattern_key": _KEY,
+                "pattern_description": "The verb comes second.",
+                "example_correct": "Heute gehe ich.",
+                "explanation_en": "Verb second.",
+                "confidence": 0.9,
+            }
+            for span in mistakes
+        ],
+        "correct_uses": [],
+    })
+
+
+def _said(rig: Rig) -> tuple[int, Turn]:
+    """A new session with one typed learner turn, answered."""
+    session_id = _start(rig)
+    _say(rig, session_id, _SAID)
+    return session_id, rig.store.list_turns(session_id)[1]
+
+
+def _ask_review(rig: Rig, turn: Turn, *, headers: dict[str, str] = HTMX, **form: str) -> Response:
+    data = {"created": turn.stamp, **form}
+    url = f"/sessions/{turn.session_id}/turns/{turn.id}/review"
+    return rig.client.post(url, data=data, headers=headers, follow_redirects=False)
+
+
+def _two_models(rig: Rig) -> None:
+    app = cast(FastAPI, rig.client.app)
+    app.state.settings = app.state.settings.model_copy(update={"review_model": "another"})
+
+
+def test_review_turn_offered_on_active_session_with_one_model(rig: Rig) -> None:
+    session_id, turn = _said(rig)
+
+    page = rig.client.get(f"/sessions/{session_id}").text
+
+    assert page.count("Review this turn") == 1  # the learner's turn, not the partner's
+    assert f'hx-post="{LOCAL}/sessions/{session_id}/turns/{turn.id}/review"' in page
+    assert 'name="review" value="1" hidden>Send and review' in page
+    assert page.index('aria-label="Send"') < page.index("Send and review")  # Enter means Send
+    assert 'hx-disabled-elt="find button, find .send-review"' in page
+    assert "unless you ask for a turn to be reviewed" in page
+    assert "load, submit" not in page
+
+
+def test_review_turn_not_offered_with_two_models(rig: Rig) -> None:
+    session_id, turn = _said(rig)
+    _two_models(rig)
+    calls = len(rig.model.calls)
+
+    page = rig.client.get(f"/sessions/{session_id}").text
+    response = _ask_review(rig, turn)
+
+    assert "Review this turn" not in page
+    assert "Send and review" not in page
+    assert "Nothing is marked as wrong while you talk. " in page
+    assert response.status_code == 409
+    assert "one model does both" in response.text
+    assert len(rig.model.calls) == calls
+
+
+def test_review_turn_htmx_shows_mistakes_under_turn(rig: Rig) -> None:
+    _session_id, turn = _said(rig)
+    rig.model.queue(_verdict("ich habe"))
+
+    response = _ask_review(rig, turn)
+
+    assert response.status_code == 200
+    assert response.text.lstrip().startswith(f'<li id="turn-{turn.id}"')
+    assert f'aria-labelledby="turn-review-title-{turn.id}"' in response.text
+    assert "<mark>ich habe</mark>" in response.text
+    assert 'aria-pressed="false"' in response.text
+    assert f'hx-sync="#turn-review-{turn.id}:queue all"' in response.text
+    assert "Review this turn" not in response.text
+    call = rig.model.calls[-1]
+    assert call.keep_alive == cast(FastAPI, rig.client.app).state.settings.live_keep_alive
+    assert rig.store.get_turn(turn.id).reviewed_at is not None
+
+
+def test_review_turn_plain_post_redirects_and_reviewed_turn_needs_no_model(rig: Rig) -> None:
+    session_id, turn = _said(rig)
+    rig.model.queue(_verdict())
+
+    first = _ask_review(rig, turn, headers=ORIGIN)
+    calls = len(rig.model.calls)
+    again = _ask_review(rig, turn)
+
+    assert (first.status_code, first.headers["location"]) == (303, f"/sessions/{session_id}")
+    assert again.status_code == 200
+    assert "No mistakes found in this turn." in again.text
+    assert len(rig.model.calls) == calls
+
+
+@pytest.mark.parametrize(
+    ("case", "status", "message"),
+    [
+        ("other_session", 404, "not part of this session"),
+        ("unknown", 404, ""),
+        ("no_stamp", 422, "did not say which turn"),
+        ("stale", 409, "removed with Redo"),
+        ("partner", 409, "your own turns"),
+        ("ended", 409, "has ended"),
+    ],
+)
+def test_review_turn_refused_without_model_call(rig: Rig, case: str, status: int, message: str) -> None:
+    session_id, turn = _said(rig)
+    url, form = f"/sessions/{session_id}/turns/{turn.id}/review", {"created": turn.stamp}
+    if case == "other_session":
+        url = f"/sessions/{session_id + 1}/turns/{turn.id}/review"
+        rig.store.start_session(level="A2", scenario_key=None, live_model="m")
+    elif case == "unknown":
+        url = f"/sessions/{session_id}/turns/999/review"
+    elif case == "no_stamp":
+        form = {}
+    elif case == "stale":
+        form = {"created": "1"}
+    elif case == "partner":
+        partner = rig.store.list_turns(session_id)[0]
+        url, form = f"/sessions/{session_id}/turns/{partner.id}/review", {"created": partner.stamp}
+    else:
+        rig.store.end_session(session_id)
+    calls = len(rig.model.calls)
+
+    response = rig.client.post(url, data=form, headers=HTMX)
+
+    assert response.status_code == status
+    assert message in response.text
+    assert len(rig.model.calls) == calls
+
+
+def test_review_turn_model_failure_shows_message_and_keeps_button(rig: Rig) -> None:
+    _session_id, turn = _said(rig)
+    rig.model.queue(ModelError("Ollama is not running"))
+
+    response = _ask_review(rig, turn)
+
+    assert response.status_code == 502
+    assert response.headers["X-Fragment"] == "1"
+    assert "The turn could not be reviewed: Ollama is not running" in response.text
+    assert "Review this turn" in response.text
+    assert rig.store.get_turn(turn.id).reviewed_at is None
+
+    rig.model.queue("not json")
+    plain = _ask_review(rig, turn, headers=ORIGIN)
+    assert plain.status_code == 502
+    assert "<html" in plain.text
+    assert "The turn could not be reviewed" in plain.text
+
+
+def test_review_turn_text_edited_during_call_saves_nothing(rig: Rig) -> None:
+    session_id, turn = _said(rig)
+    rig.model.queue(_verdict("ich habe"))
+    rig.model.before_reply = lambda: rig.store.edit_turn_text(turn.id, "Neu")
+
+    response = _ask_review(rig, turn)
+
+    assert response.status_code == 502
+    assert "has changed" in response.text
+    assert rig.store.list_mistakes(session_id) == []
+
+
+def test_review_turn_reviewed_meanwhile_shows_that_review(rig: Rig) -> None:
+    session_id, turn = _said(rig)
+    rig.model.queue(_verdict("ich habe"))
+    rig.model.before_reply = lambda: rig.store.record_turn_review(
+        turn.id, ReviewResult(), stamp=turn.stamp, text=turn.text_final
+    )
+
+    response = _ask_review(rig, turn)
+
+    assert response.status_code == 200
+    assert "No mistakes found in this turn." in response.text
+    assert rig.store.list_mistakes(session_id) == []
+
+
+def test_review_turn_in_flight_holds_off_redo(rig: Rig) -> None:
+    session_id, turn = _said(rig)
+    rig.model.queue(_verdict())
+    refused: list[Response] = []
+    rig.model.before_reply = lambda: refused.append(_redo(rig, session_id, turn=turn.stamp))
+
+    _ask_review(rig, turn)
+
+    assert refused[0].status_code == 409
+    assert len(rig.store.list_turns(session_id)) == 3
+
+
+def test_add_turn_send_and_review_asks_for_review_after_reply(rig: Rig) -> None:
+    session_id = _start(rig)
+    rig.model.queue(ANSWER)
+    calls = len(rig.model.calls)
+
+    response = rig.client.post(f"/sessions/{session_id}/turns", data={"text": _SAID, "review": "1"}, headers=HTMX)
+
+    assert len(rig.model.calls) == calls + 1  # the reply only: the review is a second request
+    assert ANSWER in response.text
+    assert response.text.count('hx-trigger="load, submit"') == 1
+    assert "load, submit" not in rig.client.get(f"/sessions/{session_id}").text
+
+
+@pytest.mark.parametrize("case", ["send", "model_error", "two_models"])
+def test_add_turn_does_not_ask_for_review(rig: Rig, case: str) -> None:
+    session_id = _start(rig)
+    rig.model.queue(ModelError("down") if case == "model_error" else ANSWER)
+    if case == "two_models":
+        _two_models(rig)
+    data = {"text": _SAID} if case == "send" else {"text": _SAID, "review": "1"}
+
+    response = rig.client.post(f"/sessions/{session_id}/turns", data=data, headers=HTMX)
+
+    assert "load, submit" not in response.text
+
+
+def test_decide_turn_mistake_returns_turn_review_and_updates_counts(rig: Rig) -> None:
+    session_id, turn = _said(rig)
+    rig.model.queue(_verdict("ich habe"))
+    _ask_review(rig, turn)
+    (mistake,) = rig.store.list_mistakes(session_id)
+
+    response = rig.client.patch(f"/mistakes/{mistake.id}", data={"status": "accepted"}, headers=HTMX)
+
+    assert response.status_code == 200
+    assert f'id="turn-review-{turn.id}"' in response.text
+    assert f'id="decide-{mistake.id}-accepted"' in response.text
+    assert 'aria-pressed="true"' in response.text
+    assert f'hx-swap-oob="innerHTML:#turn-announce-{turn.id}">Accepted: ' in response.text
+    assert "review-finish" not in response.text
+    pattern = rig.store.get_pattern(_KEY)
+    assert pattern is not None
+    assert pattern.times_wrong == 1
+
+
+def test_turn_review_ended_session_shows_decisions_without_button(rig: Rig) -> None:
+    session_id, turn = _said(rig)
+    rig.model.queue(_verdict("ich habe"))
+    _ask_review(rig, turn)
+    (mistake,) = rig.store.list_mistakes(session_id)
+    rig.store.set_mistake_status(mistake.id, "rejected")
+    _say(rig, session_id, "Noch eins.")
+    rig.store.end_session(session_id)
+
+    page = rig.client.get(f"/sessions/{session_id}").text
+
+    assert f'id="turn-review-{turn.id}"' in page
+    assert ">Rejected</span>" in page
+    assert "Review this turn" not in page
+    assert "Send and review" not in page
+
+
+def test_turn_review_then_session_review_keeps_it_and_review_page_lists_it(rig: Rig) -> None:
+    session_id, turn = _said(rig)
+    rig.model.queue(_verdict("ich habe"))
+    _ask_review(rig, turn)
+    (mistake,) = rig.store.list_mistakes(session_id)
+    rig.store.end_session(session_id)
+    rig.store.set_session_status(session_id, "reviewing", expected="ended")
+    rig.store.record_review(session_id, ReviewResult())
+
+    transcript = rig.client.get(f"/sessions/{session_id}").text
+    review_page = rig.client.get(f"/sessions/{session_id}/review").text
+
+    assert "turn-review" not in transcript
+    assert f'id="mistake-{mistake.id}"' in review_page
+    assert 'hx-sync="#review:queue all"' in review_page
+
+
+@pytest.mark.parametrize(("text", "kept"), [(_SAID, True), ("Gestern habe ich Tee getrunken.", False)])
+def test_edit_turn_reviewed_turn_keeps_review_only_for_same_text(rig: Rig, text: str, kept: bool) -> None:
+    session_id, turn = _said(rig)
+    rig.model.queue(_verdict("ich habe"))
+    _ask_review(rig, turn)
+
+    response = rig.client.patch(f"/turns/{turn.id}", data={"text": text, "created": turn.stamp}, headers=HTMX)
+
+    assert (f'id="turn-review-{turn.id}"' in response.text) is kept
+    assert ("Review this turn" in response.text) is not kept
+    assert len(rig.store.list_mistakes(session_id)) == int(kept)
+
+
+def test_redo_reviewed_turn_removes_its_mistakes_and_counts(rig: Rig) -> None:
+    session_id, turn = _said(rig)
+    rig.model.queue(_verdict("ich habe"))
+    _ask_review(rig, turn)
+    (mistake,) = rig.store.list_mistakes(session_id)
+    rig.store.set_mistake_status(mistake.id, "accepted")
+
+    response = _redo(rig, session_id)
+
+    assert response.status_code == 200
+    assert rig.store.list_mistakes(session_id) == []
+    assert rig.store.get_pattern(_KEY) is None
 
 
 # endregion

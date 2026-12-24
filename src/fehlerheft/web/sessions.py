@@ -1,4 +1,5 @@
-"""Session routes: start a session, hold a typed conversation, edit turns, ask for help, end (FR1, FR2, FR3.3, FR9).
+"""Session routes: start a session, hold a typed conversation, edit turns, ask for help, end (FR1, FR2, FR3.3, FR3.4,
+FR9).
 
 The routes are plain blocking functions, so Starlette runs them in its thread pool and a slow model call never blocks
 other requests. Pages work without JavaScript (forms post and redirect); HTMX only swaps the conversation in place.
@@ -7,6 +8,10 @@ a redirect otherwise. A fragment that carries a message the learner must see is 
 base layout swaps it in even though its status is an error.
 
 Learner turns are edited with ``PATCH /turns/{id}``, which needs HTMX. The review itself is in ``web.reviews``.
+``POST /sessions/{id}/turns/{turn_id}/review`` reviews one learner turn while the session runs (FR3.4), if one model
+does both roles. "Send and review" posts the turn with ``review`` set, and the returned page asks for the review
+itself, so the partner's reply never waits for it.
+
 The conversation's Recasts switch posts to ``/profile/recasts``. Redo (``POST /sessions/{id}/redo``) removes the
 last exchange; ``web.in_flight`` keeps it apart from turns, retries and help that are still being answered.
 """
@@ -21,13 +26,14 @@ from typing import Annotated, BinaryIO
 from fastapi import APIRouter, File, Form, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from fehlerheft import audio, memory, services, tutor
+from fehlerheft import audio, memory, review, services, tutor
 from fehlerheft.languages import LEVELS, LanguageDataError, Scenario, Voice, load_scenarios, load_voices
 from fehlerheft.models import ModelError
-from fehlerheft.store import ConflictError, Mistake, Pattern, Session, Store, Turn
+from fehlerheft.store import ConflictError, Mistake, Pattern, Session, Store, StoreError, Turn
 from fehlerheft.web.common import FRAGMENT_HEADER, Refusal, format_local, is_htmx, render, settings_of, store_of
 from fehlerheft.web.in_flight import InFlightRoute
 from fehlerheft.web.media import timing_summary
+from fehlerheft.web.reviews import turn_reviews
 
 __all__ = [
     "MAX_TURN_CHARS",
@@ -174,11 +180,15 @@ def add_turn(
     session_id: int,
     text: Annotated[str, Form()] = "",
     audio_file: Annotated[UploadFile | None, File(alias="audio")] = None,
+    review_after: Annotated[str, Form(alias="review")] = "",
 ) -> Response:
     """Store a typed or spoken learner turn and the partner's reply; a model error keeps the turn and offers a retry.
 
     A spoken turn is a recording in the multipart field ``audio``: it is saved, transcribed, and the transcript is the
     turn's heard and final text. Sending both ``text`` and ``audio`` answers 422.
+
+    ``review`` (typed turns, HTMX) asks for the turn's review once the partner has answered: the returned fragment
+    requests it (FR3.4).
     """
     store = store_of(request)
     session = _active(request, session_id)
@@ -194,9 +204,12 @@ def add_turn(
     cleaned = text.strip()
     if problem := _turn_problem(cleaned):
         return _session_page(request, session_id, error=problem, status=422, draft=text)
-    store.add_turn(session.id, role="learner", text=cleaned, input_mode="typed")  # a ConflictError answers 409
+    added = store.add_turn(session.id, role="learner", text=cleaned, input_mode="typed")  # a ConflictError answers 409
     answer_error, notice = _answer(request, session)
-    return _after_change(request, session_id, error=answer_error, notice=notice)
+    wanted = review_after and answer_error is None and is_htmx(request) and _review_offered(request, session)
+    return _after_change(
+        request, session_id, error=answer_error, notice=notice, auto_review=added.id if wanted else None
+    )
 
 
 @_in_flight.post("/sessions/{session_id}/reply", name="retry_reply")
@@ -228,28 +241,54 @@ def edit_turn(
     if created != turn.stamp:
         msg = "That turn was removed with Redo, so your change was not saved. Reload the page."
         raise Refusal(409, msg)
-    status = store.get_session(turn.session_id).status
-    editable, active = status in _EDITABLE, status == "active"
+    session = store.get_session(turn.session_id)
     cleaned = text.strip()
     if problem := _turn_problem(cleaned):
-        return render(
-            request,
-            "_turn.html",
-            {"turn": turn, "editable": editable, "active": active, "turn_error": problem},
-            422,
-            headers=FRAGMENT_HEADER,
-        )
+        return _turn_fragment(request, session, turn, status=422, turn_error=problem)
     try:
-        updated = store.edit_turn_text(turn_id, cleaned, stamp=created)
-    except ConflictError as error:
-        return render(
-            request,
-            "_turn.html",
-            {"turn": turn, "editable": False, "turn_error": str(error)},
-            409,
-            headers=FRAGMENT_HEADER,
+        updated = store.edit_turn_text(
+            turn_id, cleaned, stamp=created, mastery_threshold=settings_of(request).mastery_threshold
         )
-    return render(request, "_turn.html", {"turn": updated, "editable": True, "active": active, "saved": True})
+    except ConflictError as error:
+        session = store.get_session(turn.session_id)  # it may be what moved on
+        return _turn_fragment(request, session, turn, status=409, editable=False, active=False, turn_error=str(error))
+    return _turn_fragment(request, session, updated, saved=True)
+
+
+@_in_flight.post("/sessions/{session_id}/turns/{turn_id}/review", name="review_turn")
+def review_turn_now(request: Request, session_id: int, turn_id: int, created: Annotated[str, Form()] = "") -> Response:
+    """Review one learner turn while the session runs (FR3.4) and show what was found under it.
+
+    A turn already reviewed is shown as it is, without a model call. A model failure is shown under the turn, which
+    can be asked for again. HTMX gets the turn's fragment; a plain post is redirected to the session page.
+
+    Raises:
+        Refusal: ``created`` is missing (422); there is no such turn in this session (404); or the turn under this id
+            is not the one the form was drawn for, two models are configured, the session is not active or the turn is
+            the partner's (409).
+    """
+    store = store_of(request)
+    settings = settings_of(request)
+    turn = _turn_to_review(request, session_id, turn_id, created)
+    if turn.reviewed_at is None:
+        try:
+            result = review.review_stored_turn(
+                request.app.state.chat_model,
+                store,
+                settings,
+                session_id,
+                turn_id,
+                keep_alive=settings.live_keep_alive,
+            )
+            store.record_turn_review(turn_id, result, stamp=created, text=turn.text_final)
+        except (ModelError, LanguageDataError, StoreError) as error:
+            current = store.get_turn(turn_id)
+            if current.reviewed_at is None:  # else another request reviewed it first: show that
+                _logger.warning("The review of turn %s in session %s failed: %s", turn.idx, session_id, error)
+                return _review_failure(request, session_id, current, f"The turn could not be reviewed: {error}")
+    if not is_htmx(request):
+        return _see_session(session_id)
+    return _turn_fragment(request, store.get_session(session_id), store.get_turn(turn_id))
 
 
 @_in_flight.post("/sessions/{session_id}/help/{kind}", response_class=HTMLResponse, name="help")
@@ -299,7 +338,9 @@ def redo_turn(request: Request, session_id: int, turn: Annotated[str, Form()] = 
         msg = "That request did not say which turn to redo, so nothing was removed. Reload the page."
         raise Refusal(422, msg)
     with request.app.state.in_flight.redoing(session_id):
-        removed = store_of(request).delete_last_exchange(session_id, stamp=turn)
+        removed = store_of(request).delete_last_exchange(
+            session_id, stamp=turn, mastery_threshold=settings_of(request).mastery_threshold
+        )
         audio.delete_turn_audio(request.app.state.audio_dirs, session_id, removed)
     draft = removed[0].text_final if removed[0].input_mode == "typed" else ""
     return _session_page(request, session_id, draft=draft, autoplay=False)
@@ -541,12 +582,77 @@ def _scenario_of(request: Request, session: Session) -> Scenario:
     return next(s for s in scenarios_of(request) if s.is_free_chat)
 
 
-def _after_change(request: Request, session_id: int, *, error: str | None, notice: str | None = None) -> Response:
+def _turn_to_review(request: Request, session_id: int, turn_id: int, created: str) -> Turn:
+    """The turn a review was asked for, if it may be reviewed now; see :func:`review_turn_now` for the refusals."""
+    store = store_of(request)
+    session = store.get_session(session_id)
+    turn = store.get_turn(turn_id)
+    if turn.session_id != session_id:
+        msg = "That turn is not part of this session."
+        raise Refusal(404, msg)
+    if not created:
+        msg = "That request did not say which turn to review. Reload the page."
+        raise Refusal(422, msg)
+    settings = settings_of(request)
+    if created != turn.stamp:
+        msg = "That turn was removed with Redo, so it was not reviewed. Reload the page."
+    elif settings.review_model != settings.live_model:
+        msg = "A turn can only be reviewed during the session when one model does both jobs."
+    elif session.status != "active":
+        msg = "This session has ended. Start its review instead."
+    elif turn.role != "learner":
+        msg = "Only your own turns can be reviewed."
+    else:
+        return turn
+    raise Refusal(409, msg)
+
+
+def _after_change(
+    request: Request, session_id: int, *, error: str | None, notice: str | None = None, auto_review: int | None = None
+) -> Response:
     if is_htmx(request) or error or notice:
         return _session_page(
-            request, session_id, error=error, notice=notice, status=502 if error else 200, autoplay=True
+            request,
+            session_id,
+            error=error,
+            notice=notice,
+            status=502 if error else 200,
+            autoplay=True,
+            auto_review=auto_review,
         )
     return _see_session(session_id)
+
+
+def _review_offered(request: Request, session: Session) -> bool:
+    """Whether turns can be reviewed now: the session runs and one model does both jobs (NFR4)."""
+    settings = settings_of(request)
+    return session.status == "active" and settings.review_model == settings.live_model
+
+
+def _turn_context(request: Request, session: Session, turns: list[Turn]) -> dict[str, object]:
+    """What ``_turn.html`` needs about its session, for the whole conversation and for one turn."""
+    editable = session.status in _EDITABLE
+    return {
+        "editable": editable,
+        "active": session.status == "active",
+        "offer_review": _review_offered(request, session),
+        # From the session's review on, the review page shows them.
+        "turn_reviews": turn_reviews(request, session.id, turns) if editable else {},
+    }
+
+
+def _turn_fragment(request: Request, session: Session, turn: Turn, *, status: int = 200, **extra: object) -> Response:
+    """One turn's bubble; a fragment with an error status is still swapped in."""
+    context = {**_turn_context(request, session, [turn]), "turn": turn, **extra}
+    headers = FRAGMENT_HEADER if status >= 400 else None
+    return render(request, "_turn.html", context, status, headers=headers)
+
+
+def _review_failure(request: Request, session_id: int, turn: Turn, message: str) -> Response:
+    if not is_htmx(request):
+        return _session_page(request, session_id, error=message, status=502)
+    session = store_of(request).get_session(session_id)
+    return _turn_fragment(request, session, turn, status=502, turn_review_error=message)
 
 
 def _session_page(
@@ -562,6 +668,7 @@ def _session_page(
     help_kind: str | None = None,
     help_audio: tuple[Turn, str] | None = None,
     full_page: bool = False,
+    auto_review: int | None = None,
 ) -> Response:
     store = store_of(request)
     session = store.get_session(session_id)
@@ -571,7 +678,8 @@ def _session_page(
     context = {
         "session": session,
         "turns": turns,
-        "editable": session.status in _EDITABLE,
+        **_turn_context(request, session, turns),
+        "auto_review": auto_review,
         "scenario": _scenario_of(request, session),
         "pending": _pending(turns) if session.status == "active" else False,
         "error": error,

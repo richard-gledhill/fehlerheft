@@ -1,0 +1,8 @@
+{# The answer to a decision made in the conversation: the turn's review, which the page does not swap, then what
+   changed, out of band (as _decision.html does for the review page). #}
+{% include "_turn_review.html" %}
+{% with state_oob=True %}
+{% for choice in ('accepted', 'rejected') %}{% include "_decide_button.html" %}{% endfor %}
+{% include "_decision_state.html" %}
+{% endwith %}
+<div hx-swap-oob="innerHTML:#turn-announce-{{ turn.id }}">{{ 'Accepted' if item.mistake.status == 'accepted' else 'Rejected' }}: {{ item.pattern_name.rstrip(".") }}.</div>

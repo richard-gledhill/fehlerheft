@@ -1,10 +1,13 @@
-"""Review routes: run the review and decide on its mistakes (FR3, FR3.2, FR4, FR4.2, NFR4, NFR5).
+"""Review routes: run the review and decide on its mistakes (FR3, FR3.2, FR3.4, FR4, FR4.2, NFR4, NFR5).
 
 ``POST /sessions/{id}/review`` marks the session ``reviewing`` and hands the review to a runner (a background thread
 in the app, a synchronous call in tests). The review page polls with HTMX until the session is ``reviewed`` or
 ``review_failed``. The review model never shares VRAM with the live model (NFR4): ``services.Handover`` stops the
 warm-up and, if the review model differs, unloads the live model and Whisper when the review job starts (not when the
 session ends, and not in the request), and unloads the review model after the review.
+
+A turn can also be reviewed while its session runs (``web.sessions``); :func:`turn_reviews` gives the conversation the
+results, and ``PATCH /mistakes/{id}`` decides on them as on the review page.
 """
 
 from __future__ import annotations
@@ -36,7 +39,7 @@ from fehlerheft.web.common import (
 )
 from fehlerheft.web.marking import correction_spans, pieces
 
-__all__ = ["ReviewRunner", "router", "thread_runner"]
+__all__ = ["MistakeGroup", "ReviewRunner", "router", "thread_runner", "turn_reviews"]
 
 # region Constants and types
 
@@ -67,7 +70,7 @@ class _MistakeView:
 
 
 @dataclass(frozen=True)
-class _Group:
+class MistakeGroup:
     """The mistakes of one learner turn, under its sentence."""
 
     sentence: tuple[tuple[str, bool], ...]
@@ -78,6 +81,20 @@ class _Group:
 # endregion
 
 # region Public API
+
+
+def turn_reviews(request: Request, session_id: int, turns: list[Turn]) -> dict[int, MistakeGroup]:
+    """What the turns reviewed during the session found, by turn id; one without mistakes has an empty group."""
+    reviewed = {t.id: t for t in turns if t.reviewed_at is not None}
+    if not reviewed:
+        return {}
+    store = store_of(request)
+    mistakes = [m for m in store.list_mistakes(session_id) if m.turn_id in reviewed]
+    groups = _groups(request, reviewed, mistakes, store.patterns_seen_before(session_id))
+    return {
+        turn_id: groups.get(turn_id, MistakeGroup(pieces(turn.text_final, []), []))
+        for turn_id, turn in reviewed.items()
+    }
 
 
 def thread_runner(job: Callable[[], None]) -> None:
@@ -138,7 +155,9 @@ def decide_mistake(request: Request, mistake_id: int, status: Annotated[str, For
 
     The response is the mistake's card. The page swaps none of it (its forms must survive, or queued decisions are
     lost) and takes what changed out of band: the card's buttons and decision, the tiles, Finish review, the next
-    conversation's focus patterns, the to-review badge and an announcement for screen readers.
+    conversation's focus patterns, the to-review badge and an announcement for screen readers. Before the session is
+    reviewed there is no review page: the response is then the turn's review, and out of band the card's buttons,
+    decision and announcement.
 
     Raises:
         Refusal: The decision is not ``accepted`` or ``rejected`` (422).
@@ -155,7 +174,13 @@ def decide_mistake(request: Request, mistake_id: int, status: Annotated[str, For
         )
     except ConflictError as error:
         raise Refusal(409, str(error)) from error
-    context = _review_context(request, store.get_session(store.get_turn(updated.turn_id).session_id))
+    turn = store.get_turn(updated.turn_id)
+    session = store.get_session(turn.session_id)
+    if session.status != "reviewed":
+        group = turn_reviews(request, session.id, store.list_turns(session.id))[turn.id]
+        item = next(i for i in group.items if i.mistake.id == updated.id)
+        return render(request, "_turn_decision.html", {"turn": turn, "group": group, "item": item})
+    context = _review_context(request, session)
     group, item = next((g, i) for g in context["groups"] for i in g.items if i.mistake.id == updated.id)
     return render(request, "_decision.html", {**context, "group": group, "item": item, "oob": True})
 
@@ -229,7 +254,7 @@ def _review_context(request: Request, session: Session) -> dict[str, Any]:
     accepted_here = {m.pattern_key for m in mistakes if m.status == "accepted"}
     return context | {
         "duration": _duration(session),
-        "groups": _groups(request, learner, mistakes, recurring),
+        "groups": list(_groups(request, learner, mistakes, recurring).values()),
         "turn_count": len(learner),
         "proposed_count": len(proposed),
         "recurring_count": sum(m.pattern_key in recurring for m in proposed),
@@ -238,13 +263,15 @@ def _review_context(request: Request, session: Session) -> dict[str, Any]:
     }
 
 
-def _groups(request: Request, turns: dict[int, Turn], mistakes: list[Mistake], recurring: set[str]) -> list[_Group]:
+def _groups(
+    request: Request, turns: dict[int, Turn], mistakes: list[Mistake], recurring: set[str]
+) -> dict[int, MistakeGroup]:
     names = category_names(request)
     patterns = {p.pattern_key: p.description_en for p in store_of(request).list_patterns()}
     by_turn: dict[int, list[Mistake]] = {}
     for mistake in mistakes:  # already in turn order
         by_turn.setdefault(mistake.turn_id, []).append(mistake)
-    groups = []
+    groups = {}
     for turn_id, found in by_turn.items():
         sentence = turns[turn_id].text_final
         spans = []
@@ -263,7 +290,7 @@ def _groups(request: Request, turns: dict[int, Turn], mistakes: list[Mistake], r
                     pieces(mistake.corrected_sentence, [fix] if fix else []),
                 )
             )
-        groups.append(_Group(pieces(sentence, spans), items))
+        groups[turn_id] = MistakeGroup(pieces(sentence, spans), items)
     return groups
 
 

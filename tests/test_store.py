@@ -1,6 +1,6 @@
 """Tests for the SQLite store.
 
-Covers: FR2, FR2.2, FR3, FR3.2, FR4, FR4.1, FR4.2, FR7, NFR1, NFR3, NFR5, NFR8
+Covers: FR2, FR2.2, FR3, FR3.2, FR3.4, FR4, FR4.1, FR4.2, FR7, NFR1, NFR3, NFR5, NFR8
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from fehlerheft.store import (
     SessionUses,
     Store,
     StoreError,
+    Turn,
     review_state,
 )
 
@@ -1353,6 +1354,215 @@ def test_list_patterns_orders_by_key_and_pattern_history_empty_for_unknown(tmp_p
     assert [p.pattern_key for p in store.list_patterns()] == ["a", "b"]
     assert store.get_pattern("zzz") is None
     assert store.pattern_history("zzz") == []
+
+
+# endregion
+
+# region review of a turn during the session
+
+
+def _live_turn(store: Store, text: str = "Ich habe gegangen.", at: datetime = T0) -> Turn:
+    """A learner turn of a new ``active`` session."""
+    session = store.start_session(level="A2", scenario_key=None, live_model="m", now=at)
+    return store.add_turn(session.id, role="learner", text=text, now=at)
+
+
+def _reviewed_turn(
+    store: Store, turn: Turn, *, count: int = 1, correct_uses: tuple[str, ...] = (), key: str = "perfekt-sein"
+) -> list[int]:
+    """Record a turn's review with ``count`` proposed mistakes on one pattern; return their ids."""
+    result = ReviewResult([_mistake(turn.id, key)] * count, [_pattern(key)], correct_uses)
+    store.record_turn_review(turn.id, result, stamp=turn.stamp, text=turn.text_final, now=_day(0))
+    return [m.id for m in store.list_mistakes(turn.session_id) if m.turn_id == turn.id]
+
+
+def test_record_turn_review_stores_proposed_mistakes_and_marks_turn(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    turn = _live_turn(store)
+    assert (turn.reviewed_at, turn.correct_uses) == (None, ())
+
+    _reviewed_turn(store, turn, correct_uses=("perfekt-sein",))
+
+    updated = store.get_turn(turn.id)
+    assert (updated.reviewed_at, updated.correct_uses) == (_day(0).isoformat(), ("perfekt-sein",))
+    assert [m.status for m in store.list_mistakes(turn.session_id)] == ["proposed"]
+    assert _pattern_state(store) == (0, 0, None, None)
+    assert store.pattern_history("perfekt-sein") == []  # a correct use counts only with the session's review
+
+
+def test_record_turn_review_accepts_ended_session(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    turn = _live_turn(store)
+    store.end_session(turn.session_id)
+
+    _reviewed_turn(store, turn)
+
+    assert store.get_turn(turn.id).reviewed_at is not None
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ("stamp", "has changed"),
+        ("text", "has changed"),
+        ("reviewed", "already been reviewed"),
+        ("reviewing", "is reviewing"),
+        ("reviewed_session", "is reviewed"),
+        ("partner", "own turns"),
+    ],
+)
+def test_record_turn_review_refuses_and_stores_nothing(tmp_path: Path, change: str, message: str) -> None:
+    store = _store(tmp_path)
+    turn = _live_turn(store)
+    stamp, text = turn.stamp, turn.text_final
+    if change == "stamp":
+        stamp = "1"
+    elif change == "text":
+        store.edit_turn_text(turn.id, "Neu")
+    elif change == "reviewed":
+        _reviewed_turn(store, turn, count=0)
+    elif change == "partner":
+        turn = store.add_turn(turn.session_id, role="partner", text="Hallo", now=_day(1))
+        stamp, text = turn.stamp, turn.text_final
+    else:
+        with sqlite3.connect(store.path) as conn:
+            conn.execute("UPDATE session SET status = ?", (change.removesuffix("_session"),))
+
+    with pytest.raises(ConflictError, match=message):
+        store.record_turn_review(turn.id, ReviewResult([_mistake(turn.id)], [_pattern()]), stamp=stamp, text=text)
+
+    assert store.list_mistakes(turn.session_id) == []
+    assert [p.pattern_key for p in store.list_patterns()] == (["perfekt-sein"] if change == "reviewed" else [])
+
+
+def test_record_turn_review_bad_mistake_stores_nothing(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    turn = _live_turn(store)
+    for mistake, match in ((_mistake(turn.id + 1), "does not belong"), (_mistake(turn.id, "missing"), "Database")):
+        with pytest.raises(StoreError, match=match):
+            store.record_turn_review(turn.id, ReviewResult([mistake]), stamp=turn.stamp, text=turn.text_final)
+    assert store.get_turn(turn.id).reviewed_at is None
+    with pytest.raises(NotFoundError):
+        store.record_turn_review(404, ReviewResult(), stamp="1", text="x")
+
+
+@pytest.mark.parametrize("status", ["active", "ended", "review_failed"])
+def test_set_mistake_status_turn_reviewed_in_session_updates_counts(tmp_path: Path, status: str) -> None:
+    store = _store(tmp_path)
+    turn = _live_turn(store)
+    (mistake_id,) = _reviewed_turn(store, turn)
+    with sqlite3.connect(store.path) as conn:
+        conn.execute("UPDATE session SET status = ?", (status,))
+
+    store.set_mistake_status(mistake_id, "accepted")
+    assert _pattern_state(store)[:2] == (1, 0)
+    store.set_mistake_status(mistake_id, "rejected")
+    assert _pattern_state(store)[:2] == (0, 0)
+
+
+def test_set_mistake_status_turn_reviewed_session_reviewing_raises(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    turn = _live_turn(store)
+    (mistake_id,) = _reviewed_turn(store, turn)
+    store.end_session(turn.session_id)
+    store.set_session_status(turn.session_id, "reviewing", expected="ended")
+
+    with pytest.raises(ConflictError, match="reviewing"):
+        store.set_mistake_status(mistake_id, "accepted")
+
+
+def test_record_review_keeps_findings_of_reviewed_turns(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    turn = _live_turn(store)
+    first, second = _reviewed_turn(store, turn, count=2)
+    store.set_mistake_status(first, "accepted")
+    other = store.add_turn(turn.session_id, role="learner", text="Ich habe gegangen.", now=_day(1))
+    store.end_session(turn.session_id)
+    store.set_session_status(turn.session_id, "reviewing", expected="ended")
+
+    store.record_review(turn.session_id, ReviewResult([_mistake(other.id)]), now=_day(1))
+
+    found = store.list_mistakes(turn.session_id)
+    assert [(m.id, m.status) for m in found[:2]] == [(first, "accepted"), (second, "proposed")]
+    assert [m.turn_id for m in found] == [turn.id, turn.id, other.id]
+
+
+@pytest.mark.parametrize("how", ["edit", "redo"])
+def test_removing_reviewed_text_removes_findings_and_counts_again(tmp_path: Path, how: str) -> None:
+    store = _store(tmp_path)
+    _review(store, count=1)  # an earlier session's mistake on the same pattern
+    store.set_mistake_status(store.list_mistakes(1)[0].id, "accepted")
+    turn = _live_turn(store, at=_day(1))
+    (mine,) = _reviewed_turn(store, turn)
+    other = _live_turn_of(store, turn.session_id)
+    _reviewed_turn(store, other, key="only-here")
+    store.set_mistake_status(mine, "accepted")
+    assert _pattern_state(store)[0] == 2
+
+    if how == "edit":
+        store.edit_turn_text(turn.id, "Neu")
+        store.edit_turn_text(other.id, "Auch neu")
+        assert (store.get_turn(turn.id).reviewed_at, store.get_turn(turn.id).correct_uses) == (None, ())
+    else:
+        store.delete_last_exchange(turn.session_id)  # the later turn
+        store.delete_last_exchange(turn.session_id)
+
+    assert store.list_mistakes(turn.session_id) == []
+    assert _pattern_state(store)[0] == 1
+    assert store.get_pattern("only-here") is None  # no mistake and no use left
+
+
+def _live_turn_of(store: Store, session_id: int) -> Turn:
+    return store.add_turn(session_id, role="learner", text="Noch eins.", now=_day(2))
+
+
+def test_edit_turn_text_same_text_keeps_review(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    turn = _live_turn(store)
+    (mistake_id,) = _reviewed_turn(store, turn, correct_uses=("perfekt-sein",))
+    store.set_mistake_status(mistake_id, "accepted")
+
+    updated = store.edit_turn_text(turn.id, turn.text_final)
+
+    assert updated.reviewed_at is not None
+    assert updated.correct_uses == ("perfekt-sein",)
+    assert _pattern_state(store)[0] == 1
+
+
+@pytest.mark.parametrize(("threshold", "mastered"), [(1, True), (2, False)])
+def test_edit_turn_text_recounts_mastery_with_threshold(tmp_path: Path, threshold: int, mastered: bool) -> None:
+    store = _store(tmp_path)
+    _review(store, count=1)
+    store.set_mistake_status(store.list_mistakes(1)[0].id, "accepted")
+    _review(store, _day(1), correct_uses=("perfekt-sein",), threshold=threshold)
+    turn = _live_turn(store, at=_day(2))
+    (mine,) = _reviewed_turn(store, turn)  # recorded at the day 0 stamp; its use counts at the turn's time
+    store.set_mistake_status(mine, "accepted", mastery_threshold=threshold)
+    assert _pattern_state(store)[3] is None
+
+    store.edit_turn_text(turn.id, "Neu", mastery_threshold=threshold)
+
+    assert (_pattern_state(store)[3] is not None) is mastered
+
+
+def test_migrate_v6_database_adds_turn_review_columns(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "data" / "old.db"
+    with monkeypatch.context() as patch:
+        patch.setattr(store_module, "_MIGRATIONS", store_module._MIGRATIONS[:6])
+        Store(path)
+    with sqlite3.connect(path) as conn:
+        conn.execute("INSERT INTO session (level, live_model, status, started_at) VALUES ('A2', 'm', 'active', 'x')")
+        conn.execute(
+            "INSERT INTO turn (session_id, idx, role, text_heard, text_final, input_mode, created_at) "
+            "VALUES (1, 0, 'learner', 'Hallo', 'Hallo', 'typed', '2026-01-01')"
+        )
+
+    store = Store(path)
+
+    (turn,) = store.list_turns(1)
+    assert (turn.text_final, turn.reviewed_at, turn.correct_uses) == ("Hallo", None, ())
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 7
 
 
 # endregion

@@ -1,8 +1,10 @@
-"""Review: find the mistakes in a learner's turns with the review model (FR3, FR3.1, FR4, FR4.2, NFR5, NFR6).
+"""Review: find the mistakes in a learner's turns with the review model (FR3, FR3.1, FR3.4, FR4, FR4.2, NFR5, NFR6).
 
 :func:`review_session` reviews every learner turn of a session, each turn's final text with the partner turn before
 it as context, and returns a :class:`~fehlerheft.store.ReviewResult` for :meth:`~fehlerheft.store.Store.record_review`.
-:func:`review_turn` reviews one turn; the correction evaluation calls it with no context, patterns or focus.
+:func:`review_stored_turn` does the same for one turn while the session runs, and :func:`review_session` then skips
+that turn. :func:`review_turn` reviews one sentence; the correction evaluation calls it with no context, patterns or
+focus.
 
 The model is asked for structured output (:data:`REVIEW_SCHEMA`) and its reply is then checked here, because a local
 model can still return something unusable. A reply that is not JSON or breaks the schema raises
@@ -32,7 +34,7 @@ import logging
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from importlib import resources
 from string import Template
@@ -45,6 +47,7 @@ from fehlerheft.languages import LEVELS, Category, load_categories
 from fehlerheft.models import ChatMessage, ChatModel, ModelError, Think
 from fehlerheft.store import (
     NewPattern,
+    NotFoundError,
     Pattern,
     ProposedMistake,
     ReviewResult,
@@ -66,6 +69,7 @@ __all__ = [
     "TurnReview",
     "build_review_messages",
     "review_session",
+    "review_stored_turn",
     "review_turn",
 ]
 
@@ -152,6 +156,17 @@ class TurnReview:
     dropped_pattern: int = 0
 
 
+@dataclass(frozen=True)
+class _Setup:
+    """What every turn review of a session shares."""
+
+    level: str
+    categories: Sequence[Category]
+    known: dict[str, list[KnownPattern]]
+    """Every known pattern by category key; a session review adds the ones it proposes."""
+    focus: Sequence[Pattern]
+
+
 # endregion
 
 # region Errors
@@ -177,7 +192,9 @@ def review_session(
 ) -> ReviewResult:
     """Review every learner turn of a session and return what :meth:`Store.record_review` needs.
 
-    Each learner turn's ``text_final`` is reviewed with the partner turn before it as context, using the session's
+    A turn already reviewed during the session (:func:`review_stored_turn`) is not reviewed again: its mistakes are in
+    the store, and its stored correct uses join the result if their pattern is still a focus pattern of the session.
+    Each other learner turn's ``text_final`` is reviewed with the partner turn before it as context, using the session's
     stored focus patterns and the patterns already in the store. A turn whose review fails is retried once; a second
     failure fails the whole review. Nothing is stored here: the caller passes the result to ``record_review``.
 
@@ -198,36 +215,67 @@ def review_session(
         ReviewError: A turn could not be reviewed in two attempts.
         CategoryError: The categories could not be loaded.
     """
-    session = store.get_session(session_id)
-    if categories is None:
-        categories = load_categories(settings.language, settings.language_override_dir)
-    focus = [p for p in (store.get_pattern(k) for k in store.session_focus(session_id)) if p is not None]
-    known: dict[str, list[KnownPattern]] = {}
-    for pattern in store.list_patterns():
-        known.setdefault(pattern.category_key, []).append(pattern)
+    setup = _setup(store, settings, session_id, categories)
+    known, focus = setup.known, setup.focus
+    focus_keys = {p.pattern_key for p in focus}
     mistakes: list[ProposedMistake] = []
     new_patterns: list[NewPattern] = []
     correct_uses: list[str] = []
     for turn, previous in _learner_turns(store.list_turns(session_id)):
-        found = _review_with_retry(
-            chat_model,
-            turn,
-            previous,
-            session.level,
-            categories,
-            known,
-            focus,
-            settings,
-            keep_alive,
-        )
+        if turn.reviewed_at is not None:
+            _add_once(correct_uses, [key for key in turn.correct_uses if key in focus_keys])
+            continue
+        found = _review_with_retry(chat_model, turn, previous, setup, settings, keep_alive)
         mistakes.extend(_proposed(turn.id, mistake) for mistake in found.mistakes)
         for proposed in found.new_patterns:
             known.setdefault(proposed.category_key, []).append(proposed)
         new_patterns.extend(found.new_patterns)
-        for key in found.correct_uses:
-            if key not in correct_uses:  # a focus pattern counts once per session (FR4.2)
-                correct_uses.append(key)
+        _add_once(correct_uses, found.correct_uses)
     return ReviewResult(mistakes, new_patterns, correct_uses, settings.review_model)
+
+
+def review_stored_turn(
+    chat_model: ChatModel,
+    store: Store,
+    settings: Settings,
+    session_id: int,
+    turn_id: int,
+    *,
+    categories: Sequence[Category] | None = None,
+    keep_alive: str | int | None = None,
+) -> ReviewResult:
+    """Review one learner turn of a session and return what :meth:`Store.record_turn_review` needs (FR3.4).
+
+    The turn gets the same context, known patterns and focus patterns as in :func:`review_session`. It is tried once:
+    the learner can ask again. Nothing is stored here.
+
+    Args:
+        chat_model: The review model's backend.
+        store: The learner's store, read only.
+        settings: ``review_model``, ``review_threshold``, ``think`` and the language data location.
+        session_id: The turn's session.
+        turn_id: The learner turn.
+        categories: The categories to use; loaded from ``settings`` when not given.
+        keep_alive: Passed through to ``chat_model``.
+
+    Returns:
+        The turn's proposed mistakes, new patterns and correct uses, with ``review_model`` set.
+
+    Raises:
+        NotFoundError: The session does not exist, or has no such learner turn.
+        ModelError: The backend failed or its reply was unusable (:class:`ReviewError`).
+        CategoryError: The categories could not be loaded.
+    """
+    setup = _setup(store, settings, session_id, categories)
+    pairs = _learner_turns(store.list_turns(session_id))
+    found = next(((turn, previous) for turn, previous in pairs if turn.id == turn_id), None)
+    if found is None:
+        msg = "No such turn."
+        raise NotFoundError(msg)
+    turn, previous = found
+    result = _reviewer(chat_model, turn, previous, setup, settings, keep_alive)()
+    mistakes = [_proposed(turn.id, mistake) for mistake in result.mistakes]
+    return ReviewResult(mistakes, result.new_patterns, result.correct_uses, settings.review_model)
 
 
 def review_turn(
@@ -574,31 +622,58 @@ def _learner_turns(turns: Sequence[Turn]) -> list[tuple[Turn, str | None]]:
     return pairs
 
 
-def _review_with_retry(
+def _setup(store: Store, settings: Settings, session_id: int, categories: Sequence[Category] | None) -> _Setup:
+    session = store.get_session(session_id)
+    if categories is None:
+        categories = load_categories(settings.language, settings.language_override_dir)
+    focus = [p for p in (store.get_pattern(k) for k in store.session_focus(session_id)) if p is not None]
+    known: dict[str, list[KnownPattern]] = {}
+    for pattern in store.list_patterns():
+        known.setdefault(pattern.category_key, []).append(pattern)
+    return _Setup(session.level, categories, known, focus)
+
+
+def _add_once(found: list[str], keys: Sequence[str]) -> None:
+    """Append the keys not yet in ``found``: a focus pattern counts once per session (FR4.2)."""
+    for key in keys:
+        if key not in found:
+            found.append(key)
+
+
+def _reviewer(
     chat_model: ChatModel,
     turn: Turn,
     previous: str | None,
-    level: str,
-    categories: Sequence[Category],
-    known: Mapping[str, Sequence[KnownPattern]],
-    focus: Sequence[Pattern],
+    setup: _Setup,
     settings: Settings,
     keep_alive: str | int | None,
-) -> TurnReview:
-    review = functools.partial(
+) -> Callable[[], TurnReview]:
+    """The call that reviews one stored turn."""
+    return functools.partial(
         review_turn,
         chat_model,
         turn.text_final,
         previous,
-        level,
-        categories,
-        known,
-        focus,
+        setup.level,
+        setup.categories,
+        setup.known,
+        setup.focus,
         settings.review_threshold,
         model=settings.review_model,
         keep_alive=keep_alive,
         think=settings.think,
     )
+
+
+def _review_with_retry(
+    chat_model: ChatModel,
+    turn: Turn,
+    previous: str | None,
+    setup: _Setup,
+    settings: Settings,
+    keep_alive: str | int | None,
+) -> TurnReview:
+    review = _reviewer(chat_model, turn, previous, setup, settings, keep_alive)
     try:
         return review()
     except ModelError as error:

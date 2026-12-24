@@ -16,7 +16,7 @@
     {% else %}
     <p class="muted">No focus patterns in this session.</p>
     {% endif %}
-    <p class="muted steering-note">Nothing is marked as wrong while you talk. You'll see your mistakes in the review.</p>
+    <p class="muted steering-note">{% if offer_review %}Nothing is marked as wrong while you talk unless you ask for a turn to be reviewed. All your mistakes are in the review.{% else %}Nothing is marked as wrong while you talk. You'll see your mistakes in the review.{% endif %}</p>
   </section>
 
   <section class="card" aria-labelledby="listening-heading">

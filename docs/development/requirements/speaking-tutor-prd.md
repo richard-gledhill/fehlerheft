@@ -3,7 +3,7 @@ title: Fehlerheft, a German speaking tutor with mistake memory
 status: Accepted            # Draft | Accepted | Done | Superseded
 owner: Richard Gledhill
 created: 2026-12-16
-updated: 2026-12-21
+updated: 2026-12-24
 links:                   # leave blank any that don't apply
   issue:
   prd: requirements/speaking-tutor-prd.md
@@ -78,6 +78,7 @@ processing unit (GPU) and its video memory (VRAM), spaced repetition system (SRS
 | FR3.1 | Mistakes must be categorised against a fixed list of categories (such as word order, case, article/gender, verb conjugation, Perfekt auxiliary, vocabulary) that the learner can edit. | Must |
 | FR3.2 | The learner must be able to reject a correction they believe is wrong, so it is not added to the mistake log. | Must |
 | FR3.3 | During the conversation, the partner should model the correct form in its reply (a recast) without stopping the conversation. On by default; the learner can turn it off (QU-3). | Should |
+| FR3.4 | The learner could ask for a review of one turn during the conversation. It must run after the partner has replied, and its mistakes are accepted or rejected as in FR3.2. | Could |
 | **FR4** | **Mistake memory.** The system must keep a persistent log of mistakes across sessions, counting how often each category and each specific pattern recurs. | Must |
 | FR4.1 | At the start of each session, the conversation partner must be told the learner's most frequent recurring mistakes, and must steer the conversation to give the learner chances to use those forms. | Must |
 | FR4.2 | A pattern should be marked as mastered once the learner produces it correctly a set number of times. | Should |

@@ -1,8 +1,8 @@
 """Keeps Redo and session deletion apart from the requests still making a session's turns or audio (FR2, NFR8).
 
-The opening line, a turn (its upload and transcription included), a retry and a help request count as in flight for
-their session from start to end. They may overlap each other, but not a Redo or a deletion of the session, which would delete turns under
-them. The guard lives in this process, which is enough because one server process owns the database.
+The opening line, a turn (its upload and transcription included), a retry, a help request and the review of a turn
+count as in flight for their session from start to end. They may overlap each other, but not a Redo or a deletion of
+the session, which would delete turns under them. The guard lives in this process, which is enough because one server process owns the database.
 """
 
 from __future__ import annotations

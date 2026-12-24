@@ -18,7 +18,7 @@
     {# The form is never swapped: HTMX drops a queued request, and the rest of the queue, once its element has left the
        page. One decision at a time, in the order made: the last one wins and no answer overtakes another. #}
     <form hx-patch="{{ url_for('decide_mistake', mistake_id=item.mistake.id) }}" hx-swap="none"
-          hx-sync="#review:queue all">
+          hx-sync="{{ sync_on or '#review' }}:queue all">
       <input type="hidden" name="status" value="{{ choice }}">
       {% include "_decide_button.html" %}
     </form>

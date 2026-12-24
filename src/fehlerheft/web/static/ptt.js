@@ -51,6 +51,11 @@
       redo.hidden = false;
       redo.disabled = recording || uploading;
     }
+    var sendReview = document.querySelector(".send-review"); // hidden in the page: the review needs HTMX
+    if (sendReview) {
+      sendReview.hidden = false;
+      sendReview.disabled = uploading;
+    }
     var indicator = document.getElementById("ptt-indicator");
     if (indicator) { indicator.hidden = !recording; }
     var sending = document.getElementById("ptt-sending");
@@ -223,7 +228,8 @@
   document.addEventListener("click", function (event) { // the same for these, which get the focus by the click
     var target = event.target;
     if (!event.detail || !target || !target.closest) { return; } // no detail: pressed with the keyboard
-    var control = target.closest(".redo-button, .theme-button, .fix summary");
+    var control = target.closest(".redo-button, .theme-button, .fix summary")
+      || target.closest(".review-turn, .turn-review .btn");
     if (control) { control.blur(); }
   });
   // A confirmed Redo removes turns that may be playing: stop the sound, which also lets the server delete the files.
