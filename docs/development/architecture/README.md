@@ -34,4 +34,6 @@ The schema and its migrations are in `store`. A turn reviewed during its session
 `reviewed_at` and `correct_uses` (a JSON list of focus pattern keys, turned into `pattern_use` rows by the session's
 review); changing its text or removing it with Redo also removes its mistakes. `learner_profile` is one row: `level`, `recasts_enabled`, `keep_audio`,
 `playback_speed` and `voice` (nullable; NULL means the `tts_voice` setting). `Synthesizer.synthesize` takes that voice
-as an optional argument, and one Piper server speaks any installed voice by name.
+as an optional argument, and one Piper server speaks any installed voice by name. The partner marks English
+words with `[en]...[/en]`; `turn.text_final` keeps the markers in the database, `Store` strips them from what it returns
+as `text_final`, and `speech.speak` says those parts with `english_voice`.

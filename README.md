@@ -154,7 +154,8 @@ uv tool run --from "piper-tts[http]" python -m piper_tts.download_voices de_DE-t
 ```
 
 A second voice, Kerstin (female, needs Piper 1.5 or newer), can be downloaded the same way with
-`de_DE-kerstin-medium`; Home then lets you choose.
+`de_DE-kerstin-medium`; Home then lets you choose. A third, `en_GB-cori-high`, says the English words when you ask the
+partner what something means in English; without it the German voice says them.
 
 `fehlerheft doctor` prints the exact download command for your `voice_dir` when a voice file is missing. The
 `tts_url` (default `http://127.0.0.1:5000`; the host must be `127.0.0.1` or `localhost`), `tts_voice`

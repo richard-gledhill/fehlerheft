@@ -1697,6 +1697,25 @@ def test_voice_choice_is_used_for_every_synthesis(rig: Rig, choice: str, sent: s
     assert rig.synthesizer.voices == [sent] * 5
 
 
+@pytest.mark.parametrize("installed", [True, False])
+def test_voice_english_part_uses_english_voice_if_installed(rig: Rig, installed: bool) -> None:
+    english = "en_GB-cori-high"
+    if installed:
+        _install(rig, english)
+    session_id = _start(rig)
+    rig.synthesizer.voices.clear()
+    rig.model.queue("Das heißt [en]the bill[/en].", ANSWER)
+
+    page = rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Auf Englisch?"}, headers=HTMX).text
+    _help(rig, session_id, "slower")
+    rig.client.post(f"/sessions/{session_id}/turns", data={"text": "Danke"}, headers=HTMX)
+
+    assert "Das heißt the bill." in page
+    assert "[en]" not in page
+    assert rig.synthesizer.voices == ([None, english, None, english, None] if installed else [None] * 3)
+    assert {"role": "assistant", "content": "Das heißt [en]the bill[/en]."} in rig.model.calls[-1].messages
+
+
 def test_voice_choosing_tts_voice_stores_null_after_another(rig: Rig) -> None:
     _install(rig, KERSTIN)
     rig.store.set_voice(KERSTIN)

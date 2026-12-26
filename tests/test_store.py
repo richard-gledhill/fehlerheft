@@ -502,6 +502,18 @@ def test_delete_session_unknown_session(tmp_path: Path) -> None:
 # region Turns
 
 
+def test_add_turn_partner_markers_only_in_spoken_text(tmp_path: Path) -> None:
+    store = Store(tmp_path / "markers.db")
+    session_id = store.start_session(level="A2", scenario_key=None, live_model="m").id
+    marked = "Das heißt [en]the bill[/en]."
+
+    partner = store.add_turn(session_id, role="partner", text=marked)
+    learner = store.add_turn(session_id, role="learner", text=marked)
+
+    assert (partner.text_final, partner.spoken_text) == ("Das heißt the bill.", marked)
+    assert (learner.text_final, learner.spoken_text) == (marked, None)  # what the learner typed is never changed
+
+
 def test_add_turn_indexes_from_zero_and_stores_timings(tmp_path: Path) -> None:
     store = _store(tmp_path)
     session = store.start_session(level="A2", scenario_key=None, live_model="m")

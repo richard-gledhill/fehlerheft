@@ -495,6 +495,17 @@ def test_check_offered_voices_old_piper_for_tts_voice_warns(tmp_path: Path) -> N
     assert result.fix == "Stop Fehlerheft, run `uv tool upgrade piper-tts`, then start it again."
 
 
+@pytest.mark.parametrize("installed", [True, False])
+def test_check_english_voice_missing_is_information(tmp_path: Path, installed: bool) -> None:
+    if installed:
+        _install(tmp_path, "en_GB-cori-high")
+
+    result = doctor.check_english_voice(_voice_settings(tmp_path))
+
+    assert result.status is (Status.OK if installed else Status.INFO)
+    assert ("download_voices en_GB-cori-high" in result.fix) is not installed
+
+
 def test_check_offered_voices_language_without_file_is_silent(tmp_path: Path) -> None:
     settings = _voice_settings(tmp_path, language="xx")
 
@@ -566,9 +577,10 @@ def test_run_checks_missing_tts_voice_fails_beside_offered_voices(tmp_path: Path
         offered_voices_of=settings,
     )
 
-    assert [(r.name, r.status) for r in results[-2:]] == [
+    assert [(r.name, r.status) for r in results[-3:]] == [
         ("Piper voice file", Status.FAIL),
         (f"Voice {_KERSTIN}", Status.INFO),
+        ("English voice en_GB-cori-high", Status.INFO),
     ]
 
 

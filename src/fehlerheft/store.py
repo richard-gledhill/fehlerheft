@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Literal
 
 from fehlerheft.languages import LEVELS
+from fehlerheft.speech import plain_text
 
 __all__ = [
     "ConflictError",
@@ -282,6 +283,9 @@ class Turn:
     """When this learner turn was reviewed during its session (FR3.4); ``None`` if it was not."""
     correct_uses: tuple[str, ...] = ()
     """The focus pattern keys that review found used correctly; they count when the session is reviewed."""
+    spoken_text: str | None = None
+    """A partner line as the model wrote it, with English marked for :func:`fehlerheft.speech.speak`; ``text_final`` is
+    the same line without the markers. ``None`` for a learner turn."""
 
     @property
     def stamp(self) -> str:
@@ -1380,6 +1384,9 @@ def _session(row: sqlite3.Row) -> Session:
 def _turn(row: sqlite3.Row) -> Turn:
     columns = dict(row)
     used = columns.pop("correct_uses")
+    if columns["role"] == "partner":  # the column keeps the markers, so that a replay is spoken the same way
+        columns["spoken_text"] = columns["text_final"]
+        columns["text_final"] = plain_text(columns["text_final"])
     return Turn(**columns, correct_uses=tuple(json.loads(used)) if used else ())
 
 

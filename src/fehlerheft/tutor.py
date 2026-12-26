@@ -25,6 +25,7 @@ from typing import Literal
 from fehlerheft.config import Settings
 from fehlerheft.languages import LEVELS, Scenario
 from fehlerheft.models import ChatMessage, ChatModel, ModelError
+from fehlerheft.speech import plain_text
 from fehlerheft.store import Pattern, Session, Turn
 
 __all__ = [
@@ -60,7 +61,7 @@ class PartnerReply:
     """Text from the live model and how long the call took.
 
     Attributes:
-        text: The model's reply, without surrounding whitespace.
+        text: The model's reply, without surrounding whitespace; English is marked (see :mod:`fehlerheft.speech`).
         llm_ms: Milliseconds the model call took, stored as ``turn.llm_ms`` for a turn.
     """
 
@@ -187,7 +188,8 @@ def reply(
         messages.append({"role": "user", "content": _sections()["opening"]})
     for turn in ordered:
         role = "assistant" if turn.role == "partner" else "user"
-        text = turn.text_final if turn.role == "partner" else (turn.text_heard or turn.text_final)
+        # The partner's lines keep their English markers, so that the model goes on using them.
+        text = (turn.spoken_text if turn.role == "partner" else turn.text_heard) or turn.text_final
         if messages[-1]["role"] == role:
             messages[-1] = {"role": role, "content": f"{messages[-1]['content']}\n{text}"}
         else:
@@ -272,7 +274,7 @@ def _ask(
     start = clock()
     text = chat_model.chat(messages, model=model, keep_alive=settings.live_keep_alive, think=settings.think)
     llm_ms = round((clock() - start) * _MS_PER_S)
-    if not text.strip():
+    if not plain_text(text).strip():
         msg = f"The live model {model} returned an empty reply."
         raise TutorError(msg)
     return PartnerReply(text.strip(), llm_ms)
