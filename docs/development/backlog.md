@@ -35,12 +35,14 @@ gets a requirement and a plan only when the owner picks it up.
 
 - **Translate** on each partner turn (FR1.4 covers explaining the last reply in English, not translating each turn).
 - **Say it correctly** in the review: record the corrected sentence and check it (overlaps the drills of FR5).
+  Proposed as part of [RFC-006](rfcs/RFC-006-practise-my-mistakes.md).
 - **Hear it:** speak the corrected sentence with the `Synthesizer`.
 - **Focus in conversations** switch per pattern: pin a focus pattern by hand instead of count and recency.
 - **Time speaking** in the review summary (FR6): turn durations are not stored.
 - **Recast chip and underlining:** a partner turn does not record that it is a recast, or which words are.
 - **Word-position diagram** in the pattern detail (for example verb-second): no per-pattern data stores it.
-- **Sessions page** (Home lists every session, but there is no page of its own) and **Settings page**.
+- **Sessions page** (Home lists every session, but there is no page of its own).
+- **Settings page:** proposed in [RFC-007](rfcs/RFC-007-settings-page.md).
 
 ## One fully corrected sentence per turn
 
