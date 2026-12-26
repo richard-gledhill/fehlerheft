@@ -26,9 +26,9 @@ from typing import Annotated, BinaryIO
 from fastapi import APIRouter, File, Form, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from fehlerheft import audio, memory, review, services, tutor
+from fehlerheft import audio, memory, review, services, speech, tutor
 from fehlerheft.languages import LEVELS, LanguageDataError, Scenario, Voice, load_scenarios, load_voices
-from fehlerheft.models import ModelError
+from fehlerheft.models import ModelError, Synthesis
 from fehlerheft.store import ConflictError, Mistake, Pattern, Session, Store, StoreError, Turn
 from fehlerheft.web.common import FRAGMENT_HEADER, Refusal, format_local, is_htmx, render, settings_of, store_of
 from fehlerheft.web.in_flight import InFlightRoute
@@ -504,7 +504,7 @@ def _speak(request: Request, turn: Turn) -> str | None:
     if request.app.state.synthesizer is None:
         return None
     try:
-        synthesis = request.app.state.synthesizer.synthesize(turn.text_final, voice=session_voice(request))
+        synthesis = _synthesize(request, turn.spoken_text or turn.text_final)
         name = _save_reply(request, turn, synthesis.audio, None)
     except (ModelError, audio.AudioError, OSError) as error:
         _logger.warning("The partner's line in session %s could not be spoken: %s", turn.session_id, error)
@@ -512,6 +512,20 @@ def _speak(request: Request, turn: Turn) -> str | None:
     if name is not None and not store_of(request).set_turn_audio(turn.id, name, round(synthesis.elapsed_ms)):
         _discard_reply(request, turn, name)  # a review started while the voice was working
     return None
+
+
+def _synthesize(request: Request, text: str, length_scale: float = 1.0) -> Synthesis:
+    """Speak ``text`` with the partner voice, and its marked English with ``english_voice`` if that is installed."""
+    settings = settings_of(request)
+    voice_dir = settings.voice_dir or settings.data_dir / "voices"
+    english = settings.english_voice if services.voice_installed(voice_dir, settings.english_voice) else None
+    return speech.speak(
+        request.app.state.synthesizer,
+        text,
+        voice=session_voice(request),
+        english_voice=english,
+        length_scale=length_scale,
+    )
 
 
 def _save_reply(request: Request, turn: Turn, wav: bytes, variant: str | None) -> str | None:
@@ -551,9 +565,7 @@ def _speak_variant(
     if request.app.state.synthesizer is None:
         return None, "Voice replies are not available."
     try:
-        synthesis = request.app.state.synthesizer.synthesize(
-            text, length_scale=length_scale, voice=session_voice(request)
-        )
+        synthesis = _synthesize(request, text, length_scale)
         name = _save_reply(request, turn, synthesis.audio, variant)
     except (ModelError, audio.AudioError, OSError) as error:
         _logger.warning("Help audio in session %s could not be made: %s", session.id, error)
@@ -568,7 +580,9 @@ def _help_slower(request: Request, session: Session, turn: Turn) -> Response:
     dirs: audio.AudioDirs = request.app.state.audio_dirs
     cached = audio.path_for(dirs, session, f"reply-{turn.id}-slow.wav")
     if not audio.is_newer_than(cached, turn.created_at):  # an older one is left over from a turn Redo removed
-        _name, problem = _speak_variant(request, session, turn, turn.text_final, "slow", SLOW_LENGTH_SCALE)
+        _name, problem = _speak_variant(
+            request, session, turn, turn.spoken_text or turn.text_final, "slow", SLOW_LENGTH_SCALE
+        )
         if problem is not None:
             return _session_page(request, session.id, error=problem, status=502)
     return _session_page(request, session.id, help_kind="slower", help_audio=(turn, "slow"))

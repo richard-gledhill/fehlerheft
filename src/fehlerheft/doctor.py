@@ -352,6 +352,24 @@ def check_offered_voices(
     return results
 
 
+def check_english_voice(settings: Settings) -> CheckResult:
+    """Report whether the voice for English words is installed (FR1.4). Never a failure: the partner voice stands in.
+
+    Args:
+        settings: The settings, for ``english_voice`` and the voice folder.
+
+    Returns:
+        OK when installed, INFO with the download command when not.
+    """
+    name = f"English voice {settings.english_voice}"
+    voice_dir = default_voice_file(settings).parent
+    if voice_installed(voice_dir, settings.english_voice):
+        return CheckResult(name, Status.OK, "installed")
+    command = voice_download_command(settings.english_voice, voice_dir)
+    detail = "optional, not installed: English words are spoken with the partner voice"
+    return CheckResult(name, Status.INFO, detail, f"Download it with: {command}")
+
+
 def check_benchmark_recordings(folder: Path) -> CheckResult:
     """Say whether there are private recordings for ``fehlerheft benchmark`` (FR7.4). Information only, always OK.
 
@@ -387,7 +405,7 @@ def run_checks(
         models: Ollama models that must be pulled.
         voice_file: Piper voice file to look for; defaults to ``voice_dir/<tts_voice>.onnx`` from the settings.
         piper_command: Returns the TTS server command; defaults to the one ``serve`` runs for the default settings.
-        offered_voices_of: Settings whose other offered voices are reported; ``None`` reports none.
+        offered_voices_of: Settings whose other offered voices and English voice are reported; ``None`` reports none.
         recordings: Private benchmark recordings folder; defaults to the one of the default settings.
 
     Returns:
@@ -405,6 +423,7 @@ def run_checks(
     results.append(check_voice_file(voice_file or default_voice_file(Settings())))
     if offered_voices_of is not None:
         results.extend(check_offered_voices(offered_voices_of))
+        results.append(check_english_voice(offered_voices_of))
     for r in results:
         _logger.debug("check %s: %s (%s)", r.name, r.status.value, r.detail)
     return results

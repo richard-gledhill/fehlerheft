@@ -42,6 +42,8 @@ DATABASE_FILE = "fehlerheft.db"
 LOCAL_HOST: Literal["127.0.0.1"] = "127.0.0.1"
 DEFAULT_TTS_URL = "http://127.0.0.1:5000"
 DEFAULT_TTS_VOICE = "de_DE-thorsten-high"
+# Public domain (LibriVox) and trained from scratch: MODEL_CARD of rhasspy/piper-voices en/en_GB/cori/high, 2026-12-27.
+DEFAULT_ENGLISH_VOICE = "en_GB-cori-high"
 _LOOPBACK_HOSTS = ("127.0.0.1", "localhost")
 _LANGUAGE_FILES = ("categories.toml", "scenarios.toml", "voices.toml", "cues.toml")
 _LANGUAGE_PATTERN = re.compile(r"[a-z]{2,3}")
@@ -88,6 +90,8 @@ _TEMPLATE = """\
 # files (default: voices in the user data folder), an optional command that starts the server, and the seconds to wait.
 # tts_url = "{tts_url}"
 # tts_voice = "{tts_voice}"
+# The voice for English words the partner says; without its files the partner voice says them.
+# english_voice = "{english_voice}"
 # voice_dir = "C:/Users/you/AppData/Local/fehlerheft/voices"
 # tts_command = ["C:/path/to/python.exe", "-m", "piper_tts.http_server", "-m", "de_DE-thorsten-high"]
 # tts_start_timeout_s = 30
@@ -128,6 +132,7 @@ class Settings(BaseSettings):
         whisper_compute_type: CTranslate2 compute type, such as ``float16``.
         tts_url: Base URL of the Piper server; the host must be ``127.0.0.1`` or ``localhost`` (NFR1).
         tts_voice: Piper voice name.
+        english_voice: Piper voice for the English in a partner line; the partner voice speaks it when not installed.
         voice_dir: Folder holding the voice files; defaults to ``voices`` in the data folder.
         tts_command: Command that starts the Piper server, replacing the default; ``None`` for the default.
         tts_start_timeout_s: Seconds to wait for a started Piper server to answer.
@@ -157,6 +162,7 @@ class Settings(BaseSettings):
     whisper_compute_type: str = DEFAULT_COMPUTE_TYPE
     tts_url: str = DEFAULT_TTS_URL
     tts_voice: str = DEFAULT_TTS_VOICE
+    english_voice: str = DEFAULT_ENGLISH_VOICE
     voice_dir: Path | None = None
     tts_command: list[str] | None = None
     tts_start_timeout_s: float = Field(default=30, gt=0)
@@ -323,6 +329,7 @@ def init_config(settings: Settings, *, languages: bool = False) -> list[Path]:
         review_model=fields["review_model"].default,
         tts_url=fields["tts_url"].default,
         tts_voice=fields["tts_voice"].default,
+        english_voice=fields["english_voice"].default,
     )
     if _write_new(settings.config_file, template):
         written.append(settings.config_file)

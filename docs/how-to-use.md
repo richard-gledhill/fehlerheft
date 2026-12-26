@@ -104,6 +104,7 @@ file, the default. An invalid value is reported with the setting's name and the 
 | `max_recording_seconds` | `60` | The longest push-to-talk recording, 5 to 300 seconds; the browser stops it by itself. |
 | `tts_url` | `http://127.0.0.1:5000` | Where the Piper text-to-speech server listens; the host must be `127.0.0.1` or `localhost`. |
 | `tts_voice` | `de_DE-thorsten-high` | The default Piper voice (the files are `<tts_voice>.onnx` and `<tts_voice>.onnx.json` in `voice_dir`); Home can [choose another](#choose-the-partners-voice). |
+| `english_voice` | `en_GB-cori-high` | The Piper voice for [English words the partner says](#hear-english-words-in-an-english-voice). |
 | `voice_dir` | `voices` in the user data folder | The folder holding the voice files. |
 | `tts_command` | none | A command (a list of arguments) that starts the Piper server, replacing the default. |
 | `tts_start_timeout_s` | `30` | Seconds to wait for a started Piper server to answer. |
@@ -206,6 +207,20 @@ the setting", and so does a voice you have since removed. If you set `tts_comman
 must be able to find the second voice (`--data-dir`): Piper answers a voice it cannot find with its default voice and
 reports no error. `fehlerheft serve` starts and stops the Piper server for you (see
 [Start the web app with `serve`](#start-the-web-app-with-serve)), so you do not run it yourself.
+
+### Hear English words in an English voice
+
+If you ask the partner what a word means in English ("Was heißt Rechnung auf Englisch?"), it answers with the English
+word. A German voice says that word with a German accent, so install an English voice too:
+
+```bash
+uv tool run --from "piper-tts[http]" python -m piper_tts.download_voices en_GB-cori-high --download-dir "<voice_dir>"
+```
+
+The voice, Cori, is in the public domain. It needs no restart. The partner still speaks German with the voice you chose,
+and only the English part changes. Without it, the partner's voice says the English as well. Set `english_voice` to use
+another one; it needs the same audio format as the partner's voice (22,050 Hz, as the medium and high Piper voices have).
+"Explain in English" stays text only.
 
 ### Start a session on Home
 
@@ -446,7 +461,8 @@ fix is the download command into `voice_dir`, see [Install Piper and the Thorste
 It also says whether there are [private benchmark recordings](#compare-models-with-benchmark), and where they would go
 (information only).
 The other [offered voices](#choose-the-partners-voice) are listed too: a missing one, or one that needs a newer Piper,
-is shown as `[INFO]` with what to run, and never fails the check.
+is shown as `[INFO]` with what to run, and never fails the check. So is a missing
+[English voice](#hear-english-words-in-an-english-voice).
 `--model` may be repeated; `--ollama-url` defaults to the configured `ollama_url` (normally
 `http://127.0.0.1:11434`), `--tts-url` to the configured `tts_url` (`http://127.0.0.1:5000`) and `--voice-file` to
 `voice_dir/<tts_voice>.onnx`.
