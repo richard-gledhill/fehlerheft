@@ -1,6 +1,6 @@
 ---
 title: RFC-009 Rename the app and repository to StimmWerk
-status: Draft
+status: Rejected
 owner: Richard Gledhill
 created: 2026-12-27
 updated: 2026-12-27
@@ -15,7 +15,10 @@ links:                   # leave blank any that don't apply
 
 # RFC-009 Rename the app and repository to StimmWerk
 
-**Reviewers:** Richard Gledhill. **Decision by:** not set.
+**Reviewers:** Richard Gledhill. **Decided:** 2026-12-27.
+
+> **Not implemented.** The owner decided against the rename. The app and repository keep the name Fehlerheft. The text
+> below is kept as a record of the proposal.
 
 ## Summary
 
@@ -120,4 +123,6 @@ folders. The message after the copy says this. The voices take about 180 MB twic
 
 ## Decision
 
-Open.
+Rejected on 2026-12-27 by Richard Gledhill: the rename will not be implemented and the original name, Fehlerheft, is kept. The
+open questions above are closed with it. No ADR is needed, because nothing changes: the name stays as decided in the PRD
+(QU-5).
