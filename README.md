@@ -112,8 +112,8 @@ Start the local web app (it listens on `127.0.0.1` only; the port is the `port` 
 uv run fehlerheft serve [--no-browser]       # --no-browser: don't open the browser
 ```
 
-Ollama must be running with the live model pulled. The app has a Home page, a conversation page, a review page and
-"Patterns", in light or dark mode.
+Ollama must be running with the live model pulled. The app has a Home page, a conversation page, a review page,
+"Patterns" and "Settings", in light or dark mode.
 
 - **Home:** choose your level, a scenario (or free chat), the partner's voice (if more than one is installed),
   "Recasts" and "Keep my recordings after review", then press "Start speaking". Home also shows your focus patterns,
@@ -133,6 +133,8 @@ Ollama must be running with the live model pulled. The app has a Home page, a co
   you to "Accept" or "Reject", and "Finish review" returns to Home once all are decided.
 - **Patterns:** your accepted mistakes by pattern, with category filter, search, each pattern's rule and your own
   examples, and whether it is a focus pattern or mastered.
+- **Settings:** the language models, voices and other settings in use, where each comes from, and whether the models are
+  ready. The page only shows them; change them in `config.toml`.
 
 Recordings wait in the `audio` folder of `cache_dir` and are deleted when the review starts, unless you chose to keep
 them, which moves them to an `audio` folder in the data folder. Your top patterns (`focus_count`, ranked by count and

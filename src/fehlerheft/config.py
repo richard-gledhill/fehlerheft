@@ -6,14 +6,16 @@ commands take their option defaults from here; an explicit option still wins.
 
 from __future__ import annotations
 
+import os
 import re
+import tomllib
 from importlib import resources
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
 import platformdirs
-from pydantic import Field, ValidationError, field_validator, model_validator
+from pydantic import Field, PrivateAttr, ValidationError, field_validator, model_validator
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -28,6 +30,7 @@ __all__ = [
     "CONFIG_FILE",
     "DEFAULT_TTS_URL",
     "ConfigError",
+    "Origin",
     "Settings",
     "check_local_url",
     "init_config",
@@ -44,6 +47,9 @@ DEFAULT_TTS_URL = "http://127.0.0.1:5000"
 DEFAULT_TTS_VOICE = "de_DE-thorsten-high"
 # Public domain (LibriVox) and trained from scratch: MODEL_CARD of rhasspy/piper-voices en/en_GB/cori/high, 2026-12-27.
 DEFAULT_ENGLISH_VOICE = "en_GB-cori-high"
+Origin = Literal["default", "config.toml", "environment"]
+"""Where a setting's value comes from."""
+_ENV_PREFIX = "FEHLERHEFT_"
 _LOOPBACK_HOSTS = ("127.0.0.1", "localhost")
 _LANGUAGE_FILES = ("categories.toml", "scenarios.toml", "voices.toml", "cues.toml")
 _LANGUAGE_PATTERN = re.compile(r"[a-z]{2,3}")
@@ -138,7 +144,10 @@ class Settings(BaseSettings):
         tts_start_timeout_s: Seconds to wait for a started Piper server to answer.
     """
 
-    model_config = SettingsConfigDict(env_prefix="FEHLERHEFT_", extra="forbid")
+    model_config = SettingsConfigDict(env_prefix=_ENV_PREFIX, extra="forbid")
+
+    _origins: dict[str, Origin] = PrivateAttr(default_factory=dict)
+    _file_stamp: int | None = PrivateAttr(default=None)
 
     ollama_url: str = DEFAULT_OLLAMA_URL
     live_model: str = "gemma4:12b"
@@ -215,6 +224,14 @@ class Settings(BaseSettings):
     def config_file(self) -> Path:
         """Path of ``config.toml`` (it may not exist)."""
         return self.config_dir / CONFIG_FILE
+
+    def origin(self, name: str) -> Origin:
+        """Where :func:`load_settings` found the value of the setting ``name``."""
+        return self._origins.get(name, "default")
+
+    def config_file_changed(self) -> bool:
+        """Whether ``config.toml`` was written, created or deleted since :func:`load_settings` read it."""
+        return _file_stamp(self.config_file) != self._file_stamp
 
     @property
     def audio_work_dir(self) -> Path:
@@ -299,8 +316,11 @@ def load_settings(config_dir: Path | None = None) -> Settings:
     class _Loaded(Settings):
         model_config = SettingsConfigDict(toml_file=folder / CONFIG_FILE)
 
+    stamp = _file_stamp(folder / CONFIG_FILE)  # before reading, so that a write in between counts as a change
     try:
         loaded = _Loaded(config_dir=folder)
+        loaded._origins = _origins(folder / CONFIG_FILE)
+        loaded._file_stamp = stamp
     except (ValidationError, ValueError) as exc:
         msg = f"Invalid settings ({folder / CONFIG_FILE} or FEHLERHEFT_* variables): {exc}"
         raise ConfigError(msg) from exc
@@ -347,6 +367,27 @@ def init_config(settings: Settings, *, languages: bool = False) -> list[Path]:
 # endregion
 
 # region Helpers
+
+
+def _file_stamp(path: Path) -> int | None:
+    """When the file was last written, or ``None`` without one."""
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return None
+
+
+def _origins(path: Path) -> dict[str, Origin]:
+    """The settings that the file or an environment variable sets; the variable wins, as in :class:`Settings`."""
+    in_file = tomllib.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    variables = {name.upper() for name in os.environ}
+    origins: dict[str, Origin] = {}
+    for name in Settings.model_fields:
+        if f"{_ENV_PREFIX}{name.upper()}" in variables:
+            origins[name] = "environment"
+        elif name in in_file:
+            origins[name] = "config.toml"
+    return origins
 
 
 def _write_new(path: Path, text: str) -> bool:

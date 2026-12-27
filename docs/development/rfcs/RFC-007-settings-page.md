@@ -1,6 +1,6 @@
 ---
 title: RFC-007 Settings page
-status: Draft
+status: Implemented
 owner: Richard Gledhill
 created: 2026-12-27
 updated: 2026-12-27
@@ -8,14 +8,14 @@ links:                   # leave blank any that don't apply
   issue:
   prd: requirements/speaking-tutor-prd.md
   rfcs: RFC-001
-  adrs: ADR-005
+  adrs: ADR-005, ADR-011
   supersedes:
   superseded-by:
 ---
 
 # RFC-007 Settings page
 
-**Reviewers:** Richard Gledhill. **Decision by:** not set.
+**Reviewers:** Richard Gledhill. **Decided:** 2026-12-27.
 
 ## Summary
 
@@ -54,7 +54,7 @@ restart.
   "Check status" link does the same.
 - **How to change.** One line per card names the settings, and the page shows the path to `config.toml` and
   `fehlerheft config --init` if there is no file.
-- **Code.** `web.settings` with two routes, one template, one sidebar entry. No database change.
+- **Code.** `web.settings_page` with two routes, one template, one sidebar entry. No database change.
 
 ## Alternatives considered
 
@@ -86,11 +86,12 @@ exist in the settings today; if FR7.2 adds an API key, it must be masked here. N
 
 ## Open questions
 
-- [ ] Is read-only enough for the first version? Proposed: yes, then choosing the models as a second step.
-      (owner: Richard Gledhill)
-- [ ] Should the dark mode switch move here from the sidebar, as RFC-001 suggested? Proposed: no, it is used from every
-      page. (owner: Richard Gledhill)
+- [x] Is read-only enough for the first version? **Answer:** yes. Changing settings in the page is in the
+      [backlog](../backlog.md).
+- [x] Should the dark mode switch move here from the sidebar, as RFC-001 suggested? **Answer:** no, it is used from every
+      page.
 
 ## Decision
 
-Open.
+Accepted on 2026-12-27 by Richard Gledhill: a read-only page, and the dark mode switch stays in the sidebar.
+Recorded in [ADR-011](../adr/ADR-011-read-only-settings-page.md).

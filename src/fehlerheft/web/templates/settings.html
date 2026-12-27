@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Settings - Fehlerheft{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Settings</h1>
+    <p class="muted">What Fehlerheft is running with. To change a setting,
+      {% if config_exists %}edit <code>{{ config_file }}</code>{% else %}run <code>uv run fehlerheft config --init</code>, edit the file it writes{% endif %}
+      and restart Fehlerheft.</p>
+  </div>
+</div>
+{% if config_changed %}
+<p class="notice" role="status">The settings file has changed since Fehlerheft started. Restart Fehlerheft to use your changes.</p>
+{% endif %}
+
+<div class="settings-grid">
+  {% for title, rows in cards %}
+  <section class="card">
+    <h2>{{ title }}</h2>
+    {% if title == models_card %}
+    {% if checked_at %}{% include "_settings_status.html" %}{% else %}
+    <div id="settings-status" class="settings-status" hx-get="{{ url_for('settings_status') }}" hx-trigger="load" hx-swap="outerHTML">
+      <p><a href="{{ url_for('show_settings') }}?status=true">Check whether the models are ready</a></p>
+    </div>
+    {% endif %}
+    {% endif %}
+    <dl class="settings-list">
+      {% for row in rows %}
+      <div>
+        <dt>{{ row.label }}{% if row.key %} <code>{{ row.key }}</code>{% endif %}</dt>
+        <dd>
+          <span class="settings-value">{{ row.value }}</span>
+          {% if row.origin %}<span class="chip">{{ row.origin }}</span>{% endif %}
+          {% if row.note %}<span class="hint">{{ row.note }}{% if row.command %} Run <code>{{ row.command }}</code>{% endif %}</span>{% endif %}
+        </dd>
+      </div>
+      {% endfor %}
+    </dl>
+  </section>
+  {% endfor %}
+  <section class="card">
+    <h2>Your choices</h2>
+    <dl class="settings-list">
+      <div><dt>Level</dt><dd>{{ profile.level }}</dd></div>
+      <div><dt>Recasts</dt><dd>{{ "on" if profile.recasts_enabled else "off" }}</dd></div>
+      <div><dt>Keep recordings after review</dt><dd>{{ "on" if profile.keep_audio else "off" }}</dd></div>
+      <div><dt>Playback speed</dt><dd>{{ profile.playback_speed }}</dd></div>
+    </dl>
+    <p class="muted">Change the first three on <a href="{{ url_for('start_page') }}">Home</a>, and the speed during a conversation.</p>
+  </section>
+</div>
+{% endblock %}

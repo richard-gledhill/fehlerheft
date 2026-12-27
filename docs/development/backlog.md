@@ -42,7 +42,8 @@ gets a requirement and a plan only when the owner picks it up.
 - **Recast chip and underlining:** a partner turn does not record that it is a recast, or which words are.
 - **Word-position diagram** in the pattern detail (for example verb-second): no per-pattern data stores it.
 - **Sessions page** (Home lists every session, but there is no page of its own).
-- **Settings page:** proposed in [RFC-007](rfcs/RFC-007-settings-page.md).
+- **Changing settings in the app**, first of all the models. The [Settings page](rfcs/RFC-007-settings-page.md) only shows
+  them.
 
 ## One fully corrected sentence per turn
 

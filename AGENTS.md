@@ -210,6 +210,7 @@ Exist now (the MVP's Phases 0 to 2, and the work since):
   `turn_reviews` serves the conversation, whose turn review route is in `web.sessions`),
   `web.deletion` (the confirmation page, which asks whether to keep the pattern counts, and deleting a session: audio
   first, then `Store.delete_session`),
+  `web.settings_page` (the settings in use, read-only, with their origin from `Settings.origin` and the models' state),
   `web.patterns` (the list and one pattern's detail), `web.marking` (where a mistake is in a sentence),
   `web.cues` (which words of a bubble get an emoji; `render()` hands it to the templates) and
   `web.in_flight` (keeps Redo and deletion apart from unfinished requests). Scripts in `static/`:
