@@ -95,7 +95,7 @@ class _Tree(HTMLParser):
 # region Sidebar
 
 
-@pytest.mark.parametrize("path", ["/", "/patterns"])
+@pytest.mark.parametrize("path", ["/", "/patterns", "/settings"])
 def test_sidebar_on_page_has_navigation_theme_switch_and_privacy_note(rig: Rig, path: str) -> None:
     page = rig.client.get(path).text
 

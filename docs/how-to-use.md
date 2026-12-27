@@ -442,6 +442,18 @@ and each of them now moves to a pattern for its own correct wording. Your accept
   time, after the session's mistakes, so a pattern you got wrong early and right later in the same session counts
   as wrong first, then right.
 
+### See your settings
+
+"Settings" in the sidebar shows what Fehlerheft is running with: the language models, Whisper, the voices, the learning
+settings, your own choices and where the files are. The page only shows them. To change one, edit `config.toml` (see
+[Configure Fehlerheft with `config`](#configure-fehlerheft-with-config)) and restart Fehlerheft.
+
+- **Models.** For each language model the page says whether it is ready, loaded now (with the GPU memory it uses) or not
+  downloaded, with the command to download it. If Ollama does not answer, it says so. "Check again" asks once more.
+- **Where a value comes from.** Each setting is marked `default`, `config.toml` or `environment` (a `FEHLERHEFT_*`
+  variable, which wins over the file).
+- **Restart needed.** If `config.toml` has changed since Fehlerheft started, a note at the top says so.
+
 ### Dark mode
 
 Fehlerheft follows your system's light or dark theme until you use the "Dark mode" switch in the sidebar, or the

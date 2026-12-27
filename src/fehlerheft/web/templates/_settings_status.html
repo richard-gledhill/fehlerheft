@@ -1,0 +1,16 @@
+{# Whether the language models are ready. Drawn into the Settings page, or swapped in by HTMX. #}
+<div id="settings-status" class="settings-status">
+  {% if problem %}
+  <p class="error">Ollama did not answer: {{ problem }}. Start Ollama, then check again.</p>
+  {% else %}
+  <ul>
+    {% for model in models %}
+    <li><code>{{ model.name }}</code> <span{% if not model.ready %} class="error"{% endif %}>{{ model.detail }}</span>
+      {% if model.command %}<span>Run <code>{{ model.command }}</code></span>{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  <p class="muted">Checked at {{ checked_at }}.
+    <a href="{{ url_for('show_settings') }}?status=true" hx-get="{{ url_for('settings_status') }}"
+       hx-target="#settings-status" hx-swap="outerHTML">Check again</a></p>
+</div>

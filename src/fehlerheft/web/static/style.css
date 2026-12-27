@@ -1,5 +1,5 @@
 /* Fehlerheft's one stylesheet (ADR-006, RFC-001). One section per part: tokens, base, components, shell, home,
-   conversation, review, patterns. A screen adds rules only to its own section. Colours come from the tokens only; a
+   conversation, review, patterns, settings. A screen adds rules only to its own section. Colours come from the tokens only; a
    test computes the contrast of the text and background pairs in both themes (tests/test_web_static.py). */
 
 /* ==== tokens ================================================================================================ */
@@ -629,3 +629,18 @@ html:has(.dock) { scroll-padding: 5.5rem 0 16rem; }
   .pattern-table .bar { width: 0.4rem; }
   .pattern-detail { padding: 1.25rem; }
 }
+
+/* ==== settings ============================================================================================== */
+
+.settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(26rem, 100%), 1fr)); gap: 1.5rem; align-items: start; }
+.settings-grid .card { min-width: 0; overflow-wrap: anywhere; }
+.settings-list { margin: 0; }
+.settings-list > div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 0.25rem 1rem; padding: 0.65rem 0; border-top: 1px solid var(--line-soft); }
+.settings-list dt { color: var(--text-2); }
+.settings-list dt code { display: block; color: var(--text-3); font-size: 0.8rem; }
+.settings-list dd { margin: 0; }
+.settings-value { font-weight: 600; }
+.settings-list .hint { display: block; color: var(--text-3); font-size: 0.875rem; }
+.settings-status { margin-bottom: 1rem; }
+.settings-status ul { margin: 0; padding: 0; list-style: none; }
+@media (max-width: 600px) { .settings-list > div { grid-template-columns: minmax(0, 1fr); } }

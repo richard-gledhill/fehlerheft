@@ -2,8 +2,8 @@
 
 Every collaborator (settings, store, chat model) is injected into :func:`create_app`, so tests build the app with
 fakes. The Home routes live in ``web.home``, the session routes in ``web.sessions``, deleting a session in
-``web.deletion`` and the Patterns routes in ``web.patterns``; this module owns what they all share: templates, static
-files, the Host and Origin checks, and the error pages.
+``web.deletion``, the Patterns routes in ``web.patterns`` and the Settings page in ``web.settings_page``; this module
+owns what they all share: templates, static files, the Host and Origin checks, and the error pages.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from functools import cache, partial
 from pathlib import Path
 from typing import Any
 
+import httpx
 import jinja2
 import uvicorn
 from fastapi import FastAPI, Request, Response
@@ -38,7 +39,7 @@ from fehlerheft.models import (
     Transcriber,
 )
 from fehlerheft.store import ConflictError, NotFoundError, Store
-from fehlerheft.web import deletion, home, media, patterns, reviews, sessions
+from fehlerheft.web import deletion, home, media, patterns, reviews, sessions, settings_page
 from fehlerheft.web.common import Refusal
 from fehlerheft.web.in_flight import InFlight
 
@@ -53,6 +54,7 @@ _LOCAL_HOSTS = ("127.0.0.1", "localhost")
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _STARTUP_POLL_S = 0.05
 _PORT_CHECK_TIMEOUT_S = 1.0
+_STATUS_TIMEOUT_S = 3.0
 
 StartTts = Callable[[config.Settings], services.TtsServer]
 """Makes sure a Piper server answers and returns its handle (``services.start_tts``)."""
@@ -99,7 +101,7 @@ def create_app(
         notice: A banner shown on every page (for example that voice is off); none by default.
 
     Returns:
-        The FastAPI app, with ``settings``, ``store``, ``chat_model``, ``review_runner``, ``transcriber``, ``synthesizer``, ``notice``, ``handover``, ``in_flight``, ``audio_dirs``, ``clock``, ``timezone``, ``piper_version`` and ``templates`` on ``app.state``.
+        The FastAPI app, with ``settings``, ``store``, ``chat_model``, ``review_runner``, ``transcriber``, ``synthesizer``, ``notice``, ``handover``, ``in_flight``, ``audio_dirs``, ``clock``, ``timezone``, ``piper_version``, ``status_client`` and ``templates`` on ``app.state``.
     """
     store.fail_interrupted_reviews()
     dirs = audio_dirs or audio.AudioDirs(settings.audio_work_dir, settings.audio_keep_dir)
@@ -115,6 +117,7 @@ def create_app(
     app.state.clock = partial(datetime.now, UTC)  # the current time, for the greeting and the focus patterns
     app.state.timezone = None  # the zone times are shown in; None is the computer's own
     app.state.piper_version = cache(partial(services.installed_piper_version, settings))  # for Home's voice hint
+    app.state.status_client = partial(httpx.Client, timeout=_STATUS_TIMEOUT_S)  # for the Settings page
     app.state.handover = services.Handover(transcriber, chat_model, settings)
     app.state.audio_dirs = dirs
     app.state.review_lock = threading.Lock()
@@ -165,6 +168,7 @@ def create_app(
     app.include_router(patterns.router)
     app.include_router(media.router)
     app.include_router(deletion.router)
+    app.include_router(settings_page.router)
 
     return app
 

@@ -10,6 +10,9 @@
     <a class="nav-link" href="{{ url_for('show_patterns') }}"{% if request.url.path.startswith('/patterns') %} aria-current="page"{% endif %}>
       {{ icon('notebook') }}<span>Patterns</span>
     </a>
+    <a class="nav-link" href="{{ url_for('show_settings') }}"{% if request.url.path == '/settings' %} aria-current="page"{% endif %}>
+      {{ icon('sliders') }}<span>Settings</span>
+    </a>
   </nav>
   <div class="sidebar-foot">
     <label class="theme-row" data-theme-control hidden>

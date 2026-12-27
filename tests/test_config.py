@@ -342,3 +342,33 @@ def test_load_settings_bad_tts_timeout_rejected(tmp_path: Path) -> None:
 
 
 # endregion
+
+
+# region origins
+
+
+def test_settings_origin_variable_wins_over_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _write(tmp_path, 'live_model = "a"\nreview_model = "b"\n')
+    monkeypatch.setenv("FEHLERHEFT_LIVE_MODEL", "c")
+
+    s = load_settings(tmp_path)
+
+    assert (s.live_model, s.origin("live_model")) == ("c", "environment")
+    assert (s.review_model, s.origin("review_model")) == ("b", "config.toml")
+    assert s.origin("database_path") == "default"  # filled in, but by no one's choice
+
+
+def test_settings_file_changed_after_load(tmp_path: Path) -> None:
+    missing = load_settings(tmp_path)
+    assert not missing.config_file_changed()
+
+    _write(tmp_path, "port = 9000\n")
+    loaded = load_settings(tmp_path)
+
+    assert missing.config_file_changed()  # created since
+    assert not loaded.config_file_changed()
+    os.utime(loaded.config_file, ns=(1, 1))
+    assert loaded.config_file_changed()
+
+
+# endregion
